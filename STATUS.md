@@ -3,6 +3,74 @@
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+🟢 **2026-11-24 FACTORY BENT PARTS ARE NO LONGER HARD-CODED AS AN L.** One general builder (`kernel/factory_kernel/sheet_form.py`)
+makes any formed section — L, channel/コ, Z, hat, any angle, with bend radius — from legs and bends; the bend look asks which edges
+are bent, how tall, which way and at what angle; the plate's holes stay on the web; both 3-D emitters build the real section and
+every cut (they used to draw two boxes and return before any hole); the DXF flat pattern unfolds any section with all bend lines and
+holes. Checked by compiling seven parts on the box's own CadQuery/OpenSCAD containers: right shape, bounds = printed dimensions,
+volume within 0.1%. DEPLOYED to the box and measured before/after on the corpus: everything that was right is still right; the bracket sheet's look over-counted its one flange as a Z (fixed: two flanges need the sheet's words, e.g. Z曲げ); Later the same day: a bar drawn by its cross-section is built as that section — KS-452's 70×66.5 L bar now comes out formed and 2582 mm long (live); its Z bar is still a flat strip. 2026-11-25: the L bar's 7 Ø5 holes are read from its face view and cut where the drawing puts them (live, STEP volume checks out). Later: the Z bar is built as a Z — 70 × 69.7 × 128.2, t3.2, 2582 mm (live; when the model cannot trace the outline, the section is built from the letter Z and the numbers printed around it). Not yet: the Z's 16 holes (two staggered rows), and the joined document's DXF has no flat pattern for the bars. Sweep unchanged elsewhere; kernel 1790/0, vision 1271/0, api 36/0, eval 49/0. Details: AGENTS.md §0. Pushed to branch 2026-11-25.
+
+🟢 **2026-11-17 (midday) CORPORATE CHECKED END TO END; TWO DEFECTS FIXED.** Everything was already started by the logon task
+(16 ports UP). Checked for real: every Corporate route, each page in the browser, live Assistant turns, and one upload → read on
+the server → index → cited answer → delete. All working. Two things were not, and are fixed:
+**(1) Wrong meeting times in the Assistant.** It was handed UTC and converted in its head: the same meeting came back as "09:30"
+on one run and "18:30" on the next (it is 02:30 on Thu 19 Nov). The calendar and mail tools now hand the model times already in
+your zone, with the weekday. Live: "Thursday, Nov 19, 02:30–03:15", on three questions and in the Assistant page. Harness
+gateway, rebuilt on the server; 41 tests pass, 11/11 mutants red.
+**(2) After a VPN drop, the tunnel stayed refused with the VPN back up** (11:49 → 11:53 today; up to about two hours if nothing
+touches it): the server kept the dead session, which held one port, and that one refusal took every forward with it. The tunnel
+now marks its sessions with this laptop's name and ends its own dead ones before reconnecting. Cutting the live tunnel: back in
+8 s. `ops/shinrai-laptop-plane-up.sh`; 25 tests pass here + 1 on the server, 12/12 mutants red.
+**Still yours to decide:** the VPN itself drops (three times this morning) and only reconnecting FortiClient fixes that; 43
+"failed" files are password-protected PDFs from mail (use Unlock in Files); the Calendar page's "Suggested" card is hard-coded
+sample text. Details: AGENTS.md §0. NOT COMMITTED (either repository).
+
+🟢 **2026-11-17 THE ASSISTANT'S MODEL NOW SEES SCANNED PAGES, NOT ONLY THEIR TEXT.** When a question pulls pages of a scanned
+document, their pictures reach the model on the harness too (they were dropped before), so it can answer about a chart, a stamp
+or handwriting that OCR did not turn into text. Held in memory on the server only while the answer is being written; nothing on
+its disk. Checked live with one test scan: before "I would need to view the actual image", after "a red triangle, a blue circle,
+three green horizontal bars" (correct). Up to 6 pages a question; one page costs about 840 tokens. Core is unchanged; the change
+is in the harness gateway (`SHINRAI-HARNESS/backend/packages/shinrai/gateway`), rebuilt on the server. Gateway tests 37 pass,
+19/19 mutants red. Not added: attaching your own picture to a chat message. `docs/HARNESS-RUNTIME.md`. NOT COMMITTED.
+
+🟢 **2026-11-16 (late night) THE ASSISTANT HAS A TRAJECTORY TAB.** Above every conversation: **Chat | Trajectory**. Trajectory
+shows what each answer's run did — three lanes (reading, writing, tools) and one row per step (your message, the context given,
+each model step, each tool call with its time, drafts, questions, the citation check), plus totals and a search. It works on your
+real mail, calendar, files and Brain chats, fills in live, and is stored with each answer so a reload keeps it; answers from
+before it existed show their text with "steps were not recorded". Built from the events Core already emits
+(`projects/shinrai/shared/trajectory.ts`, one builder for page and Core), so nothing changed in the runtime. Seen live incl. after
+a reload; Core 14 + page 8 tests, 30/30 mutants red. This is the direction for harness features from now on: inside the
+Assistant, not a separate app. `docs/HARNESS-RUNTIME.md`. NOT COMMITTED.
+**The separate Harness page was removed the same night, on request:** no sidebar entry, the old address is a 404, nothing in
+`SHINRAI-START.cmd` starts or forwards it (16 ports UP), and its app is stopped on the box. Its files were moved, not deleted, to
+the git-ignored `salvage/harness-workspace-2026-11-16/`. The Assistant still runs on the harness gateway (`:8811`), unchanged.
+
+⚪ **REMOVED the same night (see above). 2026-11-16 (night) CORPORATE HAD A "HARNESS" PAGE: THE WHOLE HARNESS WEB APP, IN SHINRAI'S COLOURS.** Sidebar → Harness.
+It frames the real harness app, so every panel is there as the harness draws it: conversation, **Trajectory** (lanes + every step),
+tool rows and details, statistics bar, to-dos, background jobs, question and approval cards, session list, pickers, Settings. It
+runs on the box in a sandbox (no network, read-only disks, homes and the Docker socket hidden, RAM-only home, no key) behind a unix
+socket; `SHINRAI-START.cmd` starts and forwards it and the port table shows `3080 harness-web` (17 ports UP). Seen working with the
+box model: 4 turns / 23 steps (files, shell, to-dos, a background job, both cards), also inside SHINRAI's page. **Know before
+using it:** it has none of your SHINRAI data (mail, calendar, files and Brain stay on the Assistant page); a restart empties it;
+no internet inside; pick the **SHINRAI** preset (ISHIZUE needs the harness memory program, which is off). Bring-up tests 23 pass,
+15/15 mutants red; page unit 678 pass. `docs/HARNESS-WORKSPACE.md`. NOT COMMITTED.
+
+🟢 **2026-11-15/16 THE CORPORATE ASSISTANT RUNS ON SHINRAI HARNESS (Hermes kept running as the rollback) · `SHINRAI-START.cmd`
+STARTS EVERYTHING.** Double-click `SHINRAI-START.cmd` (repo root): the box's model plane and runtimes, the tunnel and the laptop side,
+with one table of every port at the end (`status` / `stop` as arguments). The harness gateway
+(`SHINRAI-HARNESS/backend/packages/shinrai/gateway`) serves the runtime contract Core already used, so Core's code is unchanged and
+the switch is one line in `BE/.env`: `SHINRAI_AGENT_RUNTIME_URL_CORPORATE=http://127.0.0.1:8811` (back to `:8801` = Hermes, then
+restart Core). Live through Core's chat route: every Corporate tool (mail, calendar, files, brain, all 8 write drafts, handover,
+clarify) plus the approval and clarify cards in the Assistant page. Gateway tests 26 pass, 18/18 mutants red; bring-up tests 22 pass.
+Fixed on the way: the model was never told the date ("tomorrow" landed on a wrong day). **Not on this runtime:** web research (no
+search service on this box), page images, Education/Factory. **Needs you:** Gmail/Calendar show "Reconnect needed" in the Assistant
+side panel. How it runs, what is on and off and why, updating the code, rollback: `docs/HARNESS-RUNTIME.md`. NOT COMMITTED.
+**2026-11-16 — the harness's context meter is in the Assistant page:** a ring by the send button (how full the model's 32,768-token
+window is; amber from 70 %, red from 90 %) with a details panel, and a token line under each answer; the numbers are stored with the
+turn, so they survive a reload. Gateway → Core (`run_finished`, sanitised) → page; Hermes products show nothing. Gateway 26 pass,
+Core unit 2,859 pass, page suite 0 failures; 37 mutants red in total; seen live incl. after a reload. A one-line question already
+uses 35–41 % of the window. Not ported: the harness panels whose features are off (todo, goals, subagents, model picker, attachments).
+
 🟠 **2026-10-15 "POOR EXTRACTION" IN CORPORATE FILES — FOUR REAL DEFECTS FOUND BY LOOKING AT THE LIVE FILES VIEW, ALL FIXED TEST-FIRST;
 LIVE-VERIFIED ON `Unit-1_RL.pdf` AND `tpc_brochure.pdf`.** The user reported poor OCR extraction in Corporate. The stack was restarted
 (laptop logon task) and the Files view opened as the user sees it. What was actually wrong (none of it was the OCR engine):

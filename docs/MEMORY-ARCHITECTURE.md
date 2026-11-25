@@ -3,6 +3,11 @@
 > Synthesized 2026-06-11 from SOTA research (MemGPT/Letta, Mem0, Zep, MemoryBank patterns)
 > + the live codebase. v1 (episodic tier) implemented same day; v2 items marked.
 
+> **2026-11-24 — project turns.** A turn asked from a Corporate project page keeps only memory from that project:
+> durable facts whose `source_ref` is one of the project's chats (this one included), open actions on the project's own
+> email threads and meetings, and no handovers; this chat's rolling summary stays. Ordinary turns are unchanged.
+> Code: `BE/src/lib/projects/turnMemory.ts`, `MemoryScope` in `BE/src/lib/memory.ts`; details in `docs/PROJECTS-PLAN.md`.
+
 # SHINRAI Design: Tiered Memory + Dynamic Suggestions + Product Split (v1)
 
 Verified against worktree `/Users/shivashish/Desktop/SHINRAI-WS/.claude/worktrees/audit-fixes-20260611` (paths below are repo-relative to `projects/shinrai/` unless noted).

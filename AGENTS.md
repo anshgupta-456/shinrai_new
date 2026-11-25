@@ -15,6 +15,324 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-11-24 FACTORY: A FORMED PART IS ANY SECTION, NOT AN L — ONE GENERAL SHEET-METAL BUILDER (`kernel/factory_kernel/sheet_form.py`).**
+> Every bent part was hard-wired as a single 90° L at every layer: the constraint graph wrote a fixed six-point polygon,
+> the bend look asked for ONE flange, `bend_build` made one L and **dropped every hole of the plate**, and both emitters
+> ignored the section and unioned two boxes (`leg_a`×t + t×`leg_b`) and `return`ed — so the angle, the radius, a second
+> bend and every cut through a leg (incl. the ink-read flange holes/corners) were **dead code after that return**
+> (verified by emitting one). Trays were five boxes that returned before their bottom holes were cut. `Z曲げ` was built
+> as an L with a note. NOW: a section is a chain of legs (outside extents) joined by signed bends with inner radii — L,
+> channel/コ, Z, hat, joggle, any angle ≤150°; the polygon holds the virtual sharps where the printed outside dimensions
+> put them (bbox = the printed numbers, with or without R). `sheet_bend` is the FORMING RECORD beside the section's
+> extrude (`legs`/`turns_deg`/`start_deg`/`radii`, additive; old `leg_a`/`leg_b` still read), no longer a "whole part" —
+> so one IR can hold several formed parts. CadQuery gets true bend arcs (`threePointArc`) when the polygon is the op's
+> section; DXF develops ANY section (bend deduction, K 0.33) with every bend line and leg holes placed on the blank.
+> `SideCut` gained `plane: "leg"` (inclined legs) and `kind: "rect"` (windows). `bend_build.form_flat_plate` builds 1–2
+> flanges on parallel plan edges (same way = channel, opposite = Z) and **carries the plan's holes/windows onto the web**
+> (a hole in a bend zone is counted, never moved); vertical-edge flanges map as a rotation, never a mirror. The bend look
+> now asks per edge (top/bottom/left/right): height, which way, printed included angle, + same/opposite for two
+> (old answer shape still read). A text-built L for a sheet naming Z/U/hat keeps the plate it replaced
+> (`flat_before_bend_repair`) and the look may rebuild it as the named section (only if it sees ≥2 bends).
+> PROVEN ON THE BOX's own td-compile/td-render (no deploy): L+4 holes+window, channel, Z bar, 45° flare with a hole
+> through the inclined leg, hat, KS-452's 70×66.5×2582 angle, tray with holes — all STEP ok, bounds = printed dims,
+> volume = section×length − cuts within 0.1%. Tests: kernel 1788 pass (+30 new) + 2 known reds that are the other
+> lane's unwired switches (FACTORY_ARC_FROM_INK / FACTORY_HOLE_MARKS); vision 1199 pass + 2 async tests that need
+> pytest-asyncio; eval 49; api 34 + 2 (vision guard wants a live model); 11/11 mutants red. Also fixed on the way: the
+> join now moves an inclined-leg cut with its part; verify counts a window/hole carried onto a web; the CAD-J planner
+> lists every bend. RUN VISION TESTS FROM `vision/` (from `factory/` collection dies). NOT DONE: flanges on ADJACENT edges
+> (non-parallel bends — trays stay their own op), text-only multi-bend reading. NOT COMMITTED.
+> **DEPLOYED TO THE BOX THE SAME DAY (td-* rebuilt twice) AND MEASURED, before vs after, one job at a time.** The box's
+> source differed from this tree in exactly the 15 files of this change, so the A/B isolates it. 🔴 **THE GENERAL
+> QUESTION FOUND A NEW WAY TO BE WRONG ON THE ONE CORPUS SHEET WITH A BENT PART** (7013-DUY, "two strips and a
+> bracket"): asked for every flange, the model listed the bracket's ONE 25 mm flange TWICE (top-down + bottom-up — once
+> per view it is drawn in) and it was built as a Z, losing its ink-read R10/R20 corners and Ø6 flange hole. FIXED
+> (`bend_look.corroborated_flanges`): >1 flange is built only when the sheet's WORDS name a multi-bend form (Z曲げ,
+> U曲げ, コの字, ハット, チャンネル, channel…); otherwise one is kept (bottom edge first) and `flanges_reduced` records it.
+> Re-measured live: "saw 2 flanges … building one" → L 25 mm → 5 cuts read from the views — identical to before.
+> RULE: when a vision model enumerates things, it enumerates them PER VIEW — corroborate a count >1 with the sheet's
+> own words before building it. The sweep was blind to formed parts (counted only rect/path plates and `features`
+> holes): `eval/box_sweep.py` now counts side-cut holes, the plate a part was formed from (`plan_mm`), writes JSON
+> lines (`FACTORY_SWEEP_JSON`) and retries a slow poll; 7013-DUY's expectation corrected 11 → 12 on the sheet (the φ6
+> in the flange was never counted). RESULT: RK, 7131, 1823 unchanged ok; 7013 correct (L + 12 holes); hand sketch,
+> 4586-HT, saddle photo unchanged (gap / gap / 1800 s pipeline timeout both times). KS-452: still not formed — 曲げ is
+> in the joined text but NOT in the per-page text the bend gate reads, and its pages read as wrong plates (650×20 for
+> the 2582 Z bar, gauges 16/25 vs a stated 3.2): an upstream reading gap, not bending. Vision 1211 pass (0 fail with
+> `--with pytest-asyncio`), kernel 1788 + the 2 known switch reds.
+> **SAME DAY, LATER — A BAR DRAWN BY ITS CROSS-SECTION IS NOW BUILT AS THAT SECTION (KS-452's L bar, live).** Two causes,
+> both fixed: (1) page 3 draws `t3.2 L曲げ` as a 70×66.5 L outline + `ℓ=2582` (both garbled by OCR) and the reader built
+> the OUTLINE as a flat plate 3.2 thick; the flange look only knows plan views. New `bend_look.ask_section` /
+> `clean_section` + `bend_build.form_bar_from_section`: the model says which way each leg RUNS on the page (down,
+> right…) — bends are computed here, not asked — plus thickness, a single printed length, and the numbers of a length
+> chain (summed here; a chain of ≥5 terms wins, a shorter one is an abbreviated ditto pattern and loses to ℓ=). Built
+> ONLY when the answer agrees with itself (its letter L/Z/U/hat vs its bend count and sign pattern) and is a bar
+> (length ≥ 3× the section). Measured on the real pages: page 3 every field right; page 2's tiny Z beside an L bracket
+> was called "L" with three legs → refused, nothing invented. Switch `FACTORY_SECTION_LOOK` (default on). (2) The child
+> loop gave the bend hook only the PARENT's OCR slice of the page; the child's own reading had `一曲げ`. Now every
+> reading of the page (`_bend_gate_text`). LIVE: "section look: bent bar — 70 x 66.5 mm section (L), t3.2, 2582 mm
+> long from the printed length"; KS-452 errors 3 → 1 (`feature_count_underfit`: its 7 holes along the bar are not read
+> yet), STEP bounds 2582. Also: `FACTORY_ARC_FROM_INK` / `FACTORY_HOLE_MARKS` wired in compose and an `api/tests/
+> conftest.py` (vision guard off for API tests, as for vision tests) → kernel 1790/0, api 36/0, eval 49/0.
+> STILL OPEN then (the Z is CLOSED 2026-11-25, below): KS-452 page 2's Z bar; plate gauges 16/25 vs 3.2 (K-034).
+> **2026-11-25 — THE HOLES ALONG A BAR (KS-452's L bar, live).** Once a section is believed, one more small question
+> about the face view (`bend_look.ask_bar_holes` / `clean_bar_holes`): size, count, which face (must equal exactly one
+> END leg), distance to the bend edge and to the free edge (must add up to that leg), and the position chain. Measured
+> twice on page 3: every field right except the chain (`31 420 '' '' '' '' '' 31` read as 31 + 420×5 + 31). THE COUNT
+> AND THE BAR'S LENGTH DECIDE THE CHAIN: used as read if it has count+1 terms summing to the bar; else expanded as
+> margin + (count−1)×pitch + margin only if that equals the bar; else NOTHING is placed. The kernel places them through
+> their leg (`form_bar_from_section(..., holes=)`) all-or-none, refusing any that would cut a bend or leave the leg.
+> LIVE: "7 hole(s) Ø5 along it (margin_pitch)" at 31/451/…/2551, 53.5 from the bend; STEP volume −439.8 mm³ = 7 × π·2.5²·3.2.
+> KS-452 "~14 holes, 8 modelled" — the rest are on the plates and the Z bar. 8/8 mutants red (one survived first: a chain
+> that sums to the bar with a different count — test added). Kernel 1790/0, api+eval 85/0.
+> **2026-11-25 (later) — KS-452's Z BAR IS BUILT AS A Z (live).** Page 2 draws an L bracket ×4 ABOVE the Z ×1 and was a
+> flat 650×20 strip. Five things stood in the way, each fixed and measured on the real page: (1) the bend gate: the OCR
+> wrote `曲け` (dakuten lost) — now bend evidence — and the page triage's own `bent` family counts too (`_SEEN_FAMILY`);
+> (2) the flange look offered a 125 mm flange that does not fit a strip — a BAR-LIKE plate (aspect ≥ 8) is now asked the
+> section question instead; (3) asked for "the longest bar" the model MIXED the bracket and the Z, so the page is asked
+> to LIST every bent part (`_BARS_PROMPT`) and the longest consistent one is taken; (4) a Z dimensioned on BOTH faces
+> (125/70 left, 128.2/66.8 right) reads one leg twice and `70` as `170` — `reconcile_two_sided`: rows differ by t, both
+> columns add to one height, ONE misread corrected, and the face view's own height chain (20+49+56+70 = 195) picks between
+> the symmetric corrections; (5) the model's WALK of the Z came back "down 125, up 128.2, down 66.8" (a U-turn, refused)
+> on every run while its letter, t, length chain and the numbers around the section were stable — `section_from_numbers`:
+> the letter's own walk (L/U/Z/hat), each leg from the numbers on its axis (one leg: ≤2 faces, outside kept; stacked legs:
+> the two-face rules; legs side by side, a U's walls, are REFUSED — the numbers cannot say which is which). LIVE: "built
+> as the letter Z from the numbers around its section: [70.0, 69.7, 128.2]" → "bent bar — 70 x 69.7 x 128.2 mm section
+> (Z), t3.2, 2582 mm long from the chain length". Section bbox 69.7 × 195 = the face view; STEP volume 6,240,490 mm³ =
+> the IR exactly (two plates + L 419.69 mm² + Z 823.07 mm² × 2582 − 7 Ø5 bar holes − one Ø25 through the 25 mm plate).
+> The operator is told the section was built from its letter (`section_read_by_model_note`, EN/JA). Sweep of the other
+> six drawings identical to before (RK, 7131, 7013 still a 25 mm L with 12 holes, 1823 ok; hand sketch + HT the same
+> gaps). Tests: section file 60, vision 1271/0, kernel 1790/0; 7/7 new mutants red (the side-by-side guard survived
+> first — its test was refused earlier for another reason; fixed). RULE: when a model's DESCRIPTION of a shape is
+> unstable but its READINGS are stable, build from the readings plus what the words name — and refuse the shapes the
+> readings cannot place. FOUND, NOT FIXED: (a) the Z's 16 holes (Ø13, 4 groups of 4, staggered in TWO rows 20 and 69
+> from the top of the 128.2 leg) — the model counts 12, its own chain locates 16, the reader knows one row, so the count
+> guard places nothing; (b) a JOINED document drops every `sheet_bend` forming record (`combine_page_irs`, written when a
+> bend op owned the whole solid; `emit_dxf` still develops only ONE) — the solids are right, but the joined DXF has no
+> flat pattern for the bars and the sweep's `formed` is always [] on KS-452.
+
+> 🟢 **2026-11-23 (night) PROJECTS: ONE FOLDER PER PROJECT ACROSS MAIL, FILES, MEETINGS AND CHATS — BUILT AND LIVE.**
+> Plan and measured results: `docs/PROJECTS-PLAN.md`. Corporate only (403 elsewhere). Own tables (`projects`,
+> `project_items`, `project_events`, `project_sweeps`; not the workspace runtime's). Items are sorted automatically with a
+> visible reason (follows its parent thread/meeting 1.0 · project word in the title 0.9 / text 0.6 · listed person 0.8 ·
+> learned person 0.5 · Brain reranker score · fast-model yes/no only for borderline items); ≥ 0.8 filed, 0.5–0.8
+> suggested; a person's add/remove always wins and a removal is sticky. A sweep every 3 min (items active since the last
+> look, 7-day overlap), Find everything on create/edit/demand, project ideas from inbox topics, a status note (genius), and
+> the Assistant dock answering from the project's documents (GBrain `/search` now takes `document_ids`, 1..200, a longer
+> list refused). Email attachments now record `origin_thread`. Meetings take `?meeting=`. FOUND LIVE AND FIXED: job alerts
+> flooded a broad project (mailings never filed on words alone now); a project turn searched with the 40-line overview and
+> GBrain refused it (422 — searched with the typed text now); Create waited ~8 s on a synchronous mailbox read. RULES:
+> measure a sorter on the real mailbox before trusting it — the fixture said 7 of 7, the mailbox said 250 job alerts;
+> a word's weight depends on how common it is in THIS mailbox; anything appended to a user's message must not reach a
+> query with a length limit. Tests: BE 11 + routes 5, GBrain 755, FE 691. Created on the live system: the project
+> "Internship applications" (keep or delete). NOT COMMITTED.
+> **2026-11-24 — the Assistant's OWN tools are project-scoped too.** Core gives a project turn a read scope
+> (`lib/projects/readScope.ts`), the harness gateway (`read-channel.ts` / `gateway.ts`, deployed + restarted on the box)
+> sends it back on every read, and `/internal/read` limits mail, calendar, files and Brain to the project; an unknown /
+> expired / foreign scope is refused, never widened. Live A/B, same tool: ordinary chat listed 3 HDFC alerts, project
+> chat 0. Core smoke 5 (5/5 mutants red), gateway 43 (2/2 red). RULE: a scope that cannot be resolved must REFUSE the
+> read — falling back to "no scope" silently restores the whole mailbox. NOT COMMITTED (either repository).
+> **2026-11-24 (later) — four follow-ups found live, fixed.** (1) The model called a 22 Nov mail's "today" today: email
+> excerpts' `Date:` lines are now local, with weekday and "N days before today" (`lib/relativeDates.ts`), plus one rule
+> per turn that relative words in a message are relative to when it was sent. (2) "[476 conversations waiting…]" leaked
+> into a project answer from the inbox briefing: project turns get no briefing; its lines lost the trailing bracket.
+> (3) Hermes carries the read scope too (`runtime_hooks.py` + `shinrai_read/_read.py`; malformed → `rs_unusable`, which
+> Core refuses). (4) "Not in your inbox" → "not in this project": scoped tool results carry a `searched` note and the
+> turn a scope instruction. `calendar_propose` asks `busy=1` (every event's start/end only), or a project chat would have
+> offered slots that clash with meetings outside the project. RULE: when you narrow what a tool sees, check every tool
+> whose answer depends on what it does NOT see (free time is the absence of meetings). Found while proving that live:
+> `calendar_propose` (both runtimes) gave only the first hour of each free stretch — an empty day = one slot, and the model
+> told the user "only one available slot"; now it fills each stretch. And a project chat offered to "search your full
+> inbox", which it cannot; the instruction + tool note now say only the Assistant page can. Details: `docs/PROJECTS-PLAN.md`.
+> **2026-11-24 (evening) — a project turn remembers only the project** (user's call). Durable facts only from the
+> project's own chats (`source_ref: chat:<id>`), open actions only on its own threads/meetings, no handovers
+> (`lib/projects/turnMemory.ts`, `memory.ts` `MemoryScope`). Live: the project HDFC answer used no memory; ordinary chats
+> unchanged. RULE: scoping a turn means its TOOLS and everything Core puts in its INSTRUCTIONS — list every context source
+> (memory, workspace facts, actions, handovers, briefing) and decide each one. NOT COMMITTED.
+> **2026-11-25 — 🔴 NONE OF THE PROJECT SCOPING REACHED THE BROWSER: TWO DOCKS PER PAGE.** Calendar, Meetings, Files and
+> project pages mount their own AssistantDock (selected event / open document / `projectId`); the shell layout mounted a
+> second one (`ShellAssistantDock`) at the same place and z-index, later in the page, so it was the one typed into. A
+> project-page question went to `dock-projects-…` with no `project_id` (live: "2 memories used: handover, workspace"),
+> page context never arrived, and a `dockAsk` to "calendar" ran in both docks. Since the preset-design port (`0de2f035`).
+> Fixed (`lib/dockLauncher.ts`): a page dock registers while mounted (`registerPageDock`), the shell dock shows only while
+> none is (`shellDockShown`, `useSyncExternalStore`). FE tests `pageDock.test.mts` 4 (5/5 mutants red), FE unit 714/0.
+> RULE: every API-level proof of a page feature needs one run through the page itself — the API said "scoped", the page
+> never sent the scope. THE THREE FOUND WITH IT, FIXED THE SAME DAY: (1) the logon run's PowerShell died before its
+> first line (0xC000013A; one trigger, no retry → stack down 10:02–15:05). Measured after: the laptop sits at its commit
+> limit (23.7/25.7 GB: Claude app 5.5 GB, Docker's WSL VM 3.8 GB, Chrome 1.3 GB) and PowerShell took 3 min 44 s to write
+> its first line. The task now has a SECOND logon trigger at +5 min (`IgnoreNew` drops it while the first runs) and the
+> boot script ends at once when this boot's marker says the plane already came up (`Get-ShinraiBootMarker`, written
+> only on success; `-RunNow` clears it so a hand re-run still runs). Installed live; skip path seen live; two later
+> reboots came up by the first trigger. (2) The status note is told today's date and each item's day + "N days before
+> today" (`summaryPrompt(…, now, zone)`); live: the 22 Nov interview moved from Next steps to Recent activity — but a
+> meeting whose date is only in an email's TEXT (KorInno, 16–17 Nov) was still offered as "confirm attendance".
+> (3) `GET /chats/:id/turns` returns a user turn as typed (`typedByUser`); the stored turn keeps the fence for the model.
+> Tests: note 3 (3/3 mutants red), history 1 (in `projects-turn-memory.smoke`, 1/1 red), bring-up 27 (incl. the new one).
+> 🔁 **TESTS NOW RUN ON THE BOX** (user, 2026-11-25: "use server for processing"): `ops/shinrai-box-tests.sh sync | run`
+> copies code only (no `.env*`, data, databases, venvs) to `~/temp_data/shinrai-check` in the repo layout. There:
+> Core unit 2,893/0, page unit 714/0 (19 skipped), bring-up 27/0, the project/memory/turn/grounding smokes all green —
+> the two Core tests that failed on the laptop were memory pressure. STILL OPEN: chat answers call an old mail's "today"
+> today when it comes through the gateway's email TOOLS (they give the sent date, not how long ago) — Core's own excerpts
+> were fixed on 11-24; the page-server `next build` still runs on the laptop (needed 3 tries at 0.1 GB free).
+
+> 🟢 **2026-11-23 THE MEET RECORDER WENT SILENT ON A WORD; EMAIL TIMES WERE UTC.** (1) The extension took ANY page text
+> mentioning "transcript" (a menu item, a tab, a tooltip) for Google's "Transcription started" notice and then stayed quiet
+> for the whole meeting — no question, no recording, no `lastError`. Reproduced in headless Edge with one
+> `role="menuitem"` "Transcripts" (bar never shown; without it, shown at 20 s). Fixed in 0.2.3: control labels (menu,
+> menuitem, tab, option, tooltip) are not notices (`content.js` `noticeText`), and Google transcribing keeps SHINRAI quiet
+> only when SHINRAI can import it (`googleExpected`, a Workspace account) — on a personal Gmail it can never arrive
+> (`logic.js` `nextAction`). Extension tests 87 pass, 2 mutants red; real browser: both cases now ask, and a full run
+> recorded → Core → box ASR → correct transcript (the two test meetings were deleted). The user's Chrome must press
+> **Reload** on the extension. The 15 Nov failures ("server did not answer") were Core being restarted mid-meeting: audio
+> still unsent ~2 min after the meeting ends is lost. Not verified: the real Google Meet (needs the user's login).
+> (2) Email's "Today's context", thread timeline and related events printed `starts_at.slice(0,16)` = the UTC clock
+> ("09:30" for a 15:00 IST meeting); now `formatLocalDateTime` (`frontend/src/lib/emailFormat.ts`, 7 tests, 3 mutants
+> red); FE rebuilt and live. Also seen: the Google login expired again (Testing-mode, weekly). NOT COMMITTED.
+
+> 🟢 **2026-11-17 (midday) FULL CORPORATE BRING-UP CHECK: TWO REAL DEFECTS FOUND AND FIXED — THE ASSISTANT GAVE WRONG MEETING
+> TIMES, AND A VANISHED VPN LEFT THE TUNNEL REFUSED WITH THE VPN BACK UP.**
+> Asked to "start Corporate fully, everything must work". The logon task had already brought all 16 ports up; the check went
+> past the port table: every Corporate route through Core's API, each page in the browser, live Assistant turns, and one
+> upload → parse on the box → index → cited answer → delete round trip. All of that works.
+> 🔴 **(1) The Assistant converted UTC to local time in its head, and got it wrong differently each run.** Core stores
+> `21:00Z`; the gateway's `calendar_list` handed that to the model, which reported the same meeting as "09:30 UTC" on one run
+> and "18:30 IST" on the next (it is 02:30 on the 19th in India; the Meetings page showed it correctly). Fix in the harness
+> gateway (`gateway/src/tools.ts`, `localIso` / `localWeekday`): the read tools now write every time in the user's zone, the
+> same zone as the run's clock line, with the offset in the value (`2026-11-19T02:30+05:30`) and the weekday; the UTC value is
+> not sent beside it. Applies to `calendar_list`, `email_list`, `email_search`, `email_read`. A bare date (all-day) and a time
+> with no offset are left alone. LIVE: three calendar questions and the Assistant page all answer "Thursday, Nov 19, 02:30–03:15".
+> Gateway suite 41 pass (4 new), 11 of 11 mutants red; the suite's gateway now runs in `Asia/Tokyo` on purpose, because the
+> laptop and the box are both in India and a zone that was configured but never passed on would otherwise pass by coincidence.
+> 🔴 **(2) FortiClient ended its session at 11:36; the VPN was back at 11:49; the tunnel was refused until 11:53.** A VPN that
+> vanishes removes the laptop's end and tells the box nothing, so the box's sshd keeps the dead session and with it the reverse
+> forward's port (`127.0.0.1:13011`, added 2026-11-08). Every reconnect then fails `remote port forwarding failed for listen
+> port 13011`, and `ExitOnForwardFailure` makes that one port the whole tunnel: models, parser, speech-to-text and runtimes all
+> unreachable WITH THE VPN UP. It cleared after four minutes only because a probe touched the dead session; untouched it lasts
+> as long as the box's TCP keepalive (about two hours). Fix in `ops/shinrai-laptop-plane-up.sh` (the generated `tunnel.sh`):
+> each tunnel session runs a marker process named after this laptop (`shinrai-tunnel-<hostname>`, instead of `-N`), and before
+> every connection the loop ends the sessions still carrying that marker (the marker's sshd ancestor, then the marker). Only
+> this loop starts sessions with this marker, one at a time, so nobody else's session on the shared account is matched. The
+> tunnel record now carries a revision (`TUNNEL_REV`), so a loop started by an older script is replaced on the next run — it was
+> (`[restart] model tunnel`). Proven on the box against real processes and against a real sshd session with its own reverse
+> port; cutting the live tunnel's ssh: every port answers again in 8 s, exactly one marked session. Bring-up tests 25 pass on
+> the laptop + 1 that needs Linux and passes on the box; 12 of 12 mutants red.
+> RULES: a model must be GIVEN local times, not asked to compute them (the same rule as "a model must be told the date");
+> a test whose configured value equals the machine's own default proves nothing about the wiring; a reverse forward makes the
+> SERVER's view of a dead client part of reconnecting — give every session an identity and end your own dead ones;
+> a stand-in process in a test must outlive what the code under test is supposed to kill, or "it is gone" proves nothing
+> (the first version of the box test passed for the wrong reason and failed for the wrong reason).
+> NOT FIXED, the operator's call: the VPN itself drops (11:17, 11:25, 11:36 today); 43 "failed" files are password-protected
+> PDFs from mail (correct; Files has Unlock); the Calendar page's "Suggested: decline the 4 PM sync… Sana is out" card is
+> hard-coded sample text (`calendar/page.tsx:615`); Hermes (the rollback runtime, and Education/Factory) still passes UTC.
+> Details: `docs/HARNESS-RUNTIME.md`, `ops/SHINRAI-ONE-COMMAND.md`. NOT COMMITTED (either repository).
+
+> 🟢 **2026-11-17 ON THE HARNESS THE MODEL NOW SEES THE PICTURES OF SCANNED PAGES (the "text only" limit of 11-15 is gone).**
+> Core always attached the retrieved pages of scanned documents to a run (≤ 6 JPEGs); the gateway dropped them, because the
+> harness hands pictures to a model through an attachment service and the shipped one writes files. The gateway now brings its
+> own (`gateway/src/attachments.ts`, `MemoryAttachments`): pictures live in memory while a run holds them, are dropped when it
+> ends, and go into the user message in place, each after Core's label line; they count against the window when the conversation
+> is fitted. Core is unchanged. Whether the model reads images is read from the model server's `/props` at start, like the
+> context window (`page pictures 6`, or 0 = left out and the model told). LIVE, same test scan before and after (heading readable
+> by OCR, shapes described nowhere in its text): before "I would need to view the actual image" (10,445 tokens in), after "a red
+> triangle, a blue circle, three green horizontal bars" — all correct (11,287 in; ~840 tokens a page). A real multi-page
+> question: 12,319 in, 38 % of the window. No picture on the box's disk, none in the log. Gateway suite 37 pass (11 new), 19/19
+> mutants red; bring-up 23 pass. 🔴 **The first server build FAILED and I had not checked for it: the harness build type-checks
+> TESTS too** (`tsc -b tsconfig.host.json` includes every package's `tests/`), and two older test files did not pass the new
+> required settings; vitest does not type-check, so the laptop was green. The deploy swaps only after a good build, so the live
+> gateway was untouched. RULES: before shipping harness changes, type-check the package's tests as well (a temporary tsconfig
+> including `src` and `tests`); a capability that needs a service the deployment must not run (here: disk) can often be met by
+> providing that service yourself in the form the deployment allows; ask the engine what it can do instead of assuming it.
+> Not added: attaching your own picture to a chat message (no such feature in Core or the page). NOT COMMITTED (either repository).
+
+> 🟢 **2026-11-16 (late night) THE ASSISTANT HAS A TRAJECTORY TAB — HARNESS FEATURES GO INTO THE ASSISTANT AS A LAYER, NOT
+> BESIDE IT.** The user's correction to the entry below ("why have u added as it is harness shouldn't it be added as a layer in
+> assistant?"): the framed harness app sits next to the Assistant with none of the user's data. So the harness's Trajectory view is
+> now a tab of the Assistant page, on SHINRAI's own runs: three lanes (the model reading its prompt, writing, tools) over one row
+> per step (your message, context given, each model step, each tool call, drafts, questions, citation check), with totals and a
+> search. `projects/shinrai/shared/trajectory.ts` is ONE pure builder over the frames Core already emits, run twice on the same
+> frames — by the page as they arrive, and by Core (a second tap beside the run journal), which stores the result with the answer
+> (`chat_turns.trajectory`, additive, re-checked when read; the journal is pruned after a day). No runtime change, so Hermes
+> products get it too. LIVE on a real Corporate run: 36 frames → 6 rows, stored == live (same rows and order, 2 ms apart), same 13
+> rows after a page reload. Tests: Core 14, page 8, 30 of 30 mutants red; Core unit 2,873 (one unrelated timing test flaked under
+> load and passes alone). Limits: no per-step token counts (the runtime reports the run's total), no system-prompt row, answers
+> from before this show their text with "steps were not recorded", and a model step that wrote nothing is inferred from a gap of
+> 250 ms or more before a tool call. RULES: when a user asks for a harness feature "in SHINRAI", they mean in the Assistant, on
+> their data — build it from Core's own events, do not frame the other app; what the page shows live and what is stored must come
+> from the same function over the same input, or they will drift. Details: `docs/HARNESS-RUNTIME.md`. NOT COMMITTED.
+> **THE SEPARATE HARNESS PAGE IS GONE (same night, on the user's "Yes, remove it").** Removed: the sidebar entry and page (the old
+> address is a 404), its frame allowance in the page's content policy, its texts and styles, the tunnel forward, table row and
+> start step in the one command (16 ports UP, `:3080` closed), the box start script, the workspace document, and the plugin, patch
+> file and backdrop in the harness gateway package (its 26 gateway tests still pass; the server copy matches the laptop source).
+> The app is stopped on the box. Nothing was deleted: every removed file is in the git-ignored
+> `salvage/harness-workspace-2026-11-16/`. A bring-up test now fails if the one command ever starts or forwards a harness web app
+> again (3 of 3 mutants red). The harness GATEWAY on `:8811` — the Assistant's runtime — is a different thing and is unchanged.
+> STILL TRUE, AND WORTH KEEPING FROM THE ENTRY BELOW: the box account is in the `docker` group (root on the box) and its home holds
+> other people's work, so nothing with a shell may run under it outside a sandbox.
+
+> ⚪ **REMOVED the same night — see the entry above. Kept as the record of what was built and why it was sandboxed.**
+> **2026-11-16 (night) THE WHOLE HARNESS WEB APP IS INSIDE SHINRAI (Corporate → Harness), IN SHINRAI'S COLOURS, SANDBOXED ON THE
+> BOX.** The user asked for every harness front-end feature (trajectory and the rest), not ports of single panels. The Harness page
+> frames the REAL harness web app (`snh web`), so each panel is the harness's own component; a plugin in the gateway package
+> (`…/gateway/src/workspace.ts`, `shinrai-workspace.patch.yml`) adds SHINRAI's palette, typeface and chat backdrop through the web
+> server's two extension points, with no harness package modified. `ops/shinrai-box-harness-web.sh` runs it; the one command starts
+> it, forwards it and counts it (`3080 harness-web`, 17 ports UP). 🔴 **THE FIRST RUN SHOWED THE BOX ACCOUNT'S WHOLE HOME FOLDER IN
+> THE APP'S FOLDER PICKER, AND THAT ACCOUNT IS IN THE `docker` GROUP (root on the box).** The harness web server has no login and
+> gives its user an agent with a shell. So the app runs in user+network+mount+process namespaces: no network (its `:3080` exists only
+> inside; the way in is a 0600 unix socket the laptop reaches with `ssh -L 3080:<socket>`; the one way out is a socket to the model
+> server), every real disk read-only, `/home` `/root` `/run` `/storage` hidden behind RAM folders, a RAM-only home, an emptied
+> environment, and the namespace's root given up (a nested user namespace) before the app starts. No key goes in. Checked from
+> inside and from the agent's own shell: `ls /home` → `saveenas shinrai`, internet `curl` exit 6, and with the harness's widest
+> mode approved in its own approval card, `echo hello > /etc/…` still "Read-only file system". **ISHIZUE fails every turn without
+> the harness memory program** (`gbrain`, off here: it keeps a store on disk) — "required configured tools are not installed"; a
+> preset cannot be patched, so the start script derives a `shinrai` preset from the shipped file at every start (the four
+> `mcp__gbrain__*` names removed) and stops if the file changes shape. Seen working: files, capability cards, skills, shell,
+> to-dos, a background job, the question card, the approval card, the Trajectory tab, inside SHINRAI's page. **LIMITS, on purpose:**
+> the workspace has NO SHINRAI data (no login → no tenant's mail, calendar, files or Brain; those stay on the Assistant page behind
+> Core); nothing survives a restart; no internet inside (web, browser tool, account connections, installs); one model slot shared
+> with the Assistant. Tests: bring-up 23 pass with 15/15 mutants red, page unit 678 pass, gateway package unchanged (31 pass).
+> RULES: an app with no login and a shell does not get a port on a shared machine — it gets namespaces and a socket; check what the
+> ACCOUNT can reach (groups, sockets, mounts) before running anything agentic under it; hiding with mounts is only real once the
+> privilege that made them is gone; a required capability you switched off will fail somewhere else — send one real message
+> before calling a composition working. Details: `docs/HARNESS-WORKSPACE.md`. NOT COMMITTED (either repository).
+
+> 🟢 **2026-11-15/16 THE CORPORATE ASSISTANT RUNS ON SHINRAI HARNESS; HERMES STAYS UP AS THE ROLLBACK; `SHINRAI-START.cmd` STARTS
+> EVERYTHING.** A new harness package (`SHINRAI-HARNESS/backend/packages/shinrai/gateway`) serves the runtime contract Core already
+> used (`POST /v1/runs` + SSE, `/stop`, `/approval`, `/clarify`, `/health`), so **Core's code did not change**: ONE line decides it,
+> `SHINRAI_AGENT_RUNTIME_URL_CORPORATE=http://127.0.0.1:8811` in `BE/.env` (`:8801` = Hermes; same key for both).
+> `ops/shinrai-laptop-plane-up.sh` reads that URL and, when it names `:8811`, starts the gateway on the box
+> (`ops/shinrai-box-harness-runtime.sh`), forwards `:8811` and counts it in the plane. Each run is one fresh in-memory agent:
+> Core's instructions plus ONE current-date line are the WHOLE system prompt, the conversation is replayed as real turns (fitted to
+> the model's window, oldest exchanges dropped and said so), read tools go through Core's `/internal/read` with the run's tenant
+> and are fenced untrusted, write tools only mint unsigned intents that Core signs (moat unchanged, 8 Corporate kinds ⊆ the frozen
+> union), `clarify` asks the human mid-run. Mounted from the harness: model retry, token meter, tool-result pruner + compaction
+> engine (pruning tested; its summarising step was never triggered in tests). NOT mounted, on purpose: bash, jobs, browser, MCP,
+> code mode, attachments, document analysis, markdown brain, schedules, teams (shell / network / disk / stored sessions) and
+> subagents, goals, todo, skills (unevaluated on one model slot); the harness web UI is not used because it talks to the harness's
+> own host and session store, past Core's login, tenant wall, approvals and citations. Security: loopback-only listen and
+> loopback-only read URL (refused at start otherwise), tenant-id format check, 8 runs in flight, 10-minute run cap. Nothing persists
+> on the box (tmpfs home, no session store, no prompts in the log). Verified: gateway tests 26 pass, 18 of 18 mutants red, bring-up
+> tests 22 pass (+3 wiring mutants red), and LIVE through Core's chat route — every Corporate tool (mail list/search/read, calendar
+> list/propose, files list/read, brain search, all 8 mint tools, handover, clarify) plus the approval and clarify cards in the
+> Assistant page. **Found and fixed on the way:** nothing told the model the date, so "tomorrow" was booked on a wrong day (Hermes
+> injected a clock itself) — the gateway now appends one clock line per run; the composition assumed a 65,536-token window on a
+> 32,768 box — the start script reads it from the model server; the plane table glued `fct-compile` to its role. **Limits:**
+> Corporate only; text only (page images dropped — the harness carries images only through its on-disk attachment store); no web
+> research (this box has no search service on either runtime); Gmail/Calendar show "Reconnect needed" until the Google login is
+> renewed. RULES: a runtime swap that keeps the wire contract is a URL, not a code change — keep the old runtime running until the
+> new one has been used for real; a model must be TOLD the date; never mount a capability you could not make fire once.
+> **THE CONTEXT METER (2026-11-16)** — the harness's composer meter, in SHINRAI's colours: a ring by the send button (amber from
+> 70 %, red from 90 %) with a panel, and a token line under each answer. The gateway reports `usage` + `context` on
+> `run.completed` → Core sanitises (`BE/src/lib/runStats.ts`) and passes them on the EXISTING `run_finished` frame (no new event
+> type) → the page shows them; Core also stores them with the turn (`chat_turns.run_stats`, additive), so a reload keeps them.
+> First reading: a one-line question already fills 35–41 % of the 32,768-token window (instructions + grounding + tool list).
+> Found on the way: the model server reports only NEWLY read tokens when its prompt cache hits, and the harness keeps cached and
+> uncached input apart — summing only the uncached count showed 502 tokens of context for an 11K prompt. Verified: gateway 26 pass
+> (22/22 mutants red), Core unit 2,859 pass (9/9 red), page suite 0 failures (6/6 red), live in the Assistant page incl. after a
+> reload. 🔴 **CORRECTION to my own report of 2026-11-16 00:45:** the page server did NOT "stop after Ready" — it was never
+> restarted. The detached relaunch appended to ONE shared log; the Core it had started earlier kept that file open, so the next
+> launch's first redirect failed and nothing ran, while the launcher returned 0 and I read the old log tail as new. RULES: a
+> relaunch writes to its OWN fresh log and is judged by that log's header and the port; a token count from a caching model
+> server is cached + uncached.
+> Details, the start file, update and rollback steps: `docs/HARNESS-RUNTIME.md`. NOT COMMITTED (either repository).
+
 > 🔴 **2026-10-12 DOCUMENTS WERE READ INCOMPLETELY AND NOBODY WAS TOLD; NOW EVERY PAGE IS READ, PICTURES INCLUDED, AND A POOR
 > READING SAYS SO.** User: the TPC brochure was "poorly extracted". Measured (word-level completeness probe, text layer + full-page
 > OCR vs the index): 93.3% of visible words arrived; the rest sat in pictures. Fixed test-first, mutation-proven, live-verified:

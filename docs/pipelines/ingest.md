@@ -75,6 +75,20 @@ is ~7 px per letter and no OCR can read it); legacy `.doc/.ppt/.xls` need LibreO
 neighbouring tokens ("133Students47%"); a PDF whose text layer is letter-spaced ("A c a d emi c") keeps its spacing.
 Time grows with pictures: this brochure takes ~4–6 min (was ~70 s, with 3 pages silently lost).
 
+**Long books (2026-11-08).** A PDF of at least 200 pages (`SHINRAI_INGEST_TEXT_LAYER_PAGES`) whose own text layer holds 200+
+characters on at least 95% of its pages is read with LiteParse's page OCR OFF (`parser_meta.page_ocr: "skipped_text_layer"`);
+its pictures still go through the picture pass and its nearly empty pages through the rescue, both bounded as above. Measured on
+a 1,373-page textbook: with page OCR on, LiteParse spent ~2 s on every born-digital page (20 pages: 40 s, 9 OCR requests, none
+kept; off: 0.2 s), so the book needed hours and every one of twelve attempts ran out Core's 20-minute budget ("the document
+parser could not be reached"). Shorter documents and partly scanned ones are read exactly as before.
+
+**How much of a document reaches the Brain (2026-11-08).** Up to **5,000 chunks** — GBrain's own limit
+(`brain/shinrai_gbrain/guards.py MAX_CHUNKS_PER_DOC`; `BE/src/lib/brainIndexLimit.ts`, a test reads one from the other). Core used
+to keep the first **400** of every document and drop the rest silently: "Data Mining: The Textbook" (746 pages) and a 27-page
+terms document made of tables were marked done with exactly 400 chunks. A document longer than 5,000 is indexed up to the limit
+and its row says so (`index_partial: {indexed, total}` and a `reason` shown on the Files badge). The index wait grows with the
+document (60 ms a chunk, 2 min minimum, 290 s maximum — fetch abandons a response at 300 s); the box embeds ~30 chunks/s.
+
 **How large a file may be (2026-10-12).** One setting, `SHINRAI_INGEST_MAX_UPLOAD_MB` (default **100**), read when used by BOTH the
 Core BE (`lib/uploadLimit.ts`) and the sidecar (`guards.max_upload_bytes`). It was a fixed 25 MB in the BE and 20 MB in the
 sidecar, so a 22 MB, 78-page lecture deck passed the first and was refused by the second ("ingest 413"), none of it read, and a
@@ -99,7 +113,7 @@ with the vision model, and ADDS the text as page-numbered chunks (`source_lane: 
 deterministic one). Nothing is replaced — the deterministic chunks keep their boxes, and a vision chunk takes the page's overall
 box from the existing region matching (the model supplies words, never coordinates). A page it cannot read adds nothing; a model
 that is down ends the pass at the first failure and never fails the document; `quality.vision_read_pages` lists only pages read
-AND under the 400-chunk cap; the Files chip then reads "Low-confidence OCR pages re-read by the vision model (N pages)".
+AND under the Brain's chunk cap (5,000 since 2026-11-08; it was 400); the Files chip then reads "Low-confidence OCR pages re-read by the vision model (N pages)".
 **Off unless `SHINRAI_WEAK_PAGE_VISION_URL` is set** (an OpenAI-compatible vision endpoint; on the laptop plane
 `http://127.0.0.1:8910/v1`); `SHINRAI_WEAK_PAGE_VISION_MAX_PAGES` (120), `…_BUDGET_S` (900), `…_MODEL` (pin; default = what the
 endpoint serves). It is deliberately NOT `SHINRAI_QWEN9B_DOC_URL`: that switches on the PixelRAG lane (`pixelragDoc.ts`), which

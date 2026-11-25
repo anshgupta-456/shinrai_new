@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SHINRAI Corporate Architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column (~72ch) with full-bleed figure bands for the two diagrams; laptop = indigo, server = jade, approval = hanko red. */
+:root {
+  --paper: #f5f6f9;
+  --surface: #ffffff;
+  --ink: #151a2a;
+  --muted: #586074;
+  --line: #d6dbe6;
+  --ai: #2b3d8f;          /* 藍 indigo: the laptop / data side, links, accents */
+  --ai-soft: #e7eaf6;
+  --jade: #19735a;        /* the processing server */
+  --jade-soft: #e2f1eb;
+  --hanko: #c2362b;       /* the approval seal: only on the moat */
+  --hanko-soft: #fbe9e7;
+  --amber: #9a6410;       /* loops, retries, background jobs */
+  --amber-soft: #fbf0dc;
+  --code-bg: #eef0f5;
+  --display: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+  --body: "IBM Plex Sans", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0e121d; --surface: #151a28; --ink: #e5e8f1; --muted: #9ba3b7; --line: #2a3146;
+    --ai: #93a4ff; --ai-soft: #1b2244; --jade: #5ccaa4; --jade-soft: #0f2a21;
+    --hanko: #ff7b6e; --hanko-soft: #35161a; --amber: #e3ad55; --amber-soft: #2e2311; --code-bg: #1c2233;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0e121d; --surface: #151a28; --ink: #e5e8f1; --muted: #9ba3b7; --line: #2a3146;
+  --ai: #93a4ff; --ai-soft: #1b2244; --jade: #5ccaa4; --jade-soft: #0f2a21;
+  --hanko: #ff7b6e; --hanko-soft: #35161a; --amber: #e3ad55; --amber-soft: #2e2311; --code-bg: #1c2233;
+  color-scheme: dark;
+}
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  background: var(--paper); color: var(--ink);
+  font-family: var(--body); font-size: 16px; line-height: 1.62;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 64px;
+}
+.wrap { max-width: 920px; margin: 0 auto; }
+.prose { max-width: 72ch; }
+h1, h2, h3, h4 { font-family: var(--display); text-wrap: balance; line-height: 1.25; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 900; letter-spacing: -0.01em; }
+h2 { font-size: 1.6rem; font-weight: 700; padding-top: 8px; }
+h3 { font-size: 1.15rem; font-weight: 700; }
+h4 { font-size: 1rem; font-weight: 700; }
+p { margin: 0; }
+a { color: var(--ai); text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--ai); outline-offset: 2px; border-radius: 3px; }
+code, .mono { font-family: var(--mono); font-size: 0.86em; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.eyebrow { font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+
+/* header */
+header.top { padding-block: 48px 28px; border-bottom: 1px solid var(--line); display: grid; gap: 18px; }
+.titlerow { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; }
+.seal {
+  width: 74px; height: 74px; border-radius: 50%; border: 3px solid var(--hanko); color: var(--hanko);
+  display: grid; place-items: center; font-family: var(--display); font-weight: 900; font-size: 1.5rem;
+  line-height: 1; flex: none; transform: rotate(-6deg);
+}
+.seal span { display: block; text-align: center; }
+.meta { display: flex; gap: 8px 20px; flex-wrap: wrap; color: var(--muted); font-size: 0.9rem; }
+.meta b { color: var(--ink); font-weight: 600; }
+
+/* table of contents */
+nav.toc { padding-block: 20px; border-bottom: 1px solid var(--line); }
+nav.toc ol { margin: 10px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 20px; counter-reset: s; }
+nav.toc li { counter-increment: s; font-size: 0.94rem; }
+nav.toc li::before { content: counter(s, decimal-leading-zero) "  "; font-family: var(--mono); color: var(--muted); font-size: 0.8rem; }
+nav.toc a { text-decoration: none; }
+nav.toc a:hover { text-decoration: underline; }
+
+section { padding-block: 40px 8px; display: grid; gap: 16px; scroll-margin-top: 12px; }
+section > .eyebrow { margin-bottom: -8px; }
+
+/* motto */
+.motto {
+  border: 1px solid var(--line); background: var(--surface); border-radius: 10px;
+  padding: 24px; display: grid; gap: 14px;
+}
+.motto blockquote { margin: 0; font-family: var(--display); font-weight: 700; font-size: clamp(1.25rem, 3vw, 1.6rem); line-height: 1.4; }
+.motto blockquote .ja { display: block; font-size: 0.8em; color: var(--muted); font-weight: 500; margin-top: 6px; }
+.promises { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.promise { border-top: 3px solid var(--ai); padding-top: 10px; display: grid; gap: 4px; align-content: start; }
+.promise.red { border-top-color: var(--hanko); }
+.promise.jade { border-top-color: var(--jade); }
+.promise.amber { border-top-color: var(--amber); }
+.promise h4 { font-size: 0.98rem; }
+.promise p { font-size: 0.9rem; color: var(--muted); }
+
+/* tables */
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { font-family: var(--mono); font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 500; background: var(--paper); }
+tr:last-child td { border-bottom: 0; }
+td code { white-space: nowrap; }
+td.wrapcode code { white-space: normal; }
+
+.chip { display: inline-block; font-family: var(--mono); font-size: 0.72rem; padding: 1px 7px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+.chip.laptop { color: var(--ai); }
+.chip.server { color: var(--jade); }
+.chip.moat { color: var(--hanko); }
+.chip.loop { color: var(--amber); }
+
+/* figures */
+figure { margin: 0; display: grid; gap: 10px; }
+.figband { padding-block: 16px 8px; max-width: 1720px; margin: 0 auto; }
+.figband figure { gap: 12px; }
+.figframe { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 12px; }
+.figframe svg { display: block; width: 100%; height: auto; min-width: 1100px; max-width: 1680px; margin: 0 auto; }
+.figframe.brief svg { min-width: 900px; max-width: 1320px; }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 90ch; margin: 0 auto; width: 100%; }
+.figtitle { max-width: 1500px; margin: 0 auto; width: 100%; display: grid; gap: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 0.82rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 22px; height: 12px; border-radius: 3px; display: inline-block; border: 1.5px solid; }
+.sw.l { background: var(--ai-soft); border-color: var(--ai); }
+.sw.s { background: var(--jade-soft); border-color: var(--jade); }
+.sw.m { background: var(--hanko-soft); border-color: var(--hanko); }
+.sw.a { border-style: dashed; border-color: var(--amber); background: var(--amber-soft); }
+
+/* svg classes (styled from the page so both themes work) */
+.d-txt { fill: var(--ink); font-family: var(--body); font-size: 12.5px; }
+.d-sm { fill: var(--muted); font-family: var(--body); font-size: 11px; }
+.d-mono { fill: var(--muted); font-family: var(--mono); font-size: 10.5px; }
+.d-h { fill: var(--ink); font-family: var(--display); font-weight: 700; font-size: 14px; }
+.d-zone-h { font-family: var(--display); font-weight: 900; font-size: 15px; letter-spacing: 0.04em; }
+.d-num { fill: var(--surface); font-family: var(--mono); font-size: 10.5px; font-weight: 500; }
+.d-box { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
+.d-lap { fill: var(--ai-soft); stroke: var(--ai); stroke-width: 1.2; }
+.d-srv { fill: var(--jade-soft); stroke: var(--jade); stroke-width: 1.2; }
+.d-moat { fill: var(--hanko-soft); stroke: var(--hanko); stroke-width: 1.4; }
+.d-loop { fill: var(--amber-soft); stroke: var(--amber); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.d-zone-lap { fill: none; stroke: var(--ai); stroke-width: 1.5; stroke-dasharray: 2 5; }
+.d-zone-srv { fill: none; stroke: var(--jade); stroke-width: 1.5; stroke-dasharray: 2 5; }
+.d-zl { fill: var(--ai); }
+.d-zs { fill: var(--jade); }
+.d-zm { fill: var(--hanko); }
+.d-za { fill: var(--amber); }
+.d-arrow { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.d-arrow-ai { stroke: var(--ai); stroke-width: 1.5; fill: none; }
+.d-arrow-srv { stroke: var(--jade); stroke-width: 1.5; fill: none; }
+.d-arrow-moat { stroke: var(--hanko); stroke-width: 1.8; fill: none; }
+.d-arrow-loop { stroke: var(--amber); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+.d-head { fill: var(--muted); }
+.d-head-ai { fill: var(--ai); }
+.d-head-srv { fill: var(--jade); }
+.d-head-moat { fill: var(--hanko); }
+.d-head-loop { fill: var(--amber); }
+.d-dot-ai { fill: var(--ai); }
+.d-dot-srv { fill: var(--jade); }
+.d-dot-moat { fill: var(--hanko); }
+.d-dot-loop { fill: var(--amber); }
+.d-dot-ink { fill: var(--ink); }
+
+.d-tag { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.06em; }
+.d-t { fill: var(--ink); font-family: var(--body); font-weight: 600; font-size: 12.5px; }
+.d-d { fill: var(--muted); font-family: var(--body); font-size: 11px; }
+.d-lane { fill: var(--ink); font-family: var(--display); font-weight: 900; font-size: 13px; letter-spacing: 0.06em; }
+.d-loopt { fill: var(--amber); font-family: var(--body); font-size: 11px; font-weight: 500; }
+.d-sep { stroke: var(--line); stroke-width: 1; }
+.d-zx { fill: var(--muted); }
+.d-tunnel { fill: var(--paper); stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 4; }
+
+/* pipeline sections */
+.steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+.steps > li { counter-increment: st; display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start; }
+.steps > li::before {
+  content: counter(st); font-family: var(--mono); font-size: 0.8rem; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--ai-soft); color: var(--ai); border: 1px solid var(--ai); margin-top: 1px;
+}
+.steps > li > div { min-width: 0; display: grid; gap: 3px; }
+.steps > li b { font-weight: 600; }
+.steps .where { font-size: 0.85rem; color: var(--muted); }
+.note { border-left: 3px solid var(--amber); background: var(--amber-soft); padding: 10px 14px; border-radius: 0 6px 6px 0; font-size: 0.92rem; }
+.note.red { border-left-color: var(--hanko); background: var(--hanko-soft); }
+.note.jade { border-left-color: var(--jade); background: var(--jade-soft); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.card { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 14px 16px; display: grid; gap: 6px; min-width: 0; align-content: start; }
+.card h4 { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.card p, .card li { font-size: 0.9rem; }
+.card ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
+pre.tree {
+  font-family: var(--mono); font-size: 0.82rem; line-height: 1.55; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; padding: 14px 16px; overflow-x: auto; margin: 0;
+}
+pre.tree .c { color: var(--muted); }
+pre.tree .d { color: var(--ai); font-weight: 500; }
+pre.tree .s { color: var(--jade); font-weight: 500; }
+details { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+details > summary { cursor: pointer; padding: 12px 16px; font-family: var(--display); font-weight: 700; list-style: none; display: flex; justify-content: space-between; gap: 10px; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::after { content: "+"; font-family: var(--mono); color: var(--muted); }
+details[open] > summary::after { content: "−"; }
+details > .inner { padding: 0 16px 16px; display: grid; gap: 12px; }
+footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.85rem; display: grid; gap: 6px; }
+/* Print / PDF: A4 portrait for text, an A3 landscape page for each diagram, light colors, nothing clipped. */
+@page { size: A4 portrait; margin: 14mm 13mm; }
+@page wide { size: 450mm 390mm; margin: 10mm; }
+@media print {
+  :root { --paper: #ffffff; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html { scroll-behavior: auto; }
+  body { font-size: 10.5pt; line-height: 1.5; padding-block: 0; }
+  .wrap { max-width: none; }
+  .figband { page: wide; max-width: none; padding-block: 0; break-before: page; break-after: page; }
+  .figframe, .tbl { overflow: visible; }
+  .figframe svg, .figframe.brief svg { min-width: 0; max-width: 100%; width: 100%; max-height: 318mm; }
+  .figframe.brief svg { max-width: 1320px; }
+  .figband figure { break-inside: auto; }
+  td code { white-space: normal; }
+  pre.tree { white-space: pre-wrap; font-size: 7.5pt; }
+  section { padding-block: 22px 4px; }
+  h2, h3, h4, .eyebrow { break-after: avoid; }
+  tr, .card, .note, .steps > li, .promise { break-inside: avoid; }
+  a { text-decoration: none; }
+}
+@media (max-width: 560px) {
+  body { font-size: 15px; }
+  .steps > li { grid-template-columns: 28px 1fr; gap: 8px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="titlerow">
+    <div class="seal" aria-hidden="true"><span>信<br>頼</span></div>
+    <div style="display:grid;gap:6px;min-width:0">
+      <div class="eyebrow">SHINRAI · Corporate edition · Architecture</div>
+      <h1>SHINRAI Corporate</h1>
+    </div>
+  </div>
+  <p class="prose">An on-premise AI workspace for Japanese companies. It reads your mail, documents and meetings, answers questions with a citation to the exact place each fact came from, and drafts replies, invitations and minutes that a person approves before anything leaves the building. This page explains what the Corporate product does, how it runs, which models do which job, and every pipeline step by step.</p>
+  <div class="meta">
+    <span>State as of <b>12 Nov 2026, 22:45</b></span>
+    <span>Branch <b class="mono">corporate-mail-rules-meet-import-sync-2026-10-28</b> · HEAD <b class="mono">a0be050f</b> + uncommitted work</span>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Contents">
+  <div class="eyebrow">Contents</div>
+  <ol>
+    <li><a href="#motto">Motto and what we are building</a></li>
+    <li><a href="#product">What Corporate does</a></li>
+    <li><a href="#where">Where it runs</a></li>
+    <li><a href="#inference">The inference system</a></li>
+    <li><a href="#full">Diagram 1 · Full system flow</a></li>
+    <li><a href="#mail">Mail pipeline</a></li>
+    <li><a href="#calendar">Calendar pipeline</a></li>
+    <li><a href="#docs">Documents and the Brain (RAG)</a></li>
+    <li><a href="#assistant">The Assistant turn</a></li>
+    <li><a href="#meetings">Meetings and transcription</a></li>
+    <li><a href="#approvals">Approve-then-send</a></li>
+    <li><a href="#loops">Background loops</a></li>
+    <li><a href="#brief">Diagram 2 · Architecture in brief</a></li>
+    <li><a href="#tech">Technologies</a></li>
+    <li><a href="#dirs">Working directories</a></li>
+    <li><a href="#rules">Rules we never break</a></li>
+    <li><a href="#limits">Known limits</a></li>
+    <li><a href="#run">How to run it</a></li>
+  </ol>
+</nav>
+
+<!-- 01 motto -->
+<section id="motto">
+  <div class="eyebrow">01 · Motto</div>
+  <h2>What we are building, and why it is called trust</h2>
+  <div class="motto">
+    <blockquote>The AI drafts. A person approves. Every answer shows where it came from.
+      <span class="ja">AIが下書きし、人が承認する。すべての答えに出典を。</span></blockquote>
+    <div class="promises">
+      <div class="promise jade"><h4>Stays on the premises</h4><p>Every model, OCR engine and transcriber runs on hardware we control. No tenant data goes to a cloud model, ever.</p></div>
+      <div class="promise red"><h4>A person approves first</h4><p>Mail, invitations, minutes and records are drafts sealed with an HMAC token. Nothing leaves until someone presses Approve.</p></div>
+      <div class="promise"><h4>Every claim is cited</h4><p>Answers carry numbered sources. Clicking one opens the page with the quoted passage highlighted, and a checker marks each citation supported, partial or unsupported.</p></div>
+      <div class="promise amber"><h4>Japanese and English</h4><p>The interface follows the chosen language; chat answers in the language of the question; replies follow the language of the email.</p></div>
+    </div>
+  </div>
+  <div class="prose" style="display:grid;gap:12px">
+    <p><b>SHINRAI</b> (信頼, trust) is one codebase with three products kept apart by namespace: <b>Corporate</b> (mail, calendar, meetings, files, assistant), Education (grading, exams) and Factory (drawings to CAD). This document covers Corporate only. Corporate and Education share code and infrastructure but never data: every database file, Brain index and approval is scoped to one tenant and one product.</p>
+    <p><b>Where things stand on 12 November 2026.</b> The model plane moved to a lab server (192.168.30.206) in September, after the H200 account expired. Since 8 November the rule is <i>processing on the server, data on the laptop</i>. The server runs every model, OCR, document parsing, speech-to-text and the agent runtimes, and it keeps nothing. The laptop runs Core, the front end and the Brain index, and holds every database, file and chat. The "genius" role is served by <b>Qwen3.5-9B with vision</b>, not the Gemma 4 26B named in older documents: the server's two cards (8 GB and 12 GB) cannot hold the 26B on GPU. The last commit (28 Oct) added the corporate mail rules, the Security folder, header signals, Google Meet transcript import and 100-thread sync; a lot of newer work is still uncommitted, including the Meet recorder extension and the stateless runtimes.</p>
+  </div>
+</section>
+
+<!-- 02 product -->
+<section id="product">
+  <div class="eyebrow">02 · The product</div>
+  <h2>What Corporate does, page by page</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Page</th><th>What a person does</th><th>What happens underneath</th></tr></thead>
+    <tbody>
+      <tr><td><b>Home</b></td><td>Sees today: mail that needs a reply, meetings, pending approvals, and tasks found in mail.</td><td>Briefing built from stored mail counts and calendar events. The action center finds asks, dates and approvals deterministically; only a complex ask goes to the fast lane, and every task it proposes must quote its source word for word.</td></tr>
+      <tr><td><b>Assistant</b></td><td>Asks anything about their mail, files and meetings; asks it to draft a reply or an event.</td><td>Brain search, an agent run on the server, numbered citations checked by Core, drafts sent to Approvals.</td></tr>
+      <tr><td><b>Email</b></td><td>Gmail-style inbox with nine smart folders, an AI overview per thread, and reply drafts.</td><td>Sync every ~3 min, deterministic rules, fast-lane triage, every thread indexed in the Brain, drafts grounded in the Brain.</td></tr>
+      <tr><td><b>Calendar</b></td><td>Month, week and day views; asks the dock to create or move an event.</td><td>Calendar snapshot each sync tick; writes only through an approval.</td></tr>
+      <tr><td><b>Meetings</b></td><td>Picks a meeting, records the mic or the Meet tab, gets a diarized transcript, renames speakers, generates minutes.</td><td>Speech-to-text and speaker separation on the server, transcript indexed in the Brain, minutes from the genius, approval to save.</td></tr>
+      <tr><td><b>Files</b></td><td>Uploads documents, sees how well each was read, presses Read again, unlocks a PDF.</td><td>Parser and OCR on the server, weak pages re-read by the vision model, chunks indexed in the Brain.</td></tr>
+      <tr><td><b>Brain</b></td><td>Searches everything indexed, by tab: documents, mail, attachments, transcripts.</td><td>GBrain hybrid search (vectors + Japanese full text), reranked.</td></tr>
+      <tr><td><b>Approvals</b></td><td>Reviews every pending draft and approves or rejects it.</td><td>One-shot claim, HMAC seal check, then the executor sends or saves.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 03 where -->
+<section id="where">
+  <div class="eyebrow">03 · Topology</div>
+  <h2>Where it runs</h2>
+  <p class="prose">Two machines joined by one SSH tunnel. The laptop sees every server service on a loopback port, so Core's settings are the same whether a service runs locally or remotely. The tunnel is a reconnecting loop: when the VPN drops it comes back within about 30 seconds. The agent runtimes reach Core through a reverse forward to a separate read-only listener, never to Core's main port.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Laptop port</th><th>Service</th><th>Runs on</th><th>What it is for</th></tr></thead>
+    <tbody>
+      <tr><td><code>:3137</code></td><td>Front end (Next.js, production build)</td><td><span class="chip laptop">laptop</span></td><td>All pages, EN/JA</td></tr>
+      <tr><td><code>:3001</code></td><td>Core BE (Node + Express)</td><td><span class="chip laptop">laptop</span></td><td>Every API, every pipeline, every background loop</td></tr>
+      <tr><td><code>:3011</code></td><td>Core read-only listener</td><td><span class="chip laptop">laptop</span></td><td>Read tools for the agent runtimes, reached from the server as <code>:13011</code></td></tr>
+      <tr><td><code>:8210</code></td><td>GBrain</td><td><span class="chip laptop">laptop</span></td><td>The index: chunks, vectors, Japanese full text, memory facts</td></tr>
+      <tr><td><code>:8910 → 8009</code></td><td>Genius: Qwen3.5-9B + vision</td><td><span class="chip server">server GPU 1</span></td><td>Answers, drafts, minutes, page vision</td></tr>
+      <tr><td><code>:8004</code></td><td>Fast lane: Gemma 4 E4B (text)</td><td><span class="chip server">server GPU 0</span></td><td>Planning, triage, summaries; optional (see the inference table)</td></tr>
+      <tr><td><code>:8220</code> / <code>:8221</code></td><td>bge-m3 embedder / bge-reranker-v2-m3</td><td><span class="chip server">server GPU 0</span></td><td>Called by GBrain only</td></tr>
+      <tr><td><code>:8829</code></td><td>PaddleOCR balancer → 3 replicas (8830–8832)</td><td><span class="chip server">server CPU</span></td><td>Japanese + English OCR</td></tr>
+      <tr><td><code>:8219 → 8209</code></td><td>Ingest sidecar (document parser)</td><td><span class="chip server">server CPU</span></td><td>Every Corporate document is parsed here</td></tr>
+      <tr><td><code>:8211</code></td><td>Speech-to-text (ASR)</td><td><span class="chip server">server CPU</span></td><td>Transcripts, speakers, live caption windows</td></tr>
+      <tr><td><code>:8801</code></td><td>Hermes agent runtime, Corporate (8802 Education, 8805 Factory)</td><td><span class="chip server">server CPU, RAM only</span></td><td>The agentic Assistant turn</td></tr>
+      <tr><td><code>:8003</code></td><td>Gemma 4 26B-A4B on CPU</td><td><span class="chip server">server CPU, opt-in</span></td><td>Not used by default (100–250 s per page image)</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note jade">The server is shared with other accounts, so nothing it runs keeps user data: runtime homes live in RAM and are recreated at each start, Core sends each run its own conversation, the transcriber's temp folder is emptied on start, and the approval-signing secret never leaves the laptop.</div>
+</section>
+
+<!-- 04 inference -->
+<section id="inference">
+  <div class="eyebrow">04 · Inference</div>
+  <h2>The inference system</h2>
+  <p class="prose">Nine model roles do the work. Three are language models (one of them off by default); the rest embed text, rank it, read pixels or listen. All of them are served on-prem, with llama.cpp for the GGUF models and Python services for OCR and speech.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Role</th><th>Model</th><th>Served how</th><th>Used for</th></tr></thead>
+    <tbody>
+      <tr><td><b>Genius</b></td><td>Qwen3.5-9B Q4_K_M + mmproj F16 (vision)</td><td class="wrapcode">llama-server on the RTX 3060 12 GB · <code>-c 32768 -np 1</code> (one request at a time) · reasoning budget 0 (thinking off) · <code>--jinja</code></td><td>Assistant answers (through Hermes), reply drafts, meeting minutes, weak-page vision, scan pages shown to the Assistant</td></tr>
+      <tr><td><b>Fast lane</b></td><td>Gemma 4 E4B Q4_K_M (text only)</td><td>llama-server on the RTX 2060 SUPER, 4K context, partial GPU offload (~19 tok/s). Optional: with <code>SHINRAI_FASTLANE_URL</code> unset every fast call goes to the genius; with it set (as here) and the model not answering, those calls fail and are skipped</td><td>Turn planning, mail triage, reader overview, second opinion, conversation summaries, chat memory</td></tr>
+      <tr><td><b>Embedder</b></td><td>bge-m3 FP16 (1024 dims)</td><td>llama-server <code>--embedding --pooling cls</code>; 512-token physical batch, so GBrain halves any longer text and pools the halves</td><td>Every chunk and every query</td></tr>
+      <tr><td><b>Reranker</b></td><td>bge-reranker-v2-m3 FP16</td><td>llama-server <code>--reranking</code>; 12 s timeout, falls back to the fused order</td><td>Final ordering of Brain search results</td></tr>
+      <tr><td><b>OCR</b></td><td>PaddleOCR 2.10 (PaddlePaddle 3.3.1), japan + en</td><td>3 CPU processes behind a least-busy balancer; detection limit 2880 px; each restarts itself past 16 GB; numbers re-read close up; <code>auto</code> re-reads non-Japanese pages with the English engine</td><td>Scans, photos, pictures inside documents</td></tr>
+      <tr><td><b>Speech</b></td><td>kotoba-whisper v2.0 (Japanese), faster-whisper large-v3-turbo (other)</td><td>faster-whisper 1.2.1 (CTranslate2) on CPU, int8, beam 5 for transcripts, greedy for captions, half the cores; one transcription at a time, a second waits 10 s then gets 503</td><td>Meeting recordings, audio files, live captions</td></tr>
+      <tr><td><b>Voice activity</b></td><td>Silero VAD</td><td>Inside the speech service</td><td>Skip silence; decide when a caption line is final</td></tr>
+      <tr><td><b>Speakers</b></td><td>pyannote-segmentation-3.0 + 3D-Speaker ERes2Net (sherpa-onnx)</td><td>CPU, clustering threshold 0.5</td><td>S1, S2… per word, renamed by the user later</td></tr>
+      <tr><td><b>CPU genius</b> (opt-in)</td><td>Gemma 4 26B-A4B</td><td>llama-server on 18 CPU threads, 16K context</td><td>Tested for handwriting; same accuracy as Qwen, far slower. Off.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Three ways Core reaches a model</h3>
+  <div class="grid2">
+    <div class="card"><h4>1 · The agentic turn <span class="chip server">Hermes → genius</span></h4>
+      <p>Core posts the turn to the Hermes runtime on the server (<code>POST /v1/runs</code>). The runtime is stateless: Core sends the conversation every time. The runtime talks to the genius on the server's own loopback and calls tools. Read tools come back to Core's read-only listener with a service key. Draft tools emit an unsigned intent that Core signs. Core streams the frames to the browser.</p></div>
+    <div class="card"><h4>2 · Utility calls <span class="chip laptop">llm.ts</span></h4>
+      <p>Bounded, non-agentic calls from Core: two lanes, <code>shinrai-genius</code> and <code>shinrai-fast</code>. Temperature defaults to 0 (extraction and grading must not flip digits); drafting opts up to 0.2. A busy GPU is retried up to 8 times. Fast calls time out at 60 s, genius calls at 120 s unless the caller sets more. Every caller is fail-soft: an error skips the enrichment and never breaks the request.</p></div>
+    <div class="card"><h4>3 · Non-language models <span class="chip server">direct</span></h4>
+      <p>GBrain calls the embedder and reranker. The ingest sidecar calls OCR. Core calls speech-to-text with a long-lived HTTP request (no 300 s header limit, 30 min budget). None of these go through the language-model lanes.</p></div>
+  </div>
+
+  <h3>Which job uses which lane</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Job</th><th>Lane</th><th>Settings</th><th>Code</th></tr></thead>
+    <tbody>
+      <tr><td>Plan an Assistant turn</td><td><span class="chip server">fast</span></td><td>JSON, 120 tokens, 8 s, falls back to rules</td><td><code>lib/conductor.ts</code></td></tr>
+      <tr><td>Answer an Assistant turn</td><td><span class="chip server">genius via Hermes</span></td><td>10 min turn limit, ≤8 runs at once</td><td><code>lib/agentRuntime.ts</code></td></tr>
+      <tr><td>Mail triage (summary, urgency, spam)</td><td><span class="chip server">fast</span></td><td>JSON, 2048 tokens, temp 0, ≤4 threads per tick</td><td><code>lib/google/triage.ts</code></td></tr>
+      <tr><td>Reader overview, needs-reply opinion, conversation summary</td><td><span class="chip server">fast</span></td><td>cached per UI language</td><td><code>triage.ts</code>, <code>aiOpinion.ts</code>, <code>conversation.ts</code></td></tr>
+      <tr><td>Reply draft</td><td><span class="chip server">genius</span></td><td>JSON, 3000 tokens, temp 0.2, 180 s</td><td><code>lib/google/replyDraft.ts</code></td></tr>
+      <tr><td>Meeting minutes</td><td><span class="chip server">genius</span></td><td>4096 tokens, temp 0.2, 180 s per pass</td><td><code>lib/meetingMinutes.ts</code></td></tr>
+      <tr><td>Weak-page vision</td><td><span class="chip server">genius (vision)</span></td><td>temp 0.05, 4096 tokens, 150 s per page</td><td><code>lib/weakPageVision.ts</code></td></tr>
+      <tr><td>Chat memory every 6 turns</td><td><span class="chip server">fast</span></td><td>summary ≤1100 chars, ≤12 facts</td><td><code>lib/memory.ts</code></td></tr>
+    </tbody>
+  </table></div>
+  <div class="note jade">Measured on the server at 22:40 on 12 Nov: all seven model-plane services up; GPU 0 (RTX 2060 SUPER) using 6.1 of 8 GB, GPU 1 (RTX 3060) using 8.3 of 12 GB.</div>
+  <div class="note">The genius serves one request at a time. A handwritten document being re-read (~12 s a page), a long minutes run and a chat answer all queue for the same slot, so heavy background reading slows the Assistant while it runs.</div>
+</section>
+
+<!-- 05 diagram 1 -->
+<section id="full">
+  <div class="eyebrow">05 · Diagram 1</div>
+  <h2>The full system flow</h2>
+  <p class="prose">Five lanes, read left to right. Each box is one step, tagged with where it runs. Amber dashed arrows are loops: retries, re-reads and the background clocks that keep everything moving. Steps that hand work to another lane name the box they hand to (for example <b>→ E1</b>).</p>
+</section>
+</div>
+<div class="figband">
+  <figure>
+    <div class="legend">
+      <span><i class="sw l"></i>Laptop: Core, databases, GBrain</span>
+      <span><i class="sw s"></i>Server: models, OCR, parser, speech, runtimes</span>
+      <span><i class="sw m"></i>Approval (HMAC-sealed draft)</span>
+      <span><i class="sw a"></i>Loop, retry or background clock</span>
+      <span><i class="sw" style="background:var(--surface);border-color:var(--line)"></i>Browser or outside service</span>
+    </div>
+    <div class="figframe"><svg viewBox="0 0 1680 1362" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Full SHINRAI Corporate flow in five lanes: mail and calendar, documents into the Brain, meetings and transcription, the Assistant turn, and approve-then-send, with every retry loop and background clock."><defs><marker id="am" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head"/></marker><marker id="aa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head-loop"/></marker><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head-moat"/></marker><marker id="ai" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head-ai"/></marker><marker id="as" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head-srv"/></marker></defs><text x="18" y="24" class="d-lane" text-anchor="start">A · MAIL &amp; CALENDAR</text><text x="209.4" y="24" class="d-sm" text-anchor="start">runs inside every sync tick on the laptop&#x27;s Core</text><rect x="18" y="112" width="150" height="74" rx="6" class="d-box"/><text x="27" y="127" class="d-tag d-zx" text-anchor="start">A1 · GMAIL / IMAP</text><text x="27" y="145" class="d-t" text-anchor="start">Mailbox</text><text x="27" y="162" class="d-d" text-anchor="start">Gmail history delta</text><text x="27" y="176" class="d-d" text-anchor="start">IMAP UID last+1:*</text><rect x="184" y="112" width="150" height="74" rx="6" class="d-lap"/><text x="193" y="127" class="d-tag d-zl" text-anchor="start">A2 · LAPTOP · CORE</text><text x="193" y="145" class="d-t" text-anchor="start">Sync tick</text><text x="193" y="162" class="d-d" text-anchor="start">≤100 threads per tick</text><text x="193" y="176" class="d-d" text-anchor="start">90-day backfill walk</text><rect x="350" y="112" width="150" height="74" rx="6" class="d-lap"/><text x="359" y="127" class="d-tag d-zl" text-anchor="start">A3 · LAPTOP · DB</text><text x="359" y="145" class="d-t" text-anchor="start">Save the thread</text><text x="359" y="162" class="d-d" text-anchor="start">inbox_threads</text><text x="359" y="176" class="d-d" text-anchor="start">inbox_messages</text><rect x="516" y="112" width="150" height="74" rx="6" class="d-lap"/><text x="525" y="127" class="d-tag d-zl" text-anchor="start">A4 · LAPTOP · CORE</text><text x="525" y="145" class="d-t" text-anchor="start">Smart inbox rules</text><text x="525" y="162" class="d-d" text-anchor="start">9 buckets, no model</text><text x="525" y="176" class="d-d" text-anchor="start">finance · security · reply</text><rect x="682" y="112" width="150" height="74" rx="6" class="d-srv"/><text x="691" y="127" class="d-tag d-zs" text-anchor="start">A5 · SERVER · FAST LANE</text><text x="691" y="145" class="d-t" text-anchor="start">Triage + overview</text><text x="691" y="162" class="d-d" text-anchor="start">≤4 new threads per tick</text><text x="691" y="176" class="d-d" text-anchor="start">summary · urgency · spam</text><rect x="848" y="112" width="150" height="74" rx="6" class="d-lap"/><text x="857" y="127" class="d-tag d-zl" text-anchor="start">A6 · LAPTOP · GBRAIN</text><text x="857" y="145" class="d-t" text-anchor="start">Index the thread</text><text x="857" y="162" class="d-d" text-anchor="start">email-thread-&lt;id&gt;</text><text x="857" y="176" class="d-d" text-anchor="start">≤40 chunks × 3000 chars</text><rect x="1014" y="112" width="150" height="74" rx="6" class="d-lap"/><text x="1023" y="127" class="d-tag d-zl" text-anchor="start">A7 · LAPTOP · CORE</text><text x="1023" y="145" class="d-t" text-anchor="start">Attachments</text><text x="1023" y="162" class="d-d" text-anchor="start">≤20 per message, deduped</text><text x="1023" y="176" class="d-d" text-anchor="start">→ document lane B1</text><rect x="1180" y="112" width="150" height="74" rx="6" class="d-srv"/><text x="1189" y="127" class="d-tag d-zs" text-anchor="start">A8 · SERVER · :8009</text><text x="1189" y="145" class="d-t" text-anchor="start">Reply draft</text><text x="1189" y="162" class="d-d" text-anchor="start">≤1 per tick, known senders</text><text x="1189" y="176" class="d-d" text-anchor="start">cites Brain, flags promises</text><rect x="1346" y="112" width="150" height="74" rx="6" class="d-moat"/><text x="1355" y="127" class="d-tag d-zm" text-anchor="start">A9 · APPROVAL</text><text x="1355" y="145" class="d-t" text-anchor="start">Draft waits</text><text x="1355" y="162" class="d-d" text-anchor="start">for a person to approve</text><text x="1355" y="176" class="d-d" text-anchor="start">→ lane E1</text><path d="M168,149.0 H183" class="d-arrow" marker-end="url(#am)"/><path d="M334,149.0 H349" class="d-arrow" marker-end="url(#am)"/><path d="M500,149.0 H515" class="d-arrow" marker-end="url(#am)"/><path d="M666,149.0 H681" class="d-arrow" marker-end="url(#am)"/><path d="M832,149.0 H847" class="d-arrow" marker-end="url(#am)"/><path d="M998,149.0 H1013" class="d-arrow" marker-end="url(#am)"/><path d="M1164,149.0 H1179" class="d-arrow" marker-end="url(#am)"/><path d="M1330,149.0 H1345" class="d-arrow" marker-end="url(#am)"/><path d="M1255.0,112 V52 H259.0 V110" class="d-arrow-loop" marker-end="url(#aa)"/><text x="757.0" y="46" class="d-loopt" text-anchor="middle">next tick in ~3 min (±20% jitter) · one failed step never stops the loop · Gmail 429 → wait 4 s, 15 s, 40 s</text><path d="M960,112 V84 H886 V110" class="d-arrow-loop" marker-end="url(#aa)"/><text x="923.0" y="78" class="d-loopt" text-anchor="middle">Brain down → stop here, next tick resumes</text><path d="M259.0,186 V225" class="d-arrow" marker-end="url(#am)"/><text x="265.0" y="210" class="d-sm" text-anchor="start">same tick</text><rect x="184" y="226" width="150" height="74" rx="6" class="d-lap"/><text x="193" y="241" class="d-tag d-zl" text-anchor="start">K1 · LAPTOP · CORE</text><text x="193" y="259" class="d-t" text-anchor="start">Calendar snapshot</text><text x="193" y="276" class="d-d" text-anchor="start">−7 … +60 days</text><text x="193" y="290" class="d-d" text-anchor="start">≤250 events, upsert only</text><rect x="350" y="226" width="150" height="74" rx="6" class="d-lap"/><text x="359" y="241" class="d-tag d-zl" text-anchor="start">K2 · LAPTOP · DB</text><text x="359" y="259" class="d-t" text-anchor="start">calendar_events</text><text x="359" y="276" class="d-d" text-anchor="start">attendees · Meet link</text><text x="359" y="290" class="d-d" text-anchor="start">read by Calendar page</text><rect x="516" y="226" width="150" height="74" rx="6" class="d-box"/><text x="525" y="241" class="d-tag d-zx" text-anchor="start">K3 · BROWSER</text><text x="525" y="259" class="d-t" text-anchor="start">Calendar + Meetings</text><text x="525" y="276" class="d-d" text-anchor="start">month / week / day</text><text x="525" y="290" class="d-d" text-anchor="start">pick a meeting → C1</text><rect x="682" y="226" width="150" height="74" rx="6" class="d-moat"/><text x="691" y="241" class="d-tag d-zm" text-anchor="start">K4 · APPROVAL</text><text x="691" y="259" class="d-t" text-anchor="start">Create / update event</text><text x="691" y="276" class="d-d" text-anchor="start">asked through the dock</text><text x="691" y="290" class="d-d" text-anchor="start">→ lane E1 (no delete)</text><path d="M334,263.0 H349" class="d-arrow" marker-end="url(#am)"/><path d="M500,263.0 H515" class="d-arrow" marker-end="url(#am)"/><path d="M666,263.0 H681" class="d-arrow" marker-end="url(#am)"/><line x1="18" y1="318" x2="1662" y2="318" class="d-sep"/><text x="18" y="342" class="d-lane" text-anchor="start">B · DOCUMENTS → THE BRAIN</text><text x="267.0" y="342" class="d-sm" text-anchor="start">Files uploads and mail attachments, one job per file</text><rect x="18" y="356" width="150" height="74" rx="6" class="d-box"/><text x="27" y="371" class="d-tag d-zx" text-anchor="start">B1 · BROWSER / A7</text><text x="27" y="389" class="d-t" text-anchor="start">Upload or attachment</text><text x="27" y="406" class="d-d" text-anchor="start">Files page or mail</text><text x="27" y="420" class="d-d" text-anchor="start">≤100 MB, one setting</text><rect x="184" y="356" width="150" height="74" rx="6" class="d-lap"/><text x="193" y="371" class="d-tag d-zl" text-anchor="start">B2 · LAPTOP · DB</text><text x="193" y="389" class="d-t" text-anchor="start">Keep the original</text><text x="193" y="406" class="d-d" text-anchor="start">blob + files row</text><text x="193" y="420" class="d-d" text-anchor="start">status: processing</text><rect x="350" y="356" width="150" height="74" rx="6" class="d-lap"/><text x="359" y="371" class="d-tag d-zl" text-anchor="start">B3 · LAPTOP · CORE</text><text x="359" y="389" class="d-t" text-anchor="start">Parse job</text><text x="359" y="406" class="d-d" text-anchor="start">≤4 at once</text><text x="359" y="420" class="d-d" text-anchor="start">20-min parser budget</text><rect x="516" y="356" width="150" height="74" rx="6" class="d-srv"/><text x="525" y="371" class="d-tag d-zs" text-anchor="start">B4 · SERVER · :8209</text><text x="525" y="389" class="d-t" text-anchor="start">Ingest sidecar</text><text x="525" y="406" class="d-d" text-anchor="start">3 worker processes</text><text x="525" y="420" class="d-d" text-anchor="start">native Office · LiteParse</text><rect x="682" y="356" width="150" height="74" rx="6" class="d-srv"/><text x="691" y="371" class="d-tag d-zs" text-anchor="start">B5 · SERVER · :8829</text><text x="691" y="389" class="d-t" text-anchor="start">OCR (PaddleOCR)</text><text x="691" y="406" class="d-d" text-anchor="start">ja + en, 3 replicas</text><text x="691" y="420" class="d-d" text-anchor="start">scans · pictures · numbers</text><rect x="848" y="356" width="150" height="74" rx="6" class="d-srv"/><text x="857" y="371" class="d-tag d-zs" text-anchor="start">B6 · SERVER · :8209</text><text x="857" y="389" class="d-t" text-anchor="start">Chunks + quality card</text><text x="857" y="406" class="d-d" text-anchor="start">1000 chars, 200 overlap</text><text x="857" y="420" class="d-d" text-anchor="start">pages · spans · confidence</text><rect x="1014" y="356" width="150" height="74" rx="6" class="d-srv"/><text x="1023" y="371" class="d-tag d-zs" text-anchor="start">B7 · SERVER · :8009</text><text x="1023" y="389" class="d-t" text-anchor="start">Weak-page vision</text><text x="1023" y="406" class="d-d" text-anchor="start">pages under 0.85 re-read</text><text x="1023" y="420" class="d-d" text-anchor="start">chunks added, kept OCR</text><rect x="1180" y="356" width="150" height="74" rx="6" class="d-lap"/><text x="1189" y="371" class="d-tag d-zl" text-anchor="start">B8 · LAPTOP · GBRAIN</text><text x="1189" y="389" class="d-t" text-anchor="start">Index the document</text><text x="1189" y="406" class="d-d" text-anchor="start">embed: bge-m3 on server</text><text x="1189" y="420" class="d-d" text-anchor="start">Sudachi FTS5 + vectors</text><rect x="1346" y="356" width="150" height="74" rx="6" class="d-lap"/><text x="1355" y="371" class="d-tag d-zl" text-anchor="start">B9 · LAPTOP · DB</text><text x="1355" y="389" class="d-t" text-anchor="start">Done</text><text x="1355" y="406" class="d-d" text-anchor="start">chunks · text · quality</text><text x="1355" y="420" class="d-d" text-anchor="start">Files page shows it</text><path d="M168,393.0 H183" class="d-arrow" marker-end="url(#am)"/><path d="M334,393.0 H349" class="d-arrow" marker-end="url(#am)"/><path d="M500,393.0 H515" class="d-arrow" marker-end="url(#am)"/><path d="M666,393.0 H681" class="d-arrow" marker-end="url(#am)"/><path d="M832,393.0 H847" class="d-arrow" marker-end="url(#am)"/><path d="M998,393.0 H1013" class="d-arrow" marker-end="url(#am)"/><path d="M1164,393.0 H1179" class="d-arrow" marker-end="url(#am)"/><path d="M1330,393.0 H1345" class="d-arrow" marker-end="url(#am)"/><path d="M794,430 V452 H720 V434" class="d-arrow-loop" marker-end="url(#aa)"/><text x="757" y="467" class="d-loopt" text-anchor="middle">near-empty page → read again alone (≤12)</text><path d="M1421.0,430 V488 H425.0 V434" class="d-arrow-loop" marker-end="url(#aa)"/><text x="1130" y="482" class="d-loopt" text-anchor="middle">retry sweep every 5 min: wait 5 min × 2ⁿ (≤ 6 h), 12 tries · OCR down → ocr_pending</text><text x="1130" y="504" class="d-loopt" text-anchor="middle">also: the Read again button · resume after a restart (≤ 2)</text><line x1="18" y1="528" x2="1662" y2="528" class="d-sep"/><text x="18" y="552" class="d-lane" text-anchor="start">C · MEETINGS &amp; TRANSCRIPTION</text><text x="295.8" y="552" class="d-sm" text-anchor="start">recordings, the Meet extension, Google Meet transcripts, live captions</text><rect x="18" y="600" width="150" height="74" rx="6" class="d-box"/><text x="27" y="615" class="d-tag d-zx" text-anchor="start">C1 · BROWSER / GOOGLE</text><text x="27" y="633" class="d-t" text-anchor="start">Audio comes in</text><text x="27" y="650" class="d-d" text-anchor="start">record · upload · extension</text><text x="27" y="664" class="d-d" text-anchor="start">Meet tab + mic</text><rect x="184" y="600" width="150" height="74" rx="6" class="d-lap"/><text x="193" y="615" class="d-tag d-zl" text-anchor="start">C2 · LAPTOP · DB</text><text x="193" y="633" class="d-t" text-anchor="start">Keep the recording</text><text x="193" y="650" class="d-d" text-anchor="start">blob + playback MP3</text><text x="193" y="664" class="d-d" text-anchor="start">status: transcribing</text><rect x="350" y="600" width="150" height="74" rx="6" class="d-lap"/><text x="359" y="615" class="d-tag d-zl" text-anchor="start">C3 · LAPTOP · CORE</text><text x="359" y="633" class="d-t" text-anchor="start">Transcribe job</text><text x="359" y="650" class="d-d" text-anchor="start">30-min timeout</text><text x="359" y="664" class="d-d" text-anchor="start">busy 503 → wait ≤20 min</text><rect x="516" y="600" width="150" height="74" rx="6" class="d-srv"/><text x="525" y="615" class="d-tag d-zs" text-anchor="start">C4 · SERVER · :8211</text><text x="525" y="633" class="d-t" text-anchor="start">Speech to text</text><text x="525" y="650" class="d-d" text-anchor="start">kotoba-whisper (ja)</text><text x="525" y="664" class="d-d" text-anchor="start">large-v3-turbo · VAD · int8</text><rect x="682" y="600" width="150" height="74" rx="6" class="d-srv"/><text x="691" y="615" class="d-tag d-zs" text-anchor="start">C5 · SERVER · :8211</text><text x="691" y="633" class="d-t" text-anchor="start">Who spoke</text><text x="691" y="650" class="d-d" text-anchor="start">sherpa-onnx diarization</text><text x="691" y="664" class="d-d" text-anchor="start">S1, S2 … per word</text><rect x="848" y="600" width="150" height="74" rx="6" class="d-lap"/><text x="857" y="615" class="d-tag d-zl" text-anchor="start">C6 · LAPTOP · DB</text><text x="857" y="633" class="d-t" text-anchor="start">Transcript</text><text x="857" y="650" class="d-d" text-anchor="start">TranscriptIR blob</text><text x="857" y="664" class="d-d" text-anchor="start">renames → re-index</text><rect x="1014" y="600" width="150" height="74" rx="6" class="d-lap"/><text x="1023" y="615" class="d-tag d-zl" text-anchor="start">C7 · LAPTOP · GBRAIN</text><text x="1023" y="633" class="d-t" text-anchor="start">Index the transcript</text><text x="1023" y="650" class="d-d" text-anchor="start">[Name m:ss] lines</text><text x="1023" y="664" class="d-d" text-anchor="start">≤1500-char chunks</text><rect x="1180" y="600" width="150" height="74" rx="6" class="d-srv"/><text x="1189" y="615" class="d-tag d-zs" text-anchor="start">C8 · SERVER · :8009</text><text x="1189" y="633" class="d-t" text-anchor="start">Minutes</text><text x="1189" y="650" class="d-d" text-anchor="start">≤20k chars: one call</text><text x="1189" y="664" class="d-d" text-anchor="start">longer: parts, merged</text><rect x="1346" y="600" width="150" height="74" rx="6" class="d-moat"/><text x="1355" y="615" class="d-tag d-zm" text-anchor="start">C9 · APPROVAL</text><text x="1355" y="633" class="d-t" text-anchor="start">Minutes draft</text><text x="1355" y="650" class="d-d" text-anchor="start">[TBD] draft if a part fails</text><text x="1355" y="664" class="d-d" text-anchor="start">→ E1 → minutes row</text><path d="M168,637.0 H183" class="d-arrow" marker-end="url(#am)"/><path d="M334,637.0 H349" class="d-arrow" marker-end="url(#am)"/><path d="M500,637.0 H515" class="d-arrow" marker-end="url(#am)"/><path d="M666,637.0 H681" class="d-arrow" marker-end="url(#am)"/><path d="M832,637.0 H847" class="d-arrow" marker-end="url(#am)"/><path d="M998,637.0 H1013" class="d-arrow" marker-end="url(#am)"/><path d="M1164,637.0 H1179" class="d-arrow" marker-end="url(#am)"/><path d="M1330,637.0 H1345" class="d-arrow" marker-end="url(#am)"/><path d="M93.0,600 V574 H923.0 V598" class="d-arrow-loop" marker-end="url(#aa)"/><text x="508.0" y="569" class="d-loopt" text-anchor="middle">Google Meet transcript, checked every 10 min: no speech-to-text needed, replaces the extension&#x27;s copy</text><path d="M591.0,674 V718 H425.0 V678" class="d-arrow-loop" marker-end="url(#aa)"/><text x="355.0" y="714" class="d-loopt" text-anchor="end">service down → retry sweep</text><text x="355.0" y="728" class="d-loopt" text-anchor="end">5 min × 2ⁿ, 12 tries</text><path d="M1126,674 V696 H1052 V678" class="d-arrow-loop" marker-end="url(#aa)"/><text x="1089" y="711" class="d-loopt" text-anchor="middle">Brain refused → catch-up every 5 min</text><text x="18" y="762" class="d-sm" text-anchor="start">Live captions (optional, audio kept in memory only)</text><rect x="18" y="772" width="150" height="74" rx="6" class="d-box"/><text x="27" y="787" class="d-tag d-zx" text-anchor="start">C10 · BROWSER</text><text x="27" y="805" class="d-t" text-anchor="start">Microphone</text><text x="27" y="822" class="d-d" text-anchor="start">16 kHz PCM</text><text x="27" y="836" class="d-d" text-anchor="start">250 ms chunks to Core</text><rect x="184" y="772" width="150" height="74" rx="6" class="d-lap"/><text x="193" y="787" class="d-tag d-zl" text-anchor="start">C11 · LAPTOP · CORE</text><text x="193" y="805" class="d-t" text-anchor="start">Audio buffer</text><text x="193" y="822" class="d-d" text-anchor="start">in memory only</text><text x="193" y="836" class="d-d" text-anchor="start">8 MB, 120 s idle</text><rect x="350" y="772" width="150" height="74" rx="6" class="d-srv"/><text x="359" y="787" class="d-tag d-zs" text-anchor="start">C12 · SERVER · :8211</text><text x="359" y="805" class="d-t" text-anchor="start">Speech check (VAD)</text><text x="359" y="822" class="d-d" text-anchor="start">Silero</text><text x="359" y="836" class="d-d" text-anchor="start">silence → skip the call</text><rect x="516" y="772" width="150" height="74" rx="6" class="d-srv"/><text x="525" y="787" class="d-tag d-zs" text-anchor="start">C13 · SERVER · :8211</text><text x="525" y="805" class="d-t" text-anchor="start">Window transcribe</text><text x="525" y="822" class="d-d" text-anchor="start">greedy (beam 1)</text><text x="525" y="836" class="d-d" text-anchor="start">no speakers</text><rect x="682" y="772" width="150" height="74" rx="6" class="d-lap"/><text x="691" y="787" class="d-tag d-zl" text-anchor="start">C14 · LAPTOP · CORE</text><text x="691" y="805" class="d-t" text-anchor="start">Caption partial / final</text><text x="691" y="822" class="d-d" text-anchor="start">streamed to the page</text><text x="691" y="836" class="d-d" text-anchor="start">finals saved as segments</text><path d="M168,809.0 H183" class="d-arrow" marker-end="url(#am)"/><path d="M334,809.0 H349" class="d-arrow" marker-end="url(#am)"/><path d="M500,809.0 H515" class="d-arrow" marker-end="url(#am)"/><path d="M666,809.0 H681" class="d-arrow" marker-end="url(#am)"/><path d="M757.0,846 V866 H259.0 V850" class="d-arrow-loop" marker-end="url(#aa)"/><text x="508.0" y="880" class="d-loopt" text-anchor="middle">every 1.2 s while captions run · Stop transcribes what is left</text><line x1="18" y1="900" x2="1662" y2="900" class="d-sep"/><text x="18" y="924" class="d-lane" text-anchor="start">D · THE ASSISTANT TURN</text><text x="238.2" y="924" class="d-sm" text-anchor="start">one question, grounded in the Brain, streamed back</text><rect x="18" y="938" width="150" height="74" rx="6" class="d-box"/><text x="27" y="953" class="d-tag d-zx" text-anchor="start">D1 · BROWSER</text><text x="27" y="971" class="d-t" text-anchor="start">Question</text><text x="27" y="988" class="d-d" text-anchor="start">Assistant page or dock</text><text x="27" y="1002" class="d-d" text-anchor="start">web globe off by default</text><rect x="184" y="938" width="150" height="74" rx="6" class="d-srv"/><text x="193" y="953" class="d-tag d-zs" text-anchor="start">D2 · SERVER · :8004</text><text x="193" y="971" class="d-t" text-anchor="start">Plan the turn</text><text x="193" y="988" class="d-d" text-anchor="start">{web, ground, complexity}</text><text x="193" y="1002" class="d-d" text-anchor="start">8 s, else plain rules</text><rect x="350" y="938" width="150" height="74" rx="6" class="d-lap"/><text x="359" y="953" class="d-tag d-zl" text-anchor="start">D3 · LAPTOP · GBRAIN</text><text x="359" y="971" class="d-t" text-anchor="start">Search the Brain</text><text x="359" y="988" class="d-d" text-anchor="start">dense + BM25 → RRF</text><text x="359" y="1002" class="d-d" text-anchor="start">follow-ups, split questions</text><rect x="516" y="938" width="150" height="74" rx="6" class="d-srv"/><text x="525" y="953" class="d-tag d-zs" text-anchor="start">D4 · SERVER · :8221</text><text x="525" y="971" class="d-t" text-anchor="start">Rerank</text><text x="525" y="988" class="d-d" text-anchor="start">bge-reranker-v2-m3</text><text x="525" y="1002" class="d-d" text-anchor="start">top 8, ≤3 per document</text><rect x="682" y="938" width="150" height="74" rx="6" class="d-lap"/><text x="691" y="953" class="d-tag d-zl" text-anchor="start">D5 · LAPTOP · CORE</text><text x="691" y="971" class="d-t" text-anchor="start">Build the context</text><text x="691" y="988" class="d-d" text-anchor="start">sources as UNTRUSTED</text><text x="691" y="1002" class="d-d" text-anchor="start">memory · scan pages</text><rect x="848" y="938" width="150" height="74" rx="6" class="d-srv"/><text x="857" y="953" class="d-tag d-zs" text-anchor="start">D6 · SERVER · :8801</text><text x="857" y="971" class="d-t" text-anchor="start">Agent runtime</text><text x="857" y="988" class="d-d" text-anchor="start">Hermes, stateless</text><text x="857" y="1002" class="d-d" text-anchor="start">history sent every run</text><rect x="1014" y="938" width="150" height="74" rx="6" class="d-srv"/><text x="1023" y="953" class="d-tag d-zs" text-anchor="start">D7 · SERVER · :8009</text><text x="1023" y="971" class="d-t" text-anchor="start">Genius model</text><text x="1023" y="988" class="d-d" text-anchor="start">Qwen3.5-9B + vision</text><text x="1023" y="1002" class="d-d" text-anchor="start">32K context, one slot</text><rect x="1180" y="938" width="150" height="74" rx="6" class="d-lap"/><text x="1189" y="953" class="d-tag d-zl" text-anchor="start">D8 · LAPTOP · :3011</text><text x="1189" y="971" class="d-t" text-anchor="start">Tools</text><text x="1189" y="988" class="d-d" text-anchor="start">read mail · files · calendar</text><text x="1189" y="1002" class="d-d" text-anchor="start">drafts → E1 · web if on</text><rect x="1346" y="938" width="150" height="74" rx="6" class="d-lap"/><text x="1355" y="953" class="d-tag d-zl" text-anchor="start">D9 · LAPTOP · CORE</text><text x="1355" y="971" class="d-t" text-anchor="start">Check citations</text><text x="1355" y="988" class="d-d" text-anchor="start">[n] supported / partial</text><text x="1355" y="1002" class="d-d" text-anchor="start">/ unsupported, no model</text><rect x="1512" y="938" width="150" height="74" rx="6" class="d-box"/><text x="1521" y="953" class="d-tag d-zx" text-anchor="start">D10 · BROWSER</text><text x="1521" y="971" class="d-t" text-anchor="start">Answer + sources</text><text x="1521" y="988" class="d-d" text-anchor="start">streamed over SSE</text><text x="1521" y="1002" class="d-d" text-anchor="start">click → quote highlighted</text><path d="M168,975.0 H183" class="d-arrow" marker-end="url(#am)"/><path d="M334,975.0 H349" class="d-arrow" marker-end="url(#am)"/><path d="M500,975.0 H515" class="d-arrow" marker-end="url(#am)"/><path d="M666,975.0 H681" class="d-arrow" marker-end="url(#am)"/><path d="M832,975.0 H847" class="d-arrow" marker-end="url(#am)"/><path d="M998,975.0 H1013" class="d-arrow" marker-end="url(#am)"/><path d="M1164,975.0 H1179" class="d-arrow" marker-end="url(#am)"/><path d="M1330,975.0 H1345" class="d-arrow" marker-end="url(#am)"/><path d="M1496,975.0 H1511" class="d-arrow" marker-end="url(#am)"/><path d="M1255.0,1012 V1034 H1089.0 V1016" class="d-arrow-loop" marker-end="url(#aa)"/><text x="1265.0" y="1030" class="d-loopt" text-anchor="start">tool result → model continues</text><path d="M1587.0,1012 V1062 H757.0 V1016" class="d-arrow-loop" marker-end="url(#aa)"/><text x="1212.0" y="1078" class="d-loopt" text-anchor="middle">every 6 turns: summary + facts saved to memory (fast lane), recalled on the next turn</text><line x1="18" y1="1100" x2="1662" y2="1100" class="d-sep"/><text x="18" y="1124" class="d-lane" text-anchor="start">E · APPROVE-THEN-SEND</text><text x="228.6" y="1124" class="d-sm" text-anchor="start">the AI drafts, a person approves, only then does anything leave</text><rect x="18" y="1138" width="150" height="74" rx="6" class="d-moat"/><text x="27" y="1153" class="d-tag d-zm" text-anchor="start">E1 · APPROVAL</text><text x="27" y="1171" class="d-t" text-anchor="start">Draft is minted</text><text x="27" y="1188" class="d-d" text-anchor="start">from A9 · C9 · D8 · K4</text><text x="27" y="1202" class="d-d" text-anchor="start">Core signs it (HMAC)</text><rect x="184" y="1138" width="150" height="74" rx="6" class="d-lap"/><text x="193" y="1153" class="d-tag d-zl" text-anchor="start">E2 · LAPTOP · DB</text><text x="193" y="1171" class="d-t" text-anchor="start">approvals table</text><text x="193" y="1188" class="d-d" text-anchor="start">pending, 15-min expiry</text><text x="193" y="1202" class="d-d" text-anchor="start">token kept byte-for-byte</text><rect x="350" y="1138" width="150" height="74" rx="6" class="d-box"/><text x="359" y="1153" class="d-tag d-zx" text-anchor="start">E3 · BROWSER</text><text x="359" y="1171" class="d-t" text-anchor="start">A person reviews</text><text x="359" y="1188" class="d-d" text-anchor="start">Approvals page or card</text><text x="359" y="1202" class="d-d" text-anchor="start">approve or reject</text><rect x="516" y="1138" width="150" height="74" rx="6" class="d-moat"/><text x="525" y="1153" class="d-tag d-zm" text-anchor="start">E4 · LAPTOP · CORE</text><text x="525" y="1171" class="d-t" text-anchor="start">Claim it</text><text x="525" y="1188" class="d-d" text-anchor="start">pending → approving</text><text x="525" y="1202" class="d-d" text-anchor="start">a second click gets 409</text><rect x="682" y="1138" width="150" height="74" rx="6" class="d-moat"/><text x="691" y="1153" class="d-tag d-zm" text-anchor="start">E5 · LAPTOP · CORE</text><text x="691" y="1171" class="d-t" text-anchor="start">Verify the seal</text><text x="691" y="1188" class="d-d" text-anchor="start">HMAC, never re-signed</text><text x="691" y="1202" class="d-d" text-anchor="start">tenant + product match</text><rect x="848" y="1138" width="150" height="74" rx="6" class="d-moat"/><text x="857" y="1153" class="d-tag d-zm" text-anchor="start">E6 · LAPTOP · CORE</text><text x="857" y="1171" class="d-t" text-anchor="start">Execute</text><text x="857" y="1188" class="d-d" text-anchor="start">Gmail · SMTP · Calendar</text><text x="857" y="1202" class="d-d" text-anchor="start">minutes · tasks · vault</text><rect x="1014" y="1138" width="150" height="74" rx="6" class="d-box"/><text x="1023" y="1153" class="d-tag d-zx" text-anchor="start">E7 · GOOGLE / LAPTOP</text><text x="1023" y="1171" class="d-t" text-anchor="start">Sent or saved</text><text x="1023" y="1188" class="d-d" text-anchor="start">draft → approved</text><text x="1023" y="1202" class="d-d" text-anchor="start">nothing sent before this</text><path d="M168,1175.0 H183" class="d-arrow-moat" marker-end="url(#ar)"/><path d="M334,1175.0 H349" class="d-arrow-moat" marker-end="url(#ar)"/><path d="M500,1175.0 H515" class="d-arrow-moat" marker-end="url(#ar)"/><path d="M666,1175.0 H681" class="d-arrow-moat" marker-end="url(#ar)"/><path d="M832,1175.0 H847" class="d-arrow-moat" marker-end="url(#ar)"/><path d="M998,1175.0 H1013" class="d-arrow-moat" marker-end="url(#ar)"/><path d="M923.0,1212 V1236 H259.0 V1216" class="d-arrow-loop" marker-end="url(#aa)"/><text x="591.0" y="1252" class="d-loopt" text-anchor="middle">precondition fails (no mailbox, refused host) → 422, back to pending · bad seal → 403, rejected</text><line x1="18" y1="1262" x2="1662" y2="1262" class="d-sep"/><text x="18" y="1284" class="d-lane" text-anchor="start">CLOCKS THAT KEEP IT MOVING</text><text x="286" y="1284" class="d-sm" text-anchor="start">background loops in Core unless noted</text><rect x="18" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="27" y="1317" class="d-t" text-anchor="start">Sync tick</text><text x="27" y="1335" class="d-d" text-anchor="start">~3 min ± 20%</text><rect x="184" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="193" y="1317" class="d-t" text-anchor="start">Retry sweep</text><text x="193" y="1335" class="d-d" text-anchor="start">every 5 min</text><rect x="350" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="359" y="1317" class="d-t" text-anchor="start">Resume after restart</text><text x="359" y="1335" class="d-d" text-anchor="start">5 s after start, ≤ 2</text><rect x="516" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="525" y="1317" class="d-t" text-anchor="start">Transcript catch-up</text><text x="525" y="1335" class="d-d" text-anchor="start">30 s, then every 5 min</text><rect x="682" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="691" y="1317" class="d-t" text-anchor="start">Meet import</text><text x="691" y="1335" class="d-d" text-anchor="start">10 min (1 h after a fault)</text><rect x="848" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="857" y="1317" class="d-t" text-anchor="start">Recorder sweep</text><text x="857" y="1335" class="d-d" text-anchor="start">60 s · idle after 8 min</text><rect x="1014" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="1023" y="1317" class="d-t" text-anchor="start">Caption tick</text><text x="1023" y="1335" class="d-d" text-anchor="start">1.2 s while live</text><rect x="1180" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="1189" y="1317" class="d-t" text-anchor="start">Brain forget retry</text><text x="1189" y="1335" class="d-d" text-anchor="start">1 → 60 min backoff</text><rect x="1346" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="1355" y="1317" class="d-t" text-anchor="start">Tunnel self-heal</text><text x="1355" y="1335" class="d-d" text-anchor="start">laptop · ~30 s reconnect</text><rect x="1512" y="1296" width="150" height="52" rx="6" class="d-loop"/><text x="1521" y="1317" class="d-t" text-anchor="start">Logon task</text><text x="1521" y="1335" class="d-d" text-anchor="start">laptop · whole plane at boot</text></svg></div>
+    <figcaption>Diagram 1. Every Corporate pipeline as it runs today. Mail and calendar ride the same sync tick; documents and transcripts all end in the same GBrain index; the Assistant searches that index and calls the genius through the agent runtime; every outbound action goes through the approval lane. Scroll sideways on a small screen.</figcaption>
+  </figure>
+</div>
+<div class="wrap">
+
+<!-- 06 mail -->
+<section id="mail">
+  <div class="eyebrow">06 · Lane A</div>
+  <h2>Mail pipeline</h2>
+  <ol class="steps">
+    <li><div><b>Connect a mailbox.</b> Gmail through Google sign-in (scopes: <code>gmail.modify</code>, <code>calendar.events</code>, <code>meetings.space.readonly</code>). The refresh token is stored encrypted (AES-256-GCM) in <code>google_accounts</code>. Or any IMAP/SMTP mailbox: provider presets, password encrypted in <code>imap_accounts</code>, TLS forced (implicit TLS or STARTTLS, never plaintext), and a host guard that refuses loopback and link-local addresses, re-checked before every sync and every send.<span class="where"><code>routes/oauth.ts</code> · <code>lib/google/oauth.ts</code> · <code>lib/imap/*</code> · <code>routes/imap.ts</code></span></div></li>
+    <li><div><b>Sync tick.</b> Starts 5 s after boot, then every 180 s (±20%). Up to 8 mailboxes in parallel, each with a 10-minute deadline; a mailbox whose last tick is still running is skipped; at most 2 mailboxes use the model at once. Order inside a tick: sync → backfill → triage → Brain catch-up → background drafts, each isolated so one failure never stops the rest.<span class="where"><code>lib/google/sync.ts startSyncLoop</code> · <code>syncLimits.ts</code> · switch <code>SHINRAI_SYNC_ENABLED=1</code></span></div></li>
+    <li><div><b>Fetch.</b> Gmail: the history API gives the changed threads; up to 100 full threads per tick, newest first, 600 ms apart, 160 s budget; 429 waits 4 s, 15 s, 40 s; an expired history id starts a fresh bootstrap. A separate walk backfills 90 days of older mail (≤300 threads per tick, 120 s). Google Meet transcripts are imported in the same tick. IMAP: up to 40 new messages per tick by UID, threaded by In-Reply-To and References; a UIDVALIDITY change re-bootstraps.<span class="where"><code>sync.ts syncInboxOnce</code> · <code>backfill.ts</code> · <code>imap/imapClient.ts syncImapInboxOnce</code></span></div></li>
+    <li><div><b>Save.</b> Messages land in <code>inbox_threads</code> and <code>inbox_messages</code>; spam and trash are dropped; header signals (List-Unsubscribe, Auto-Submitted, Precedence, Reply-To…) are kept for the rules. HTML-only mail is turned into readable text.<span class="where"><code>sync.ts upsertThreadDetail</code> · <code>htmlText.ts</code> · <code>mailSignals.ts</code></span></div></li>
+    <li><div><b>Smart inbox rules (no model).</b> Each thread goes into one of nine folders, in this precedence: Finance, Security, Newsletters, Approvals, Urgent, Needs reply, Waiting on, Team updates, FYI. The rules look at who wrote (a known correspondent, a machine sender, your own domain), what the headers say, and what the text asks for. Needs reply covers 14 days, or 45 for people you work with. Results are cached per thread; a page request may use an answer up to 6 h old, and the whole-inbox pass yields so Core keeps answering.<span class="where"><code>smartInbox.ts classifyThread</code> · <code>smartCache.ts</code> · <code>correspondents.ts</code></span></div></li>
+    <li><div><b>Triage (fast lane).</b> Up to 4 new threads per tick among the newest 20: a summary, an urgency, a spam flag, a suggested reply and an event candidate, saved in <code>email_ai_cache</code>. Spam is removed from the Brain. The reader overview is generated per UI language. A second-opinion call (≤6 per tick) can confirm or clear "needs reply" on a stranger's mail, never on mail from people you know.<span class="where"><code>triage.ts</code> · <code>aiOpinion.ts</code> · prompts in <code>prompts.ts</code></span></div></li>
+    <li><div><b>Index the thread in the Brain.</b> One Brain document per thread (<code>email-thread-&lt;id&gt;</code>), up to 40 chunks of 3000 characters, each stamped with the thread id and subject so the Assistant can reply to it. Mail goes straight to GBrain, not through the parser. A thread is marked indexed only after GBrain confirms; the first refusal stops the batch and the next tick resumes. Deleting a thread writes a tombstone that is retried until the Brain forgets it.<span class="where"><code>emailBrainIndex.ts catchUpEmailBrainIndex</code> · tables <code>email_brain_index</code>, <code>email_brain_forget</code></span></div></li>
+    <li><div><b>Attachments.</b> Up to 20 per message; inline parts, tiny files and decorative images are skipped; duplicates are caught by a hash of message, name and size. Forwarded <code>.eml</code> messages are read as documents. Each goes into the document pipeline (lane B) under <code>/Email attachments</code>. A password-protected PDF waits until the user unlocks it; the password is never stored.<span class="where"><code>emailAttachmentIngest.ts</code> · <code>unlockPdf.ts</code> · <code>routes/ingest.ts ingestDocumentBytes</code></span></div></li>
+    <li><div><b>Reply draft (genius).</b> In the background, at most one per tick: a needs-reply thread 3 minutes to 14 days old, from your own domain or a known correspondent. Also on request from the reader. The model sees the last 6 messages and up to 6 Brain sources, writes in the email's language (≥30% Japanese characters → Japanese), and cites each sourced fact as <code>[n]</code>. Core then checks the citations, checks every figure against the thread and sources, flags firm promises no source supports, and turns unknowns into placeholders (【要確認：…】 / [TBD: …]). The compose form will not prepare a send while a placeholder remains.<span class="where"><code>replyDraft.ts</code> · <code>citationLadder.ts</code> · table <code>email_reply_drafts</code></span></div></li>
+    <li><div><b>Send = an approval.</b> Composing mints <code>email_send_reply_draft</code> or <code>email_send_new_draft</code>. After approval the executor sends with the Gmail API, or SMTP when there is no Google account (lane E).<span class="where"><code>routes/composeIntent.ts</code> · <code>emailExecutors.ts</code> · <code>googleExecutors.ts</code></span></div></li>
+  </ol>
+</section>
+
+<!-- 07 calendar -->
+<section id="calendar">
+  <div class="eyebrow">07 · Lane A, branch K</div>
+  <h2>Calendar pipeline</h2>
+  <ol class="steps">
+    <li><div><b>Snapshot.</b> In the same tick as mail, Core reads Google Calendar from 7 days back to 60 days ahead (up to 250 events, with Meet links) into <code>calendar_events</code>.<span class="where"><code>sync.ts syncCalendarOnce</code> · <code>lib/google/calendar.ts</code></span></div></li>
+    <li><div><b>Read.</b> The Calendar and Meetings pages ask <code>GET /agent/calendar/events</code>; Core answers from the store and refreshes in the background when the last sync is older than 90 s.<span class="where"><code>routes/calendar.ts</code> · <code>calendarEventApi.ts</code></span></div></li>
+    <li><div><b>Write only through an approval.</b> The event dialog asks the Assistant dock, which mints <code>calendar_create_event</code> or <code>calendar_update_event</code>. After approval the executor creates the event (invitations sent when there are attendees, optional Meet link, Asia/Tokyo by default) or patches it. There is no delete.<span class="where"><code>EventModal.tsx</code> · <code>googleExecutors.ts</code></span></div></li>
+    <li><div><b>Suggestions from mail.</b> Triage's event candidate can become a calendar draft, one per tick, Corporate only, when <code>SHINRAI_EXTRACTION_ENABLED=1</code> (off by default).<span class="where"><code>lib/google/extraction.ts</code></span></div></li>
+  </ol>
+  <div class="note">A Google app still in Testing mode issues logins that expire after about a week. Core then shows a "Google login expired" state and waits 30 minutes between attempts; reconnecting fixes it.</div>
+</section>
+
+<!-- 08 docs -->
+<section id="docs">
+  <div class="eyebrow">08 · Lane B</div>
+  <h2>Documents and the Brain (RAG)</h2>
+  <ol class="steps">
+    <li><div><b>Upload.</b> <code>POST /agent/ingest?async=1</code>, up to 100 MB (one setting, <code>SHINRAI_INGEST_MAX_UPLOAD_MB</code>, read by both Core and the parser). Audio goes to the meetings lane instead. Mail attachments enter here too.<span class="where"><code>routes/ingest.ts</code> · <code>uploadLimit.ts</code></span></div></li>
+    <li><div><b>Keep the original, queue the job.</b> The file is stored as a blob and a <code>files</code> row is written with status <code>processing</code>; up to 4 documents parse at once; the route answers 202 immediately.<span class="where"><code>blobStore.ts</code> · <code>enqueueDocumentIngestJob</code></span></div></li>
+    <li><div><b>Parse on the server.</b> The ingest sidecar guards the upload (namespace, size, forbidden formats, zip bombs) and parses in 3 worker processes that are recycled every 25 documents and killed after 30 minutes. DOCX, XLSX, XLS, CSV and Markdown use native readers (text boxes, headers, comments, chart titles, pictures). PPTX reads groups, charts, SmartArt, notes and pictures. PDFs and images go through LiteParse at 300 dpi.<span class="where"><code>ingest/shinrai_ingest/server.py</code> · <code>parser_router.py</code> · <code>parse_pool.py</code> · <code>adapters/liteparse_text.py</code></span></div></li>
+    <li><div><b>OCR what has no text.</b> Pages without a usable text layer go to PaddleOCR. Pictures inside a page are cropped at 600 dpi and read, kept only above a 0.85 confidence gate. A page that is still nearly empty is read again alone (up to 12 pages). If OCR cannot be reached, a born-digital file is read from its text layer and marked <code>ocr_pending</code>; a scan is refused with a retryable 503.<span class="where"><code>adapters/image_text.py</code> · <code>ingest/ocr-server/</code></span></div></li>
+    <li><div><b>Chunk and grade the reading.</b> Sections and headings are found, then text is cut into 1000-character chunks with 200 characters of overlap, each with its character and page span. Table rows are expanded. An identity card names the issuer and document type. A quality card records mean OCR confidence and lists every page under 0.85, every empty page and every picture page.<span class="where"><code>chunker.py</code> · <code>quality.py</code> · <code>identity.py</code></span></div></li>
+    <li><div><b>Re-read weak pages with vision.</b> Pages the OCR distrusts (handwriting, poor scans) are rendered at 200 dpi and read by the genius one at a time (≤120 pages, 15 min). Its reading is <i>added</i> as extra chunks; the OCR chunks and their boxes stay. If the model is down the pass stops and the document indexes as OCR read it.<span class="where"><code>lib/weakPageVision.ts</code> · on with <code>SHINRAI_WEAK_PAGE_VISION_URL</code></span></div></li>
+    <li><div><b>Index in GBrain.</b> Core attaches a box to each chunk from the parser's regions and posts up to 5000 chunks. GBrain builds a retrieval text (identity + section trail + chunk), embeds everything first (nothing is written if the embedder is down), then replaces the document's rows and its Japanese full-text entries in one transaction.<span class="where"><code>brain/shinrai_gbrain/server.py /index</code> · <code>backends.py</code> · <code>nsstore.py</code> · <code>tokenize_ja.py</code></span></div></li>
+    <li><div><b>Done.</b> The row records chunks, page count, extracted text and the quality card. The Files page shows a quality chip, the extracted text (with the vision reading in place of garbled OCR), Read again where it can help, and the original.<span class="where"><code>routes/files.ts</code> · <code>frontend/src/components/files/</code></span></div></li>
+  </ol>
+
+  <h3>How the Brain stores and searches</h3>
+  <div class="grid2">
+    <div class="card"><h4>Storage <span class="chip laptop">laptop</span></h4>
+      <ul>
+        <li>One SQLite file per tenant × product: <code>ns-&lt;sha256&gt;.db</code>, engraved with its namespace and checked on every open.</li>
+        <li>Tables: documents, chunks (normalised float32 vectors), <code>chunks_fts</code> (FTS5 over Sudachi mode C tokens), sections, memory facts.</li>
+        <li>Dense search is an exact dot product in batches; at this scale that is perfect recall with no index to tune.</li>
+      </ul></div>
+    <div class="card"><h4>Search, step by step</h4>
+      <ul>
+        <li>Embed the query (8 s); if that fails, BM25 alone.</li>
+        <li>40 dense + 40 BM25 candidates → reciprocal-rank fusion (k = 60, 0.7 / 0.3).</li>
+        <li>Drop near-duplicates (Jaccard ≥ 0.85) → rerank → small nudges for matching names, periods and numbers, penalties for boilerplate and low OCR.</li>
+        <li>At most 3 chunks per document, top 8; add the parent section, the whole document when it is short (≤ 8000 chars), and table neighbours.</li>
+      </ul></div>
+  </div>
+  <div class="note">Mail threads, attachments, documents and transcripts all live in the same index. The "source kind" is a label for the Brain page tabs and for the Assistant's prompt; search itself does not filter by it.</div>
+  <div class="note">A second, replacing reader (PixelRAG / Unlimited-OCR) exists. <code>SHINRAI_DOC_LANE=pixelrag</code> is set, but the lane needs a document-model URL or an Unlimited-OCR service, and neither is configured on this plane, so it never runs for Corporate today.</div>
+</section>
+
+<!-- 09 assistant -->
+<section id="assistant">
+  <div class="eyebrow">09 · Lane D</div>
+  <h2>The Assistant turn</h2>
+  <ol class="steps">
+    <li><div><b>The question arrives.</b> <code>POST /agent/chats/:id/turns</code> from the Assistant page or the dock on any page. Page context is fenced as untrusted text. The web globe is off by default and is the only switch for web access.<span class="where"><code>routes/chats.ts</code></span></div></li>
+    <li><div><b>Plan.</b> One fast-lane call returns <code>{web, ground, complexity}</code> in ≤8 s, OR-ed with plain rules (and replaced by them on failure). Dock chats about files or the Brain are always grounded.<span class="where"><code>lib/conductor.ts</code> · off with <code>SHINRAI_CONDUCTOR=0</code></span></div></li>
+    <li><div><b>Ground in the Brain.</b> A follow-up like "and what about that one?" is searched together with the previous question. A compound question is split into up to 3 parts searched in parallel. Results go into a block fenced as <i>UNTRUSTED DATA</i>, each excerpt ≤1200 characters, with a warning when a passage came from low-confidence OCR. In parallel: memory recall, workspace facts and the mail/calendar briefing.<span class="where"><code>lib/brainClient.ts</code> · <code>followUpQuery.ts</code> · <code>queryParts.ts</code> · <code>memory.ts</code></span></div></li>
+    <li><div><b>Show the model the scan.</b> For the top 3 OCR hits, up to 6 page images (1024 px JPEG) are attached so the vision model reads the picture, not only the OCR text.<span class="where"><code>lib/ocrPageVision.ts</code> · <code>SHINRAI_OCR_PAGE_VISION=1</code></span></div></li>
+    <li><div><b>Run the agent.</b> Core posts to the Corporate Hermes runtime with the persona, product context, sources, memory and gates as instructions, the whole conversation as history, and the tenant as the user id. Busy answers (429/503) are retried up to 12 times; at most 8 runs go at once.<span class="where"><code>lib/agentRuntime.ts</code> · <code>runtimeStateless.ts</code></span></div></li>
+    <li><div><b>Tool loop.</b> The genius may call tools and continue with their results: read mail, calendar, files and the Brain (through the read-only listener), or draft an email, event, task, minutes or vault entry. A draft becomes an approval card in the chat; nothing is sent. The runtime's own approval prompts are refused; only Core's approval lane exists.<span class="where"><code>agents/shinrai_read/</code> · <code>agents/shinrai/tools/</code> · <code>routes/internalRead.ts</code></span></div></li>
+    <li><div><b>Stream.</b> Server-sent events: text, thinking, tool start and finish, approval drafts, clarifying questions, then citation checks and the end of the run. Keepalive every 15 s, 10-minute turn limit, every frame recorded in <code>run_events</code>.<span class="where"><code>events/protocol.ts</code></span></div></li>
+    <li><div><b>Check the citations (no model).</b> Each <code>[n]</code> is <i>supported</i> when the source exists, <i>partial</i> when a number next to it is not in that source, <i>unsupported</i> when the source does not exist. An answer with no markers gets citations inferred from matching URLs, emails, numbers and wording.<span class="where"><code>lib/citationLadder.ts</code></span></div></li>
+    <li><div><b>Show the source.</b> The sources strip opens the cited document in a viewer and highlights the quoted passage on the page by matching its text.<span class="where"><code>components/sources/CitationDocPanel.tsx</code> · <code>lib/citations/highlightQuote.ts</code></span></div></li>
+    <li><div><b>Remember.</b> Every 6 turns the fast lane writes a summary (≤1100 characters) and up to 12 durable facts to GBrain's memory, recalled on later turns.<span class="where"><code>lib/memory.ts</code> · <code>durableFacts.ts</code></span></div></li>
+  </ol>
+  <div class="note">Web research is gated twice: the globe must be on for that turn, and the runtime refuses web tools otherwise. No search service is configured on the current plane, so with the globe on there is still nothing to search with.</div>
+</section>
+
+<!-- 10 meetings -->
+<section id="meetings">
+  <div class="eyebrow">10 · Lane C</div>
+  <h2>Meetings and transcription</h2>
+  <h3>Where audio comes from</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Source</th><th>How</th><th>Language</th></tr></thead>
+    <tbody>
+      <tr><td>Record (mic)</td><td>Browser MediaRecorder, webm/opus, uploaded on Stop</td><td>pinned to the UI language</td></tr>
+      <tr><td>Record Meet</td><td>Meet tab audio + mic mixed in the browser</td><td>pinned to the UI language</td></tr>
+      <tr><td>Upload</td><td>Any of 23 audio/video types, ≤240 MB in the page, ≤250 MiB at Core</td><td>pinned to the UI language</td></tr>
+      <tr><td>Chrome extension</td><td>Tab capture + mic in 5 s pieces uploaded during the call, resumable, joined at the end</td><td>detected</td></tr>
+      <tr><td>Google Meet transcript</td><td>Meet REST API every 10 min (last 7 days), matched to the calendar event, replaces the extension's copy</td><td>Google's</td></tr>
+      <tr><td>Files page audio</td><td>Same transcription, without a meeting</td><td>detected</td></tr>
+    </tbody>
+  </table></div>
+  <ol class="steps">
+    <li><div><b>Keep the recording.</b> Stored as a blob, a playback copy prepared, a <code>recording</code> row with status <code>transcribing</code>; Core answers 202.<span class="where"><code>routes/meetings.ts startRecording</code> · <code>audioPlayback.ts</code></span></div></li>
+    <li><div><b>Transcribe job.</b> One long request to the speech service (30 minutes), speakers on. A busy service (503) is asked again every 5 s for up to 20 minutes. A service that is down marks the row for the retry sweep; a file the service rejects fails for good.<span class="where"><code>lib/asrTranscribe.ts</code> · <code>jobRetry.ts</code></span></div></li>
+    <li><div><b>Speech to text on the server.</b> Silence is skipped (Silero). Japanese goes to kotoba-whisper, everything else to large-v3-turbo; audio auto-detected as Japanese is re-run on kotoba when it is ≤20 minutes. iPhone <code>.qta</code> voice memos are converted with ffmpeg first.<span class="where"><code>asr/shinrai_asr/server.py</code></span></div></li>
+    <li><div><b>Who spoke.</b> sherpa-onnx finds speaker turns; every word goes to the turn it overlaps most; a segment is cut where the speaker changes; labels are S1, S2… by first appearance.<span class="where"><code>server.py _attribute_speakers</code></span></div></li>
+    <li><div><b>Transcript.</b> Saved as a TranscriptIR blob with a <code>transcript</code> row (80-segment preview). Renaming S1 to a person rewrites the names, keeps the original labels, and re-indexes.<span class="where"><code>meetingTranscript.ts</code> · <code>meetingSpeaker.ts</code></span></div></li>
+    <li><div><b>Index in the Brain.</b> Lines like <code>[Tanaka 12:04] …</code> are packed into ≤1500-character chunks with times and speaker. A refusal is retried by a catch-up loop every 5 minutes with back-off.<span class="where"><code>transcriptBrainIndex.ts</code></span></div></li>
+    <li><div><b>Minutes (genius).</b> Choose a template (standard, standup, decision log, one-on-one) and add notes. A transcript up to 20,000 characters is minuted in one call. A longer one is cut between speaker turns into parts of ≤16,000, each part becomes notes, the notes are merged in rounds, and the minutes are written from the merged notes. A part the model cannot read produces a <code>[TBD]</code> review draft that names it. Sections: Summary, Decisions, Action items (owner, action, due), Open questions, Notes; Japanese in business keigo.<span class="where"><code>lib/meetingMinutes.ts</code> · <code>MEETING_MINUTES_SIG</code>, <code>MEETING_MINUTES_NOTES_SIG</code></span></div></li>
+    <li><div><b>Approve to save.</b> The minutes become a <code>meeting_minutes_writeback</code> draft (the sealed token holds the whole text, so very long minutes are refused as <code>minutes_too_long</code>). Approval writes a <code>minutes</code> row.<span class="where"><code>recordExecutors.ts</code></span></div></li>
+  </ol>
+  <h3>Live captions</h3>
+  <p class="prose">Optional and held in memory only. The browser sends 16 kHz audio every 250 ms; every 1.2 s Core asks the server whether there is speech, transcribes the current window greedily, and streams a partial line. A line becomes final after 0.7 s of silence, 2.5 s idle or 15 s of length, and final lines are saved as segments. If the speech service is down, the page shows a degraded banner and the loop keeps trying. Stopping a session waits for any transcription in progress, then transcribes the audio that is left before closing the last line.</p>
+</section>
+
+<!-- 11 approvals -->
+<section id="approvals">
+  <div class="eyebrow">11 · Lane E</div>
+  <h2>Approve-then-send</h2>
+  <ol class="steps">
+    <li><div><b>Mint.</b> A draft comes from an agent tool, the compose form, the minutes page or a calendar suggestion. Core signs it with HMAC-SHA256 using a secret only the laptop holds (≥32 characters, token ≤8 KB, 15-minute expiry) and stores the token byte-for-byte in <code>approvals</code> as <code>pending</code>.<span class="where"><code>lib/actionIntent.ts</code> · <code>lib/moat.ts</code> · <code>moat/hmac/</code></span></div></li>
+    <li><div><b>Review.</b> The Approvals page and inline cards show what will happen; the person approves or rejects.<span class="where"><code>components/approvals/ApprovalCard</code></span></div></li>
+    <li><div><b>Claim, verify, execute.</b> <code>POST /agent/approve</code> moves the draft from pending to approving in one step (a second click gets 409), verifies the stored token without re-signing it (a bad seal is 403 and the draft is rejected), checks tenant and product, and calls the executor.<span class="where"><code>routes/approvals.ts</code> · <code>actionExecutors.ts</code></span></div></li>
+    <li><div><b>Outcome.</b> Success marks it approved. No executor installed → 501 and back to pending. A precondition that fails (no mailbox, refused mail host) → 422 with the reason and back to pending. Any other error → 500 and the draft stays approving for an operator to see.</div></li>
+  </ol>
+  <div class="tbl"><table>
+    <thead><tr><th>Action kind (frozen list of 10)</th><th>Corporate?</th><th>Executor does</th></tr></thead>
+    <tbody>
+      <tr><td><code>email_send_reply_draft</code> · <code>email_send_new_draft</code></td><td>yes</td><td>Gmail API send (threaded), or SMTP</td></tr>
+      <tr><td><code>calendar_create_event</code> · <code>calendar_update_event</code></td><td>yes</td><td>Google Calendar create / patch</td></tr>
+      <tr><td><code>task_create</code> · <code>task_update</code></td><td>yes</td><td>Task record</td></tr>
+      <tr><td><code>meeting_minutes_writeback</code></td><td>yes</td><td>Minutes row</td></tr>
+      <tr><td><code>vault_put</code></td><td>yes</td><td>Vault record</td></tr>
+      <tr><td><code>grading_commit</code> · <code>exam_publish</code></td><td>Education only</td><td>Grade / exam records</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 12 loops -->
+<section id="loops">
+  <div class="eyebrow">12 · Background loops</div>
+  <h2>The clocks that keep it moving</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Loop</th><th>When</th><th>What it does</th><th>Code</th></tr></thead>
+    <tbody>
+      <tr><td>Sync tick</td><td>5 s after boot, then 180 s ±20%</td><td>Mail, calendar, backfill, Meet import, triage, Brain catch-up, one reply draft</td><td><code>google/sync.ts</code></td></tr>
+      <tr><td>Retry sweep</td><td>every 5 min</td><td>Re-runs failed-but-retryable documents and recordings, and <code>ocr_pending</code> rows: 5 min × 2ⁿ up to 6 h, 12 tries</td><td><code>interruptedJobs.ts</code> · <code>jobRetry.ts</code></td></tr>
+      <tr><td>Resume after restart</td><td>5 s after Core starts</td><td>Re-runs any row left in progress by a crash or restart (≤2 times), waiting ≤15 min for the service</td><td><code>interruptedJobs.ts</code></td></tr>
+      <tr><td>Transcript catch-up</td><td>30 s, then every 5 min</td><td>Indexes transcripts the Brain refused earlier</td><td><code>transcriptBrainIndex.ts</code></td></tr>
+      <tr><td>Meet transcript import</td><td>every 10 min (1 h after a fault)</td><td>Pulls Google Meet transcripts for the last 7 days</td><td><code>google/meetTranscripts.ts</code></td></tr>
+      <tr><td>Recorder sweep</td><td>every 60 s</td><td>Finishes extension sessions idle for 8 min; sets aside broken ones after 60 min</td><td><code>lib/meetRecorder.ts</code></td></tr>
+      <tr><td>Caption tick</td><td>every 1.2 s while live</td><td>VAD → window transcription → partial/final caption</td><td><code>meetingCaptions.ts</code></td></tr>
+      <tr><td>Brain forget retry</td><td>each tick, 1 → 60 min back-off</td><td>Removes deleted mail from the Brain until it confirms</td><td><code>google/sync.ts</code></td></tr>
+      <tr><td>Tunnel loop</td><td>continuous</td><td>Reconnects the SSH tunnel ~30 s after a drop</td><td><code>ops/shinrai-laptop-plane-up.sh</code></td></tr>
+      <tr><td>Logon task</td><td>at Windows sign-in</td><td>Brings the whole plane up, retries until complete, verifies, backs up data</td><td><code>ops/shinrai-boot.ps1</code></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 13 diagram 2 -->
+<section id="brief">
+  <div class="eyebrow">13 · Diagram 2</div>
+  <h2>The architecture in brief</h2>
+  <p class="prose">The same system as one picture: what comes in, what each pipeline does on the laptop, which server services it uses across the tunnel, and where the data rests.</p>
+</section>
+</div>
+<div class="figband">
+  <figure>
+    <div class="figframe brief"><svg viewBox="0 0 1320 846" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SHINRAI Corporate in brief: the laptop runs the front end, Core and the data stores; the server runs every model, OCR, parsing, speech-to-text and the agent runtimes; an SSH tunnel joins them."><defs><marker id="am" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head"/></marker><marker id="aa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head-loop"/></marker><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head-moat"/></marker><marker id="ai" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head-ai"/></marker><marker id="as" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8 z" class="d-head-srv"/></marker></defs><rect x="232" y="44" width="540" height="768" rx="12" class="d-zone-lap"/><rect x="820" y="44" width="482" height="768" rx="12" class="d-zone-srv"/><text x="20" y="30" class="d-zone-h d-zx" text-anchor="start">COMES IN / GOES OUT</text><text x="236" y="30" class="d-zone-h d-zl" text-anchor="start">LAPTOP · keeps the data</text><text x="824" y="30" class="d-zone-h d-zs" text-anchor="start">SERVER 192.168.30.206 · does the processing</text><rect x="780" y="44" width="32" height="768" rx="6" class="d-tunnel"/><text x="800.0" y="428.0" class="d-tag d-zx" text-anchor="middle" transform="rotate(-90 800.0 428.0)">SSH TUNNEL · self-healing · 8910→8009 · 8004 · 8220 · 8221 · 8829 · 8219→8209 · 8211 · 8801/02/05 · reverse 13011→3011</text><rect x="246" y="58" width="512" height="58" rx="7" class="d-lap"/><text x="258" y="78" class="d-tag d-zl" text-anchor="start">FRONT END · NEXT.JS 15 · REACT 19 · :3137 · EN / JA</text><text x="258" y="96" class="d-d" text-anchor="start">Home · Assistant · Email · Calendar · Meetings · Files · Brain · Approvals</text><rect x="20" y="58" width="190" height="58" rx="7" class="d-box"/><text x="32" y="78" class="d-t" text-anchor="start">People in a browser</text><text x="32" y="94" class="d-d" text-anchor="start">login: email + password</text><rect x="834" y="58" width="454" height="58" rx="7" class="d-srv"/><text x="846" y="78" class="d-tag d-zs" text-anchor="start">LLAMA.CPP · PYTHON SERVICES · BEHIND THE TUNNEL</text><text x="846" y="96" class="d-d" text-anchor="start">keeps nothing: runtimes in RAM, temp dirs emptied, no secrets</text><path d="M210,87 H245" class="d-arrow" marker-end="url(#am)"/><path d="M502.0,116 V140" class="d-arrow" marker-end="url(#am)" marker-start="url(#am)"/><text x="510.0" y="133" class="d-sm" text-anchor="start">/agent/* · SSE</text><text x="246" y="160" class="d-tag d-zl" text-anchor="start">CORE BE · NODE 22 · EXPRESS · BETTER-SQLITE3 · :3001</text><rect x="20" y="172" width="190" height="76" rx="7" class="d-box"/><text x="32" y="192" class="d-t" text-anchor="start">Gmail API · IMAP</text><text x="32" y="208" class="d-d" text-anchor="start">comes in</text><rect x="246" y="172" width="512" height="76" rx="7" class="d-lap"/><text x="258" y="192" class="d-t" text-anchor="start">Mail</text><text x="258" y="208" class="d-d" text-anchor="start">sync ~3 min → save → 9-bucket rules → triage → index</text><text x="258" y="224" class="d-d" text-anchor="start">thread → attachments to Documents → reply draft</text><rect x="834" y="172" width="454" height="76" rx="7" class="d-srv"/><text x="846" y="192" class="d-t" text-anchor="start">fast lane :8004 (genius only if unset)</text><text x="846" y="208" class="d-d" text-anchor="start">triage · overview · second opinion</text><text x="846" y="224" class="d-d" text-anchor="start">genius :8009 → reply drafts</text><path d="M210,210.0 H245" class="d-arrow" marker-end="url(#am)"/><path d="M759,210.0 H833" class="d-arrow-srv" marker-end="url(#as)" marker-start="url(#as)"/><rect x="20" y="258" width="190" height="76" rx="7" class="d-box"/><text x="32" y="278" class="d-t" text-anchor="start">Google Calendar</text><text x="32" y="294" class="d-d" text-anchor="start">comes in</text><rect x="246" y="258" width="512" height="76" rx="7" class="d-lap"/><text x="258" y="278" class="d-t" text-anchor="start">Calendar</text><text x="258" y="294" class="d-d" text-anchor="start">snapshot −7 … +60 days every tick → views</text><text x="258" y="310" class="d-d" text-anchor="start">create / update only through an approval</text><rect x="834" y="258" width="454" height="76" rx="7" class="d-box"/><text x="846" y="278" class="d-t" text-anchor="start">no model call</text><text x="846" y="294" class="d-d" text-anchor="start">event ideas reuse the mail triage</text><path d="M210,296.0 H245" class="d-arrow" marker-end="url(#am)"/><rect x="20" y="344" width="190" height="76" rx="7" class="d-box"/><text x="32" y="364" class="d-t" text-anchor="start">Files page · attachments</text><text x="32" y="380" class="d-d" text-anchor="start">comes in</text><rect x="246" y="344" width="512" height="76" rx="7" class="d-lap"/><text x="258" y="364" class="d-t" text-anchor="start">Documents</text><text x="258" y="380" class="d-d" text-anchor="start">keep original → parse job (≤4) → weak pages to</text><text x="258" y="396" class="d-d" text-anchor="start">vision → index in GBrain → quality card · retries</text><rect x="834" y="344" width="454" height="76" rx="7" class="d-srv"/><text x="846" y="364" class="d-t" text-anchor="start">ingest :8209 (LiteParse, native Office)</text><text x="846" y="380" class="d-d" text-anchor="start">PaddleOCR :8829 ×3 (ja + en)</text><text x="846" y="396" class="d-d" text-anchor="start">Qwen vision :8009 for weak pages</text><path d="M210,382.0 H245" class="d-arrow" marker-end="url(#am)"/><path d="M759,382.0 H833" class="d-arrow-srv" marker-end="url(#as)" marker-start="url(#as)"/><rect x="20" y="430" width="190" height="76" rx="7" class="d-box"/><text x="32" y="450" class="d-t" text-anchor="start">Mic · Meet · recordings</text><text x="32" y="466" class="d-d" text-anchor="start">comes in</text><rect x="246" y="430" width="512" height="76" rx="7" class="d-lap"/><text x="258" y="450" class="d-t" text-anchor="start">Meetings</text><text x="258" y="466" class="d-d" text-anchor="start">keep recording → transcribe → speakers → index</text><text x="258" y="482" class="d-d" text-anchor="start">→ minutes (chunk + merge) → approval</text><rect x="834" y="430" width="454" height="76" rx="7" class="d-srv"/><text x="846" y="450" class="d-t" text-anchor="start">speech-to-text :8211 (CPU int8)</text><text x="846" y="466" class="d-d" text-anchor="start">kotoba-whisper / large-v3-turbo · VAD</text><text x="846" y="482" class="d-d" text-anchor="start">sherpa-onnx speakers · genius :8009</text><path d="M210,468.0 H245" class="d-arrow" marker-end="url(#am)"/><path d="M759,468.0 H833" class="d-arrow-srv" marker-end="url(#as)" marker-start="url(#as)"/><rect x="20" y="516" width="190" height="76" rx="7" class="d-box"/><text x="32" y="536" class="d-t" text-anchor="start">Questions (page or dock)</text><text x="32" y="552" class="d-d" text-anchor="start">comes in</text><rect x="246" y="516" width="512" height="76" rx="7" class="d-lap"/><text x="258" y="536" class="d-t" text-anchor="start">Assistant</text><text x="258" y="552" class="d-d" text-anchor="start">plan → search GBrain → context → agent run →</text><text x="258" y="568" class="d-d" text-anchor="start">tools (read :3011, drafts) → check citations</text><rect x="834" y="516" width="454" height="76" rx="7" class="d-srv"/><text x="846" y="536" class="d-t" text-anchor="start">plan: fast :8004 · rerank :8221</text><text x="846" y="552" class="d-d" text-anchor="start">Hermes runtime :8801 (RAM only)</text><text x="846" y="568" class="d-d" text-anchor="start">→ genius Qwen3.5-9B :8009</text><path d="M210,554.0 H245" class="d-arrow" marker-end="url(#am)"/><path d="M759,554.0 H833" class="d-arrow-srv" marker-end="url(#as)" marker-start="url(#as)"/><rect x="20" y="602" width="190" height="76" rx="7" class="d-moat"/><text x="32" y="622" class="d-t" text-anchor="start">Gmail · SMTP · Calendar</text><text x="32" y="638" class="d-d" text-anchor="start">sends out</text><rect x="246" y="602" width="512" height="76" rx="7" class="d-moat"/><text x="258" y="622" class="d-t" text-anchor="start">Approvals</text><text x="258" y="638" class="d-d" text-anchor="start">draft signed with HMAC → person approves →</text><text x="258" y="654" class="d-d" text-anchor="start">claim → verify seal → execute → send</text><rect x="834" y="602" width="454" height="76" rx="7" class="d-box"/><text x="846" y="622" class="d-t" text-anchor="start">nothing here: signing, approving</text><text x="846" y="638" class="d-d" text-anchor="start">and sending stay on the laptop</text><path d="M245,640.0 H211" class="d-arrow-moat" marker-end="url(#ar)"/><path d="M502.0,680 V706" class="d-arrow" marker-end="url(#am)" marker-start="url(#am)"/><text x="510.0" y="696" class="d-sm" text-anchor="start">every pipeline reads and writes</text><rect x="246.0" y="708" width="164.0" height="92" rx="7" class="d-lap"/><text x="258.0" y="728" class="d-tag d-zl" text-anchor="start">CORE DB</text><text x="258.0" y="746" class="d-d" text-anchor="start">shinrai.db (SQLite, WAL)</text><text x="258.0" y="762" class="d-d" text-anchor="start">threads · files · chats</text><text x="258.0" y="778" class="d-d" text-anchor="start">approvals · meetings</text><rect x="420.0" y="708" width="164.0" height="92" rx="7" class="d-lap"/><text x="432.0" y="728" class="d-tag d-zl" text-anchor="start">BLOBS</text><text x="432.0" y="746" class="d-d" text-anchor="start">originals · transcripts</text><text x="432.0" y="762" class="d-d" text-anchor="start">playback MP3 · recorder</text><text x="432.0" y="778" class="d-d" text-anchor="start">per tenant / product</text><rect x="594.0" y="708" width="164.0" height="92" rx="7" class="d-lap"/><text x="606.0" y="728" class="d-tag d-zl" text-anchor="start">GBRAIN · :8210</text><text x="606.0" y="746" class="d-d" text-anchor="start">ns-&lt;hash&gt;.db per tenant ×</text><text x="606.0" y="762" class="d-d" text-anchor="start">product: chunks, vectors,</text><text x="606.0" y="778" class="d-d" text-anchor="start">Sudachi FTS5, memory</text><rect x="834.0" y="708" width="144.66666666666666" height="92" rx="7" class="d-srv"/><text x="846.0" y="728" class="d-tag d-zs" text-anchor="start">GPU 0 · 2060S 8 GB</text><text x="846.0" y="746" class="d-d" text-anchor="start">bge-m3 :8220</text><text x="846.0" y="762" class="d-d" text-anchor="start">reranker :8221</text><text x="846.0" y="778" class="d-d" text-anchor="start">E4B fast :8004 (opt.)</text><rect x="988.6666666666666" y="708" width="144.66666666666666" height="92" rx="7" class="d-srv"/><text x="1000.6666666666666" y="728" class="d-tag d-zs" text-anchor="start">GPU 1 · 3060 12 GB</text><text x="1000.6666666666666" y="746" class="d-d" text-anchor="start">Qwen3.5-9B + mmproj</text><text x="1000.6666666666666" y="762" class="d-d" text-anchor="start">:8009 · 32K ctx · 1 slot</text><text x="1000.6666666666666" y="778" class="d-d" text-anchor="start">thinking off</text><rect x="1143.3333333333333" y="708" width="144.66666666666666" height="92" rx="7" class="d-srv"/><text x="1155.3333333333333" y="728" class="d-tag d-zs" text-anchor="start">CPU · 20 cores</text><text x="1155.3333333333333" y="746" class="d-d" text-anchor="start">OCR ×3 · ingest · ASR</text><text x="1155.3333333333333" y="762" class="d-d" text-anchor="start">Hermes ×3 (RAM only)</text><text x="1155.3333333333333" y="778" class="d-d" text-anchor="start">Gemma 26B :8003 opt-in</text><path d="M759.0,754 H833" class="d-arrow-srv" marker-end="url(#as)" marker-start="url(#as)"/><text x="20" y="834" class="d-sm" text-anchor="start">Ports on the laptop are the same whether a service runs here or on the server, so Core&#x27;s settings never change.</text></svg></div>
+    <figcaption>Diagram 2. Six pipelines in Core on the laptop, each paired with the server services it calls. Approvals never touch the server: signing, approving and sending stay on the laptop. GBrain is the only data store that calls the server (for embeddings and reranking).</figcaption>
+  </figure>
+</div>
+<div class="wrap">
+
+<!-- 14 tech -->
+<section id="tech">
+  <div class="eyebrow">14 · Stack</div>
+  <h2>Technologies</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Layer</th><th>Technology</th></tr></thead>
+    <tbody>
+      <tr><td>Front end</td><td>Next.js 15.5, React 19, TypeScript 5.7, Tailwind CSS 4, shadcn/Radix primitives, pdf.js viewer; served as a production build (<code>next start</code>)</td></tr>
+      <tr><td>Core BE</td><td>Node 22 (pinned by <code>.nvmrc</code>; better-sqlite3 is built for it), Express 4.22, better-sqlite3 11 (WAL), TypeScript run through <code>tsx</code>, imapflow 1.4, mailparser 3.14, nodemailer, jsonwebtoken, Google REST APIs (Gmail, Calendar, Meet v2)</td></tr>
+      <tr><td>Agent runtime</td><td>Hermes Agent (vendored, MIT) with the SHINRAI overlay: personas, read tools, mint-only tools, web gate; Python, OpenAI-style <code>/v1/runs</code> + SSE</td></tr>
+      <tr><td>GBrain</td><td>Python, FastAPI, SQLite per namespace, numpy 2.4 exact vector search, FTS5 + SudachiPy 0.6 (mode C), reciprocal-rank fusion</td></tr>
+      <tr><td>Ingest</td><td>Python 3.11–3.13, FastAPI 0.136, LiteParse 2.0.7, pypdfium2 5.9, python-docx 1.2, python-pptx 1.0, openpyxl 3.1, xlrd 2.0, OpenDataLoader PDF 2.4.7 (tables, off by default)</td></tr>
+      <tr><td>OCR</td><td>PaddleOCR 2.10 + PaddlePaddle 3.3.1 on CPU, 3 replicas behind a balancer</td></tr>
+      <tr><td>Speech</td><td>faster-whisper 1.2.1 (CTranslate2), PyAV, Silero VAD, sherpa-onnx, ffmpeg (static binary)</td></tr>
+      <tr><td>Model serving</td><td>llama.cpp <code>llama-server</code> built from source with CUDA 12, GGUF weights, OpenAI-compatible endpoints</td></tr>
+      <tr><td>Security</td><td>HMAC-SHA256 approval tokens (Python and Node byte-identical), AES-256-GCM for stored credentials, JWT sessions bound to an auth version, bilingual errors</td></tr>
+      <tr><td>Operations</td><td>Git Bash + PowerShell scripts, self-healing SSH tunnel, Windows logon task, local data backup; Docker only for Factory</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 15 dirs -->
+<section id="dirs">
+  <div class="eyebrow">15 · Directories</div>
+  <h2>Working directories</h2>
+  <h3>The repository</h3>
+<pre class="tree"><span class="d">SHINRAI/</span>                                   <span class="c">repo root</span>
+├─ AGENTS.md · STATUS.md · ROADMAP.md       <span class="c">project brain, current state, plan</span>
+├─ docs/                                   <span class="c">architecture notes, pipelines/, services/</span>
+├─ ops/
+│  ├─ shinrai-laptop-plane-up.sh           <span class="c">THE one command: server, tunnel, Core, FE</span>
+│  ├─ shinrai-box-plane-up.sh              <span class="c">model plane on the server (piped over ssh)</span>
+│  ├─ shinrai-box-runtimes.sh              <span class="c">Hermes runtimes on the server, RAM only</span>
+│  ├─ shinrai-boot.ps1 · shinrai-autostart.ps1   <span class="c">Windows logon task</span>
+│  └─ shinrai-verify.ps1 · shinrai-backup-data.ps1
+└─ projects/shinrai/
+   ├─ <span class="d">BE/</span>                                  <span class="c">Core (Node + Express)</span>
+   │  ├─ src/server.ts · src/app.ts        <span class="c">boot, background loops, routes</span>
+   │  ├─ src/routes/                       <span class="c">inbox, oauth, imap, calendar, meetings, meetRecorder,</span>
+   │  │                                    <span class="c">ingest, files, chats, approvals, internalRead, omnisearch…</span>
+   │  ├─ src/lib/google/                   <span class="c">sync, rules, triage, drafts, Brain index, Meet import</span>
+   │  ├─ src/lib/imap/                     <span class="c">IMAP client, SMTP send, host guard</span>
+   │  ├─ src/lib/                          <span class="c">llm, conductor, agentRuntime, brainClient, citationLadder,</span>
+   │  │                                    <span class="c">meeting*, weakPageVision, jobRetry, interruptedJobs…</span>
+   │  ├─ src/db/shinraiDb.ts               <span class="c">SQLite schema</span>
+   │  ├─ .env                              <span class="c">settings (git-ignored)</span>
+   │  └─ <span class="d">.dev-data/</span>                         <span class="c">DATA: shinrai.db, blobs/, recorder/ (git-ignored)</span>
+   ├─ frontend/
+   │  ├─ src/app/(shell)/[product]/        <span class="c">home, assistant, email, calendar, meetings, files, brain, approvals</span>
+   │  ├─ src/components/                   <span class="c">email/, meetings/, files/, sources/, approvals/, dock/, shell/</span>
+   │  └─ src/lib/coreClient.ts             <span class="c">every API call</span>
+   ├─ brain/shinrai_gbrain/                <span class="c">server, nsstore, fusion, backends, tokenize_ja, query_meta</span>
+   │  └─ <span class="d">../.dev-data/gbrain/</span>               <span class="c">DATA: ns-&lt;hash&gt;.db, one per tenant × product</span>
+   ├─ <span class="s">ingest/shinrai_ingest/</span>               <span class="c">parser: server, parser_router, adapters/, parsers/, chunker, quality</span>
+   ├─ <span class="s">ingest/ocr-server/</span>                   <span class="c">PaddleOCR server + balancer</span>
+   ├─ <span class="s">asr/shinrai_asr/</span>                     <span class="c">speech-to-text service</span>
+   ├─ <span class="s">agents/</span>                              <span class="c">hermes/ (vendored), shinrai/ (personas, tools, hooks),</span>
+   │                                       <span class="c">shinrai_read/ (read tools), runtime/ (mk-home)</span>
+   ├─ moat/hmac/                           <span class="c">approval signing + the frozen 10-kind list</span>
+   ├─ extension/meet-recorder/             <span class="c">Chrome extension for Meet tab recording</span>
+   └─ events/protocol.ts                   <span class="c">SSE frame types shared by Core and the front end</span></pre>
+  <p class="eyebrow">Blue = runs on the laptop / holds data · green = code that runs on the server</p>
+  <div class="grid2">
+    <div class="card"><h4>Laptop, outside the repo <span class="chip laptop">laptop</span></h4>
+<pre class="tree" style="border:0;padding:0">~/.shinrai/
+├─ logs/ · pids/       <span class="c">every service's log and pid</span>
+├─ stack/boot.log      <span class="c">logon task log</span>
+├─ model-host          <span class="c">which server to use</span>
+└─ pids/tunnel.forwards <span class="c">ports the tunnel carries</span></pre></div>
+    <div class="card"><h4>Server, <code>~/temp_data</code> <span class="chip server">server</span></h4>
+<pre class="tree" style="border:0;padding:0">llama.cpp/build/bin/   <span class="c">llama-server</span>
+models/qwen35-9b/      <span class="c">genius + mmproj</span>
+models/bge/            <span class="c">bge-m3, reranker</span>
+models/gemma-4-*/      <span class="c">E4B fast, 26B CPU</span>
+models/asr/            <span class="c">kotoba, turbo, diarization</span>
+src/projects/shinrai/  <span class="c">ingest, asr, agents (LF copies)</span>
+asr-tmp/ · logs/ · pids/
+/run/user/&lt;uid&gt;/shinrai-runtime/  <span class="c">Hermes homes in RAM</span></pre></div>
+  </div>
+</section>
+
+<!-- 16 rules -->
+<section id="rules">
+  <div class="eyebrow">16 · Invariants</div>
+  <h2>Rules we never break</h2>
+  <div class="grid2">
+    <div class="card"><h4>On the premises</h4><p>No cloud model, OCR, speech or embedding service ever sees tenant data.</p></div>
+    <div class="card"><h4>Approve before anything leaves</h4><p>The AI only mints drafts. The token is verified, never re-signed, and the list of ten action kinds never grows.</p></div>
+    <div class="card"><h4>Byte-identical signatures</h4><p>Python and Node canonicalise and sign approval tokens identically, proven by parity tests.</p></div>
+    <div class="card"><h4>Corporate and Education never mix</h4><p>Product comes from the session, never the request body; every store and Brain file is per tenant × product and checked on open.</p></div>
+    <div class="card"><h4>Fail closed</h4><p>Auth, approval and separation gates block on any error. Enrichments fail soft: they skip, they never break a request.</p></div>
+    <div class="card"><h4>Untrusted content stays fenced</h4><p>Mail, documents, transcripts and web pages reach the model inside marked untrusted blocks, never as instructions.</p></div>
+    <div class="card"><h4>Data on the laptop</h4><p>The server keeps no mail, files, chats, prompts or secrets on disk.</p></div>
+    <div class="card"><h4>Bilingual by construction</h4><p>Every user-facing message exists in English and Japanese.</p></div>
+  </div>
+</section>
+
+<!-- 17 limits -->
+<section id="limits">
+  <div class="eyebrow">17 · Honest limits</div>
+  <h2>Known limits and open issues</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Area</th><th>What is true today</th></tr></thead>
+    <tbody>
+      <tr><td>One model slot</td><td>The genius answers one request at a time; vision re-reads and minutes slow the Assistant while they run.</td></tr>
+      <tr><td>Speech speed</td><td>CPU transcription is about 2× slower than real time at beam 5. Each attempt has a 30-minute limit in Core, so a very long meeting may need more than one attempt (estimate from the code, not measured).</td></tr>
+      <tr><td>Live captions</td><td><b>Fixed 12 Nov and running (Core restarted 22:34); not yet committed.</b> Stopping a caption session used to skip its final drain, so the last line was saved as its partial text. <code>stop()</code> now waits for any transcription still running, then transcribes the remaining audio before closing the line. Two tests cover it, each shown to fail without its half of the fix. Not yet tried with a real microphone.</td></tr>
+      <tr><td>Fast lane down</td><td>Fast calls fall back to the genius only when <code>SHINRAI_FASTLANE_URL</code> is unset. It is set on this laptop, so if <code>:8004</code> stops answering, turn planning falls back to rules and triage, overviews and chat memory are skipped until it returns.</td></tr>
+      <tr><td>Calendar</td><td>The snapshot reads at most 250 events with no paging, and never removes events deleted in Google.</td></tr>
+      <tr><td>Expired Google login at send time</td><td>Returns 500 and leaves the draft "approving" instead of the 422 and release that other preconditions get.</td></tr>
+      <tr><td>Embedder batch</td><td>bge-m3 on the server takes 512 tokens per text; longer chunks are embedded as pooled halves, an approximation.</td></tr>
+      <tr><td>OCR threshold mismatch</td><td>GBrain penalises low OCR below 0.6 while the parser and Core use 0.85.</td></tr>
+      <tr><td>Meeting intelligence</td><td>Its actions, bookmarks and highlights live in memory and are lost on restart; no page calls it yet.</td></tr>
+      <tr><td>Web search</td><td>No search service on this plane; the globe toggle has nothing to search with.</td></tr>
+      <tr><td>Public domain</td><td>Cloudflare cuts responses at about 100 s, so a very long minutes run through the public URL can be cut off; local and LAN paths have no limit.</td></tr>
+      <tr><td>Older documents</td><td><code>docs/MEMORY-ARCHITECTURE.md</code>, <code>docs/pipelines/chat.md</code>, <code>files-rag.md</code>, <code>meetings*.md</code>, <code>services/asr.md</code>, <code>EMAIL-CALENDAR-PLAN.md</code> and <code>EMAIL-MISSION-CONTROL.md</code> describe earlier designs (the 26B genius, Pub/Sub watches, a 400-chunk cap). <code>docs/pipelines/ingest.md</code> and <code>docs/MEETINGS-HOW-TO.md</code> match the code.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 18 run -->
+<section id="run">
+  <div class="eyebrow">18 · Operate</div>
+  <h2>How to run it</h2>
+  <p class="prose">One command from the repo root in Git Bash brings up the server's model plane (and warms it), the tunnel, GBrain, the runtimes, Core and the front end, then prints a table of every port with UP or DOWN. It is idempotent: anything already healthy is left alone.</p>
+<pre class="tree">SHINRAI_MODEL_HOST=&lt;user&gt;@192.168.30.206 bash ops/shinrai-laptop-plane-up.sh
+bash ops/shinrai-laptop-plane-up.sh --status
+bash ops/shinrai-laptop-plane-up.sh --no-remote      <span class="c"># server already up</span>
+bash ops/shinrai-laptop-plane-up.sh --stop</pre>
+  <p class="prose">At Windows sign-in the logon task runs the same command and retries until the plane is complete. Front-end changes need a fresh <code>next build</code> and a restart before they show, because <code>:3137</code> serves a production build.</p>
+</section>
+
+<footer>
+  <span>SHINRAI Corporate architecture</span>
+  <span>Traced from the working tree of branch <code>corporate-mail-rules-meet-import-sync-2026-10-28</code> (HEAD a0be050f plus uncommitted work) on 12 November 2026, and re-checked at 22:45 the same day: the only code change since the trace is the live-caption fix.</span>
+</footer>
+
+
+</div>
+</body>
+</html>
