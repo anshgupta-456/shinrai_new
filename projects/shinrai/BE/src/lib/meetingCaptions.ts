@@ -109,6 +109,9 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
 
     function finalize(engine?: string): void {
         if (!lastText) return;
+        // The next window starts where the tail kept from this one does, not at the last word heard: starting it there
+        // stamped every later caption (and stored segment) early by the silence after each final, adding up all meeting.
+        const windowEndS = segmentStartS + pcmDurationSeconds(segmentPcm);
         try {
             openNs(key.tenant, key.product as Product).insertTranscriptSegment({
                 meeting_id: key.meetingId,
@@ -137,17 +140,35 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
             ...(engine ? { engine } : {}),
         });
         segmentId = newSegmentId();
-        segmentStartS = elapsedS;
         segmentOpenedAt = now();
         lastText = "";
         // Carry a short tail of audio into the NEXT segment. Speech that straddles
         // the cut was being dropped ("We need to | finish the backend"), because a
         // hard reset discards the words already spoken but not yet transcribed.
         segmentPcm = overlapMs > 0 ? tailPcm(segmentPcm, overlapMs) : Buffer.alloc(0);
+        segmentStartS = windowEndS - pcmDurationSeconds(segmentPcm);
     }
 
-    async function tick(): Promise<void> {
-        if (stopped) return;
+    /** Nothing has been heard in the open window (the engine is away, or heard no words): keep only its overlap tail,
+     *  moving the window's start along by what was dropped. The window — and every tick's upload — used to grow for as
+     *  long as nothing was heard. An open caption is left alone until its max length, which finalizes it as usual. */
+    function boundUnheardWindow(engine?: string): void {
+        if (lastText) {
+            if (now() - segmentOpenedAt > maxMs) finalize(engine);
+            return;
+        }
+        const before = pcmDurationSeconds(segmentPcm);
+        segmentPcm = overlapMs > 0 ? tailPcm(segmentPcm, overlapMs) : Buffer.alloc(0);
+        segmentStartS += before - pcmDurationSeconds(segmentPcm);
+    }
+
+    /** The tick the loop is running right now, if any — stop() waits for it before its own last drain. */
+    let inFlight: Promise<void> | null = null;
+
+    /** `finalDrain` is stop()'s one last pass: it runs although the loop is stopped (the old early return made the
+     *  "final drain" a no-op, so the last words of every caption session were never transcribed). */
+    async function tick(finalDrain = false): Promise<void> {
+        if (stopped && !finalDrain) return;
         try {
             const fresh = pcmFromMaybeWav(drainSession(key));
             if (fresh.length === 0) {
@@ -181,8 +202,11 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
             }
             if (speech && !speech.has_speech) {
                 // No speech anywhere in the open segment — nothing to caption, and
-                // no reason to spend an ASR call.
-                if (pcmDurationSeconds(segmentPcm) > maxMs / 1000) segmentPcm = Buffer.alloc(0);
+                // no reason to spend an ASR call. Past the max length the window is
+                // cut back like any other unheard one, its start moved on by what was
+                // dropped: clearing it alone stamped every later caption (and stored
+                // segment) early by the length of each silence.
+                if (pcmDurationSeconds(segmentPcm) > maxMs / 1000) boundUnheardWindow();
                 return;
             }
 
@@ -201,7 +225,10 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
             }
 
             const text = out.text.trim();
-            if (!text) return;
+            if (!text) {
+                boundUnheardWindow(out.engine);
+                return;
+            }
             elapsedS = out.segments.length
                 ? out.segments[out.segments.length - 1].end
                 : elapsedS;
@@ -209,6 +236,9 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
             // speaker pauses. Emitting that again costs a frame and tells the UI
             // nothing, so only a CHANGED partial goes on the wire.
             const changed = text !== lastText;
+            // A caption's max length runs from when it opens. Counted from the last final, a silence longer than the max
+            // made the first words after it a final of their own at once, and their tail was transcribed again.
+            if (!lastText) segmentOpenedAt = now();
             lastText = text;
             if (!changed) {
                 if (speech !== null && speech.trailing_silence_s >= vadSilenceS) finalize(out.engine);
@@ -248,6 +278,7 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
                     // eslint-disable-next-line no-console
                     console.warn(`[captions] degraded (${key.meetingId}): ${err.message}`);
                 }
+                boundUnheardWindow();
                 return;
             }
             // eslint-disable-next-line no-console
@@ -257,7 +288,9 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
 
     async function loop(): Promise<void> {
         while (!stopped) {
-            await tick();
+            inFlight = tick();
+            await inFlight;
+            inFlight = null;
             if (stopped) break;
             await new Promise<void>((resolve) => {
                 timer = setTimeout(resolve, tickMs);
@@ -272,9 +305,12 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
             stopped = true;
             if (timer) clearTimeout(timer);
             // Drain whatever is left so the last words of a meeting are not lost,
-            // then close the open segment.
+            // then close the open segment. A tick still transcribing is let finish
+            // first: a drain run beside it raced it, and the older answer landed
+            // after the final as a caption nobody closes.
             try {
-                if (sessionStats(key)) await tick();
+                if (inFlight) await inFlight;
+                if (sessionStats(key)) await tick(true);
             } catch {
                 /* a failed final drain must not break meeting teardown */
             }

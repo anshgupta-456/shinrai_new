@@ -88,6 +88,14 @@ export interface TableNeighbour {
     truncated: boolean;
 }
 
+/** The top-ranked document, whole and in reading order (GBrain `whole_document`): every chunk a citable row. */
+export interface WholeDocument {
+    document_id: string;
+    /** Characters of text the chunks show (overlap not counted). */
+    chars: number;
+    chunks: BrainResult[];
+}
+
 /** The richer grounding read: rows + optional parent-section expansions + the
  *  brain's honest abstention flag. Used by brainClient.groundInBrain only. */
 export interface GroundedSearch {
@@ -97,6 +105,8 @@ export interface GroundedSearch {
     abstained: boolean;
     /** The search itself did not happen (unreachable, timeout, non-200, malformed) — as opposed to finding nothing. */
     failed?: boolean;
+    /** The top-ranked document whole, when it was asked for and is short enough. */
+    wholeDocument?: WholeDocument;
 }
 
 /** One durable semantic fact, as GBrain /memory/recall returns it. */
@@ -232,6 +242,19 @@ function validTableNeighbour(s: unknown): s is TableNeighbour {
     );
 }
 
+/**
+ * The whole document a /search returned, when it is well-formed and IS the top result's document: every part a
+ * valid row of that one document. Anything else is dropped (the ranked results still ground the turn).
+ */
+function wholeDocumentOf(raw: unknown, results: BrainResult[]): WholeDocument | undefined {
+    if (typeof raw !== "object" || raw === null || results.length === 0) return undefined;
+    const o = raw as Record<string, unknown>;
+    if (typeof o.document_id !== "string" || o.document_id !== results[0]!.document_id) return undefined;
+    if (!Array.isArray(o.chunks) || o.chunks.length === 0 || !o.chunks.every(validResult)) return undefined;
+    if (!o.chunks.every((c) => c.document_id === o.document_id)) return undefined;
+    return { document_id: o.document_id, chars: typeof o.chars === "number" ? o.chars : 0, chunks: o.chunks };
+}
+
 function validListedFact(r: unknown): r is ListedMemoryFact {
     return validFact(r);
 }
@@ -264,6 +287,11 @@ export interface SearchOpts {
      * specifies. Omitted → namespace-wide, exactly as before.
      */
     documentId?: string;
+    /**
+     * Scope retrieval to a SET of documents (GBrain `/search` `document_ids`, 1..200): a Corporate project's mail,
+     * files and transcripts. Not combined with `documentId`. Omitted → namespace-wide.
+     */
+    documentIds?: string[];
 }
 
 /**
@@ -323,6 +351,10 @@ export async function search(
             if (opts.documentId !== undefined) {
                 mapped = mapped.filter((r) => r.document_id === opts.documentId);
             }
+            if (opts.documentIds !== undefined) {
+                const keep = new Set(opts.documentIds);
+                mapped = mapped.filter((r) => keep.has(r.document_id));
+            }
             if (opts.validate === "strict" && !mapped.every(validResult)) {
                 if (warnTag !== null) {
                     // eslint-disable-next-line no-console
@@ -361,6 +393,7 @@ export async function search(
                 // Only send the key when scoping is requested — an explicit
                 // `document_id: null` is a 422 at GBrain's validator.
                 ...(opts.documentId ? { document_id: opts.documentId } : {}),
+                ...(!opts.documentId && opts.documentIds ? { document_ids: opts.documentIds } : {}),
             }),
         });
         if (!res.ok) {
@@ -401,10 +434,14 @@ export interface GroundedOpts {
     /** Scope to one document / one heading section (subtree). */
     documentId?: string;
     sectionId?: string;
+    /** Scope to a set of documents (1..200; GBrain `document_ids`). Not combined with documentId. */
+    documentIds?: string[];
     /** Evidence threshold → honest abstention when nothing clears it. */
     minScore?: number;
     /** Ask GBrain for each hit-section's reconstructed text. */
     expandParents?: boolean;
+    /** Ask for the top document whole when the text it shows fits this many characters (0/absent: no). */
+    wholeDocumentChars?: number;
 }
 
 /**
@@ -434,6 +471,10 @@ export async function searchGrounded(
             if (opts.documentId !== undefined) {
                 results = results.filter((r) => r.document_id === opts.documentId);
             }
+            if (opts.documentIds !== undefined) {
+                const keep = new Set(opts.documentIds);
+                results = results.filter((r) => keep.has(r.document_id));
+            }
             if (typeof opts.minScore === "number") {
                 results = results.filter((r) => r.score >= (opts.minScore as number));
             }
@@ -453,9 +494,13 @@ export async function searchGrounded(
     const timeoutMs = opts.timeoutMs ?? searchTimeoutMs();
     const payload: Record<string, unknown> = { tenant_id: tenant, product, query, top_k: topK };
     if (opts.documentId !== undefined) payload.document_id = opts.documentId;
+    else if (opts.documentIds !== undefined) payload.document_ids = opts.documentIds;
     if (opts.sectionId !== undefined) payload.section_id = opts.sectionId;
     if (opts.minScore !== undefined) payload.min_score = opts.minScore;
     if (opts.expandParents) payload.expand_parents = true;
+    if (opts.wholeDocumentChars !== undefined && opts.wholeDocumentChars > 0) {
+        payload.whole_document_chars = Math.floor(opts.wholeDocumentChars);
+    }
     try {
         const res = await fetch(`${base}/search`, {
             method: "POST",
@@ -473,6 +518,7 @@ export async function searchGrounded(
             sections?: unknown;
             table_neighbours?: unknown;
             abstained?: unknown;
+            whole_document?: unknown;
         };
         if (!Array.isArray(body.results)) return failed;
         if (!body.results.every(validResult)) {
@@ -484,11 +530,13 @@ export async function searchGrounded(
         const tableNeighbours = Array.isArray(body.table_neighbours)
             ? body.table_neighbours.filter(validTableNeighbour)
             : [];
+        const wholeDocument = wholeDocumentOf(body.whole_document, body.results);
         return {
             results: body.results,
             sections,
             tableNeighbours,
             abstained: body.abstained === true || body.results.length === 0,
+            ...(wholeDocument ? { wholeDocument } : {}),
         };
     } catch (err) {
         // eslint-disable-next-line no-console
@@ -707,6 +755,42 @@ export function deleteDocument(tenant: string, product: Product, documentId: str
         body: JSON.stringify({ tenant_id: tenant, product, document_id: documentId }),
         // eslint-disable-next-line no-console
     }).catch((err) => console.warn("[files] brain un-index failed:", err));
+}
+
+/**
+ * deleteDocumentConfirmed — deleteDocument, awaited, for a caller that must know the document is gone (a forgotten email
+ * thread: its rows are deleted, so nothing else would ever try again). True only when GBrain answers 2xx, which it does whether
+ * or not it held the document (`removed: 0`); false when it is unreachable, refuses or answers anything else, or no Brain is
+ * configured (nothing can confirm it). A 404 is not "already gone": GBrain's delete never answers it for a missing document, so
+ * it means the route itself is missing (a wrong SHINRAI_BRAIN_URL, a proxy, an older build) and the document may still be served.
+ * Local-first (not Factory, as index()) deletes from the laptop's own index, as deleteDocument does. Never throws.
+ */
+export async function deleteDocumentConfirmed(tenant: string, product: Product, documentId: string): Promise<boolean> {
+    if (isLocalFirst() && product !== "factory") {
+        localDeleteDocument(tenant, product, documentId);
+        return true;
+    }
+    const base = brainBaseUrl(product);
+    if (base === null) return false;
+    try {
+        const res = await fetch(`${base}/documents/delete`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, document_id: documentId }),
+        });
+        const ok = res.ok;
+        // The answer's body is not needed: release it, or each confirmed delete holds its connection until it is collected.
+        void res.body?.cancel().catch(() => {});
+        if (ok) return true;
+        // eslint-disable-next-line no-console
+        console.warn(`[files] brain un-index HTTP ${res.status} — not confirmed, tried again later`);
+        return false;
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("[files] brain un-index failed (tried again later):", err);
+        return false;
+    }
 }
 
 /**

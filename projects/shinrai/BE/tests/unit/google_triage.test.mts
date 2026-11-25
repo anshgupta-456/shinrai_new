@@ -6,9 +6,10 @@
  * uncached inbox threads in ONE namespace it asks the genius for a bounded
  * JSON verdict (summary · urgency · spam · suggested reply · event candidate),
  * writes that ADVISORY verdict into the ns-gated email_ai_cache, and — at most
- * ONCE per tick — drives a calendar SUGGESTION turn when a non-spam email
- * carries a plausible event candidate. Nothing here executes; replies and
- * events still travel mint→approve.
+ * ONCE per tick, only when SHINRAI_EXTRACTION_ENABLED=1 — mints a calendar
+ * SUGGESTION (one pending calendar_create_event draft, no model turn) when a
+ * non-spam Corporate email carries a plausible event candidate. Nothing here
+ * executes; replies and events still travel mint→approve.
  *
  * What is exercised (the only export is triageInboxOnce; the internal
  *  classify/validVerdict are exercised THROUGH it via the fetch capture and the
@@ -25,24 +26,24 @@
  *     summary/suggested_reply clipping, is_spam strict ===true, event_candidate
  *     presence rules
  *   - spam verdict → candidate suppressed (no suggestion, no event meta)
- *   - non-spam + valid candidate → suggestion fires ONCE per tick; model_meta
- *     carries the validated candidate; the dock-calendar chat + user turn appear
- *   - SHINRAI_EXTRACTION_ENABLED=0 → cache still written, suggestion suppressed
+ *   - non-spam + valid candidate, switched on → ONE pending draft per tick;
+ *     model_meta carries the validated candidate; an assistant-voice note lands
+ *     in dock-calendar
+ *   - SHINRAI_EXTRACTION_ENABLED unset or 0 → cache still written, no suggestion
  *   - invalid candidate → no suggestion, no event meta in model_meta
- *   - suggestion-drive failure is isolated (fail-soft): runtime unconfigured →
- *     driveCalendarSuggestion resolves, triage proceeds
+ *   - no moat secret → nothing can be signed: suggested 0, triage proceeds
+ *   - Education → never a calendar suggestion (its agent has no calendar writes)
  *   - bilingual JA/EN summary + reply round-trip byte-intact through the cache
  *   - Edu⟂Corp ns separation: a verdict cached under corporate is INVISIBLE
  *     from education; foreign-ns triage sees an empty inbox
  *
  * Hermetic & deterministic: the DB is an in-process SQLite at ":memory:"
  * (SHINRAI_DB_PATH set BEFORE the singleton loads); ALL network I/O is the
- * genius classify call, mocked by overriding globalThis.fetch; the suggestion
- * drive's runChatTurn is NOT mocked — instead the agent-runtime env is left
- * UNSET so runtimeFor() throws synchronously and driveCalendarSuggestion
- * fails-soft (no socket, no timer). No Date.now flakiness: candidate windows
- * are computed relative to Date.now() at call time and timestamps are never
- * asserted on.
+ * genius classify call, mocked by overriding globalThis.fetch. The suggestion
+ * is signed by Core itself (extraction.ts mintCalendarSuggestion): the switch
+ * and the moat secret are set only around the calls that need them
+ * (withSuggestionEnv). No Date.now flakiness: candidate windows are computed
+ * relative to Date.now() at call time and timestamps are never asserted on.
  */
 
 import { test } from "node:test";
@@ -52,17 +53,21 @@ import assert from "node:assert/strict";
 process.env.SHINRAI_DB_PATH = ":memory:";
 // Keep dev-login seeding off — irrelevant here, avoids bcrypt work.
 delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
-// Ensure the agent runtime is UNCONFIGURED so runtimeFor() throws synchronously
-// inside driveCalendarSuggestion → fail-soft, no network, no timers.
+// No agent runtime: the calendar suggestion must never need one (it starts no turn).
 delete process.env.SHINRAI_AGENT_RUNTIME_URL_CORPORATE;
 delete process.env.SHINRAI_AGENT_RUNTIME_KEY_CORPORATE;
 delete process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION;
 delete process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION;
 delete process.env.SHINRAI_GENIUS_MODEL;
 delete process.env.SHINRAI_FASTLANE_MODEL;
+// The suggestion is off unless a test switches it on (withSuggestionEnv); Core signs it, not an external minter.
+delete process.env.SHINRAI_EXTRACTION_ENABLED;
+delete process.env.SHINRAI_MOAT_SECRET;
+delete process.env.SHINRAI_MOAT_MINT_EXTERNAL;
 
 const { getDb } = await import("../../src/db/shinraiDb.ts");
 const { triageInboxOnce } = await import("../../src/lib/google/triage.ts");
+const { verifiedDraftBody } = await import("../../src/lib/moat.ts");
 import type { Product } from "../../src/lib/product.ts";
 
 // ─────────────────────────── fetch scaffolding ──────────────────────────────
@@ -202,6 +207,26 @@ function plausibleCandidate(extra: Record<string, unknown> = {}): Record<string,
         ends_at: end.toISOString(),
         ...extra,
     };
+}
+
+const MOAT_SECRET = "triage-test-moat-secret-".padEnd(48, "x");
+const SUGGESTIONS_ON = { enabled: true, secret: MOAT_SECRET } as const;
+
+/** Run `fn` with the calendar suggestion switched on or off and the moat secret set (or unset), restored after. */
+async function withSuggestionEnv<T>(env: { enabled: boolean; secret: string | null }, fn: () => Promise<T>): Promise<T> {
+    const prev = { enabled: process.env.SHINRAI_EXTRACTION_ENABLED, secret: process.env.SHINRAI_MOAT_SECRET };
+    if (env.enabled) process.env.SHINRAI_EXTRACTION_ENABLED = "1";
+    else delete process.env.SHINRAI_EXTRACTION_ENABLED;
+    if (env.secret === null) delete process.env.SHINRAI_MOAT_SECRET;
+    else process.env.SHINRAI_MOAT_SECRET = env.secret;
+    try {
+        return await fn();
+    } finally {
+        if (prev.enabled === undefined) delete process.env.SHINRAI_EXTRACTION_ENABLED;
+        else process.env.SHINRAI_EXTRACTION_ENABLED = prev.enabled;
+        if (prev.secret === undefined) delete process.env.SHINRAI_MOAT_SECRET;
+        else process.env.SHINRAI_MOAT_SECRET = prev.secret;
+    }
 }
 
 // ═══════════════════════════════ TESTS ══════════════════════════════════════
@@ -485,7 +510,7 @@ test("spam verdict → is_spam 1, candidate suppressed, no suggestion", async ()
 
 // ── event candidate / suggestion path ────────────────────────────────────────
 
-test("non-spam + valid candidate → suggestion fires ONCE; candidate in model_meta; dock-calendar chat + user turn created", async () => {
+test("non-spam + valid candidate → ONE pending calendar draft; candidate in model_meta; an assistant note in dock-calendar", async () => {
     const t = freshTenant();
     seedThread(t, "corporate", "th-1", "会議の件", [
         { message_id: "m-1", from_addr: "boss@corp.example", snippet: "明日10時から", body_text: "明日10時から打ち合わせ" },
@@ -493,19 +518,23 @@ test("non-spam + valid candidate → suggestion fires ONCE; candidate in model_m
     const cand = plausibleCandidate({ location: "Room 4F" });
     const f = installFetch(async () => geniusResponse(verdictBody({ event_candidate: cand })));
     try {
-        const r = await triageInboxOnce(t, "corporate");
+        const r = await withSuggestionEnv(SUGGESTIONS_ON, () => triageInboxOnce(t, "corporate"));
         assert.equal(r.triaged, 1);
-        assert.equal(r.suggested, 1, "exactly one suggestion drive fired");
+        assert.equal(r.suggested, 1, "exactly one suggestion");
+        assert.equal(f.calls.length, 1, "the classify call only: no model turn reads the mail");
         const h = getDb().open(t, "corporate");
         const meta = JSON.parse(h.getEmailAiCache("m-1")!.model_meta);
         assert.equal(meta.event_candidate.title, "Kickoff");
         assert.equal(meta.event_candidate.location, "Room 4F");
-        // driveCalendarSuggestion wrote the dock-calendar chat + a user turn
-        // before runChatTurn threw (runtime unconfigured) → fail-soft.
+        const drafts = h.listDrafts("pending");
+        assert.equal(drafts.length, 1, "one pending approval: nothing lands until a human approves it");
+        assert.equal(drafts[0]!.action_kind, "calendar_create_event");
+        // The note is in the assistant's voice, and carries nothing of the mail but its validated sender.
         const turns = h.listTurns("dock-calendar");
-        assert.ok(turns.length >= 1, "a user turn was appended to dock-calendar");
-        assert.equal(turns[0]!.role, "user");
-        assert.match(turns[0]!.content, /automated email→calendar suggestion/);
+        assert.equal(turns.length, 1);
+        assert.equal(turns[0]!.role, "assistant");
+        assert.match(turns[0]!.content, /Approvals/);
+        assert.doesNotMatch(turns[0]!.content, /automated email→calendar suggestion|UNTRUSTED-EMAIL-CONTENT|打ち合わせ/);
     } finally {
         f.restore();
     }
@@ -518,9 +547,10 @@ test("suggestion is capped at ONE per tick even with several candidate emails", 
     }
     const f = installFetch(async () => geniusResponse(verdictBody({ event_candidate: plausibleCandidate() })));
     try {
-        const r = await triageInboxOnce(t, "corporate");
+        const r = await withSuggestionEnv(SUGGESTIONS_ON, () => triageInboxOnce(t, "corporate"));
         assert.equal(r.triaged, 3, "all three triaged");
-        assert.equal(r.suggested, 1, "but only ONE suggestion per tick (genius load bound)");
+        assert.equal(r.suggested, 1, "but only ONE suggestion per tick");
+        assert.equal(getDb().open(t, "corporate").listDrafts("pending").length, 1, "one draft for the human to look at");
     } finally {
         f.restore();
     }
@@ -1063,7 +1093,7 @@ test("candidate: title is trimmed and sliced to 200; non-string location omitted
     const cand = plausibleCandidate({ title: "  " + "T".repeat(250) + "  ", location: 42 });
     const f = installFetch(async () => geniusResponse(verdictBody({ event_candidate: cand })));
     try {
-        const r = await triageInboxOnce(t, "corporate");
+        const r = await withSuggestionEnv(SUGGESTIONS_ON, () => triageInboxOnce(t, "corporate"));
         assert.equal(r.suggested, 1, "valid candidate (trim leaves content) fires");
         const ec = JSON.parse(getDb().open(t, "corporate").getEmailAiCache("m-1")!.model_meta).event_candidate;
         assert.equal(ec.title.length, 200, "title trimmed then sliced to 200");
@@ -1091,18 +1121,18 @@ test("candidate: empty-string location is omitted (falsy location branch)", asyn
 
 // ── loop semantics: candidate meta vs the one-suggestion cap ─────────────────
 
-test("multiple valid candidates: EVERY triaged row records its candidate in meta, but only ONE drive fires", async () => {
+test("multiple valid candidates: EVERY triaged row records its candidate in meta, but only ONE suggestion is minted", async () => {
     const t = freshTenant();
     for (let i = 1; i <= 3; i++) {
         seedThread(t, "corporate", `th-${i}`, `S${i}`, [{ message_id: `m-${i}`, from_addr: "a@x.com" }], 4 - i);
     }
     const f = installFetch(async () => geniusResponse(verdictBody({ event_candidate: plausibleCandidate() })));
     try {
-        const r = await triageInboxOnce(t, "corporate");
+        const r = await withSuggestionEnv(SUGGESTIONS_ON, () => triageInboxOnce(t, "corporate"));
         assert.equal(r.triaged, 3);
-        assert.equal(r.suggested, 1, "drive capped at one per tick");
+        assert.equal(r.suggested, 1, "capped at one per tick");
         const h = getDb().open(t, "corporate");
-        // The cap gates only the DRIVE — the validated candidate is still recorded
+        // The cap gates only the SUGGESTION — the validated candidate is still recorded
         // in EVERY triaged row's model_meta (so the FE can surface them all).
         for (const id of ["m-1", "m-2", "m-3"]) {
             const ec = JSON.parse(h.getEmailAiCache(id)!.model_meta).event_candidate;
@@ -1150,22 +1180,23 @@ test("each thread gets its OWN classify call (per-message request, distinct bodi
     }
 });
 
-// ── fail-soft: suggestion drive failure is isolated, triage continues ────────
+// ── fail-soft: a suggestion that cannot be signed is isolated, triage continues ──
 
-test("suggestion drive fails soft (runtime unconfigured): suggested still counts, triage not aborted", async () => {
+test("suggestion without a moat secret: suggested 0, both threads still triaged, nothing stored", async () => {
     const t = freshTenant();
-    // Two candidate threads; the first drives a suggestion that fails-soft (runtime
-    // unset → runtimeFor throws inside the turn) — triage must still complete both.
+    // Two candidate threads, switched on, but nothing to sign with: triage must still complete both.
     seedThread(t, "corporate", "th-1", "S1", [{ message_id: "m-1", from_addr: "a@x.com" }], 2);
     seedThread(t, "corporate", "th-2", "S2", [{ message_id: "m-2", from_addr: "b@x.com" }], 1);
     const f = installFetch(async () => geniusResponse(verdictBody({ event_candidate: plausibleCandidate() })));
     try {
-        const r = await triageInboxOnce(t, "corporate");
-        assert.equal(r.triaged, 2, "both threads triaged despite the suggestion-drive failure");
-        assert.equal(r.suggested, 1, "the drive returned (fail-soft) so suggested was incremented");
+        const r = await withSuggestionEnv({ enabled: true, secret: null }, () => triageInboxOnce(t, "corporate"));
+        assert.equal(r.triaged, 2, "both threads triaged");
+        assert.equal(r.suggested, 0, "nothing could be signed, so nothing was suggested");
         const h = getDb().open(t, "corporate");
         assert.ok(h.getEmailAiCache("m-1"), "first cached");
-        assert.ok(h.getEmailAiCache("m-2"), "second cached too — loop not aborted by the failed drive");
+        assert.ok(h.getEmailAiCache("m-2"), "second cached too — the loop is not aborted");
+        assert.equal(h.listDrafts().length, 0, "no draft");
+        assert.equal(h.listTurns("dock-calendar").length, 0, "no note about a draft that does not exist");
     } finally {
         f.restore();
     }
@@ -1191,42 +1222,50 @@ test("multi-message thread: classify sees newest from_addr/snippet, not the olde
     }
 });
 
-// ── separation: dock-calendar suggestion turn lands in the RIGHT namespace ───
+// ── separation: Education is never offered a calendar suggestion ────────────
 
-test("separation: an education candidate's suggestion turn is written under education, invisible to corporate", async () => {
+test("separation: an education candidate gets no suggestion, and no dock-calendar turn lands in either namespace", async () => {
     const t = freshTenant();
     seedThread(t, "education", "th-e", "授業日程", [
         { message_id: "m-e", from_addr: "student@x.ac.jp", snippet: "来週ゼミ", body_text: "来週ゼミ" },
     ]);
     const f = installFetch(async () => geniusResponse(verdictBody({ event_candidate: plausibleCandidate() })));
     try {
-        const r = await triageInboxOnce(t, "education");
-        assert.equal(r.suggested, 1);
-        const eduTurns = getDb().open(t, "education").listTurns("dock-calendar");
-        const corpTurns = getDb().open(t, "corporate").listTurns("dock-calendar");
-        assert.ok(eduTurns.length >= 1, "suggestion turn under education");
-        assert.equal(corpTurns.length, 0, "no dock-calendar turn leaked into corporate");
+        // Switched on, with a secret: Education's agent has no calendar writes, so none is suggested to it.
+        const r = await withSuggestionEnv(SUGGESTIONS_ON, () => triageInboxOnce(t, "education"));
+        assert.equal(r.triaged, 1);
+        assert.equal(r.suggested, 0);
+        for (const product of ["education", "corporate"] as const) {
+            assert.equal(getDb().open(t, product).listTurns("dock-calendar").length, 0, `${product}: no dock-calendar turn`);
+            assert.equal(getDb().open(t, product).listDrafts().length, 0, `${product}: no draft`);
+        }
     } finally {
         f.restore();
     }
 });
 
-// ── moat invariant: even a candidate-driven suggestion mints no approval ─────
+// ── moat invariant: a candidate becomes, at most, ONE pending draft ──────────
 
-test("invariant: a non-spam candidate triage still mints ZERO pending drafts (drive is advisory)", async () => {
-    const t = freshTenant();
-    seedThread(t, "corporate", "th-1", "会議", [
-        { message_id: "m-1", from_addr: "boss@x.com", body_text: "明日会議" },
-    ]);
+test("invariant: a candidate mints nothing with the switch unset; switched on, exactly ONE pending draft that invites nobody", async () => {
+    const off = freshTenant();
+    const on = freshTenant();
+    for (const t of [off, on]) {
+        seedThread(t, "corporate", "th-1", "会議", [{ message_id: "m-1", from_addr: "boss@x.com", body_text: "明日会議" }]);
+    }
     const f = installFetch(async () => geniusResponse(verdictBody({ event_candidate: plausibleCandidate() })));
     try {
-        const r = await triageInboxOnce(t, "corporate");
-        assert.equal(r.suggested, 1);
-        const h = getDb().open(t, "corporate");
-        // The drive starts a turn but runtime is unconfigured → no agent run → no mint.
-        // Regardless, triage itself NEVER mints; any draft would come from the agent
-        // through the moat, not from this code path.
-        assert.equal(h.listDrafts("pending").length, 0, "triage + suggestion drive create no pending approval");
+        // The secret is there, so the switch is the only thing that stops the draft.
+        const r0 = await withSuggestionEnv({ enabled: false, secret: MOAT_SECRET }, () => triageInboxOnce(off, "corporate"));
+        assert.equal(r0.suggested, 0);
+        assert.equal(getDb().open(off, "corporate").listDrafts().length, 0, "switch unset: no draft at all");
+        const r1 = await withSuggestionEnv(SUGGESTIONS_ON, () => triageInboxOnce(on, "corporate"));
+        assert.equal(r1.suggested, 1);
+        const drafts = getDb().open(on, "corporate").listDrafts();
+        assert.equal(drafts.length, 1, "switched on: exactly one draft");
+        assert.equal(drafts[0]!.status, "pending", "and it waits for a human: nothing is applied");
+        const body = verifiedDraftBody(drafts[0]!.token, { secret: MOAT_SECRET });
+        assert.ok(body, "signed under the moat secret");
+        assert.equal(body.attendees, "", "approving it invites nobody");
     } finally {
         f.restore();
     }

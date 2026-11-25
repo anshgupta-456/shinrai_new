@@ -347,6 +347,23 @@ function ensureSchema(db: Database.Database): void {
             /* column exists */
         }
     }
+    // additive migration: chat_turns.run_stats — what the runtime measured for an
+    // answer (tokens in/out, how full the model's window is). Same reason as the
+    // TRUST columns above: it lived only in the stream, so a reloaded chat lost its
+    // context meter and the answer's token line.
+    try {
+        db.exec(`ALTER TABLE chat_turns ADD COLUMN run_stats TEXT NOT NULL DEFAULT ''`);
+    } catch {
+        /* column exists */
+    }
+    // additive migration: chat_turns.trajectory — what the run did, step by step
+    // (shared/trajectory.ts). The run journal that could rebuild it is pruned after
+    // a day, so the Trajectory view of an older answer needs it stored with the turn.
+    try {
+        db.exec(`ALTER TABLE chat_turns ADD COLUMN trajectory TEXT NOT NULL DEFAULT ''`);
+    } catch {
+        /* column exists */
+    }
     // P9·4 task 1: the email/calendar READ plane — sync layer writes here,
     // agent read tools + the FE read from here. Same ns law as everything else.
     db.exec(`
@@ -423,6 +440,32 @@ function ensureSchema(db: Database.Database): void {
             indexed_at      TEXT NOT NULL,
             PRIMARY KEY (tenant_id, product, thread_id)
         );
+
+        -- The Brain document of a thread the inbox forgot (archived, trashed, gone from Gmail), until the Brain confirms it
+        -- deleted. Its rows and its email_brain_index mark are gone, so nothing else remembers that the Brain still holds it:
+        -- the sync poller tries again (google/sync.ts retryBrainForgets), sooner at first, then at most hourly.
+        CREATE TABLE IF NOT EXISTS email_brain_forget (
+            tenant_id   TEXT NOT NULL,
+            product     TEXT NOT NULL,
+            document_id TEXT NOT NULL,
+            thread_id   TEXT NOT NULL,
+            tries       INTEGER NOT NULL DEFAULT 0,
+            next_at     TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, document_id)
+        );
+
+        -- The Message-IDs of IMAP threads the inbox forgot (an archive or a trash in SHINRAI deletes the rows). A Message-ID is the
+        -- sender's to choose: a new mail under one of these is not that message, so it must not take its key, its thread id or
+        -- the place of a later reply's parent (lib/imap/imapClient.ts leftTraces). The newest 50,000 per namespace are kept.
+        CREATE TABLE IF NOT EXISTS inbox_forgotten_messages (
+            tenant_id    TEXT NOT NULL,
+            product      TEXT NOT NULL,
+            message_id   TEXT NOT NULL,
+            forgotten_at TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, message_id)
+        );
+        CREATE INDEX IF NOT EXISTS inbox_forgotten_messages_ns_age
+            ON inbox_forgotten_messages (tenant_id, product, forgotten_at);
 
         -- Reply drafts the AI prepared from the thread + the Brain (lib/google/replyDraft.ts). Advisory text only:
         -- nothing is sent from here, a reply still travels mint → approve. Keyed by the message being answered, so
@@ -761,6 +804,9 @@ function ensureSchema(db: Database.Database): void {
     }
 }
 
+/** Forgotten IMAP Message-IDs kept per namespace, newest first (inbox_forgotten_messages; the same bound in localFirst/chats.ts). */
+const FORGOTTEN_MESSAGES_KEPT = 50_000;
+
 /**
  * A namespace-locked handle. The constructor captures (tenantId, product); every
  * method binds them as the FIRST parameters of every prepared statement, so the
@@ -908,13 +954,13 @@ class Handle implements ShinraiHandle {
         // better-sqlite3's serialized access.
         const row = this.db
             .prepare(
-                `INSERT INTO chat_turns (tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking, citations, verifications)
+                `INSERT INTO chat_turns (tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking, citations, verifications, run_stats, trajectory)
                  SELECT @tenant_id, @product, @chat_id,
                         COALESCE(MAX(seq), 0) + 1, @role, @content, @persona, @created_at, @thinking,
-                        @citations, @verifications
+                        @citations, @verifications, @run_stats, @trajectory
                  FROM chat_turns
                  WHERE tenant_id = @tenant_id AND product = @product AND chat_id = @chat_id
-                 RETURNING tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking, citations, verifications`,
+                 RETURNING tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking, citations, verifications, run_stats, trajectory`,
             )
             .get({
                 tenant_id: this.tenantId,
@@ -927,6 +973,8 @@ class Handle implements ShinraiHandle {
                 thinking: input.thinking ?? "",
                 citations: input.citations ?? "",
                 verifications: input.verifications ?? "",
+                run_stats: input.run_stats ?? "",
+                trajectory: input.trajectory ?? "",
             }) as TurnRow | undefined;
         if (!row) throw new Error("appendTurn: row vanished after write");
         return row;
@@ -978,7 +1026,7 @@ class Handle implements ShinraiHandle {
         return this.db
             .prepare(
                 `SELECT tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking,
-                        citations, verifications
+                        citations, verifications, run_stats, trajectory
                  FROM chat_turns
                  WHERE tenant_id = ? AND product = ? AND chat_id = ?
                  ORDER BY seq ASC`,
@@ -1171,6 +1219,13 @@ class Handle implements ShinraiHandle {
                  LIMIT ?`,
             )
             .all(...this.ns, meetingId, limit) as TranscriptSegmentRow[];
+    }
+
+    /** Remove a meeting's live-caption record (the person deleted the transcript built from it). */
+    deleteTranscriptSegments(meetingId: string): number {
+        return this.db
+            .prepare(`DELETE FROM meeting_transcript_segments WHERE tenant_id = ? AND product = ? AND meeting_id = ?`)
+            .run(...this.ns, meetingId).changes;
     }
 
     /** Meetings that have transcript rows, most recent first. */
@@ -1628,6 +1683,18 @@ class Handle implements ShinraiHandle {
         this.db
             .prepare(`DELETE FROM inbox_threads WHERE tenant_id = ? AND product = ? AND thread_id = ?`)
             .run(...this.ns, threadId);
+        // ...and the record of what the Brain holds for it: a thread that comes back (moved back to the inbox, or rewritten
+        // without a message that left) is indexed again, rather than counted as indexed under its old date.
+        this.db
+            .prepare(`DELETE FROM email_brain_index WHERE tenant_id = ? AND product = ? AND thread_id = ?`)
+            .run(...this.ns, threadId);
+    }
+
+    /** One stored message by its id, or null (IMAP keys mail by Message-ID: a reply names its parent that way). */
+    getInboxMessage(messageId: string): InboxMessageRow | null {
+        return (this.db
+            .prepare(`SELECT * FROM inbox_messages WHERE tenant_id = ? AND product = ? AND message_id = ?`)
+            .get(...this.ns, messageId) ?? null) as InboxMessageRow | null;
     }
 
     upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow {
@@ -1712,16 +1779,52 @@ class Handle implements ShinraiHandle {
         ).map((r) => r.thread_id);
     }
 
-    listRecipientsOfMessagesFrom(address: string): string[] {
+    listThreadsMaybeOutsideInbox(afterThreadId: string, limit: number): string[] {
+        // `instr` on the JSON text, not json_each: one malformed legacy row must not stop the pass for the whole mailbox.
+        return (
+            this.db
+                .prepare(
+                    `SELECT t.thread_id FROM inbox_threads t
+                     WHERE t.tenant_id = ? AND t.product = ? AND t.account_id = 'google-primary' AND t.thread_id > ?
+                       AND EXISTS (SELECT 1 FROM inbox_messages m
+                                   WHERE m.tenant_id = t.tenant_id AND m.product = t.product AND m.thread_id = t.thread_id)
+                       AND (instr(t.labels, '"INBOX"') = 0 OR instr(t.labels, '"SPAM"') > 0 OR instr(t.labels, '"TRASH"') > 0
+                            OR EXISTS (SELECT 1 FROM inbox_messages m
+                                       WHERE m.tenant_id = t.tenant_id AND m.product = t.product AND m.thread_id = t.thread_id
+                                         AND (instr(m.labels, '"SPAM"') > 0 OR instr(m.labels, '"TRASH"') > 0)))
+                     ORDER BY t.thread_id LIMIT ?`,
+                )
+                .all(...this.ns, afterThreadId, Math.max(1, Math.floor(limit))) as { thread_id: string }[]
+        ).map((r) => r.thread_id);
+    }
+
+    /**
+     * Only mail the owner SENT, because a From line is whatever the sender wrote: on Gmail a message counts when it carries the
+     * SENT label. A Gmail thread stored before message labels were kept (every row '[]') counts on the sender check alone; once
+     * a thread is stored with labels, a '[]' row in it is a message with no label at all (inbound, archived), never the owner's.
+     * An IMAP INBOX holds no sent mail, so its rows never count: Gmail threads are told by their account ('google-primary', the
+     * one the Gmail sync writes), not by an id prefix that some IMAP threads were stored without. `instr` only narrows the scan:
+     * `isOwner` (the owner's bare address, correspondents.ts) decides, so `owner@acme.co.jp.evil.example` or a display name
+     * holding the address is not the owner — and without it no row counts.
+     */
+    listRecipientsOfMessagesFrom(address: string, isOwner: (fromAddr: string) => boolean): string[] {
         const a = address.trim().toLowerCase();
         if (a === "") return [];
         const rows = this.db
             .prepare(
-                `SELECT to_addrs, cc_addrs FROM inbox_messages
-                 WHERE tenant_id = ? AND product = ? AND instr(lower(from_addr), ?) > 0`,
+                `SELECT m.from_addr, m.to_addrs, m.cc_addrs FROM inbox_messages m
+                 WHERE m.tenant_id = ? AND m.product = ? AND instr(lower(m.from_addr), ?) > 0
+                   AND (instr(m.labels, '"SENT"') > 0
+                        OR (m.labels = '[]'
+                            AND EXISTS (SELECT 1 FROM inbox_threads t
+                                        WHERE t.tenant_id = m.tenant_id AND t.product = m.product
+                                          AND t.thread_id = m.thread_id AND t.account_id = 'google-primary')
+                            AND NOT EXISTS (SELECT 1 FROM inbox_messages o
+                                            WHERE o.tenant_id = m.tenant_id AND o.product = m.product
+                                              AND o.thread_id = m.thread_id AND o.labels <> '[]')))`,
             )
-            .all(...this.ns, a) as Array<{ to_addrs: string; cc_addrs: string }>;
-        return rows.flatMap((r) => [r.to_addrs, r.cc_addrs]);
+            .all(...this.ns, a) as Array<{ from_addr: string; to_addrs: string; cc_addrs: string }>;
+        return rows.filter((r) => isOwner?.(r.from_addr) === true).flatMap((r) => [r.to_addrs, r.cc_addrs]);
     }
 
     listThreadsPendingBrainIndex(limit = 25): Array<{ thread_id: string; subject: string; last_message_at: string }> {
@@ -1754,6 +1857,82 @@ class Handle implements ShinraiHandle {
                      indexed_through = excluded.indexed_through, indexed_at = excluded.indexed_at`,
             )
             .run(...this.ns, threadId, indexedThrough, new Date().toISOString());
+    }
+
+    queueBrainForget(threadId: string, documentId: string, dueAt: string): void {
+        this.db
+            .prepare(
+                `INSERT INTO email_brain_forget (tenant_id, product, document_id, thread_id, tries, next_at)
+                 VALUES (?, ?, ?, ?, 0, ?)
+                 ON CONFLICT (tenant_id, product, document_id) DO UPDATE SET
+                     thread_id = excluded.thread_id, next_at = excluded.next_at`,
+            )
+            .run(...this.ns, documentId, threadId, dueAt);
+    }
+
+    listBrainForgetsDue(nowIso: string, limit = 25): Array<{ document_id: string; thread_id: string; tries: number }> {
+        return this.db
+            .prepare(
+                `SELECT document_id, thread_id, tries FROM email_brain_forget
+                 WHERE tenant_id = ? AND product = ? AND next_at <= ?
+                 ORDER BY next_at LIMIT ?`,
+            )
+            .all(...this.ns, nowIso, Math.max(1, Math.floor(limit))) as Array<{ document_id: string; thread_id: string; tries: number }>;
+    }
+
+    noteBrainForgetFailed(documentId: string, nextAt: string): void {
+        // An UPDATE only: a tombstone a confirmed delete cleared meanwhile stays cleared.
+        this.db
+            .prepare(
+                `UPDATE email_brain_forget SET tries = tries + 1, next_at = ?
+                 WHERE tenant_id = ? AND product = ? AND document_id = ?`,
+            )
+            .run(nextAt, ...this.ns, documentId);
+    }
+
+    clearBrainForget(documentId: string): void {
+        // The Brain holds nothing for the thread now, so no mark may say it does: a thread stored again meanwhile (moved back to
+        // the inbox) may have been indexed before the delete landed, and is indexed again rather than counted as held.
+        this.db.transaction(() => {
+            this.db
+                .prepare(
+                    `DELETE FROM email_brain_index
+                     WHERE tenant_id = ? AND product = ? AND thread_id IN
+                           (SELECT thread_id FROM email_brain_forget WHERE tenant_id = ? AND product = ? AND document_id = ?)`,
+                )
+                .run(...this.ns, ...this.ns, documentId);
+            this.db
+                .prepare(`DELETE FROM email_brain_forget WHERE tenant_id = ? AND product = ? AND document_id = ?`)
+                .run(...this.ns, documentId);
+        })();
+    }
+
+    rememberForgottenMessages(messageIds: readonly string[], keep = FORGOTTEN_MESSAGES_KEPT): void {
+        if (messageIds.length === 0) return;
+        const now = new Date().toISOString();
+        // REPLACE, not an update: an id forgotten again is the newest, ties within one millisecond included (rowid breaks them).
+        const put = this.db.prepare(
+            `INSERT OR REPLACE INTO inbox_forgotten_messages (tenant_id, product, message_id, forgotten_at) VALUES (?, ?, ?, ?)`,
+        );
+        this.db.transaction(() => {
+            for (const id of messageIds) put.run(...this.ns, id, now);
+            // Bounded, the oldest out first. An id that drops out is still held by any trace it left (its triage, opinion, draft).
+            this.db
+                .prepare(
+                    `DELETE FROM inbox_forgotten_messages WHERE tenant_id = ? AND product = ? AND rowid IN
+                         (SELECT rowid FROM inbox_forgotten_messages WHERE tenant_id = ? AND product = ?
+                          ORDER BY forgotten_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
+                )
+                .run(...this.ns, ...this.ns, Math.max(0, Math.floor(keep)));
+        })();
+    }
+
+    isForgottenMessage(messageId: string): boolean {
+        return (
+            this.db
+                .prepare(`SELECT 1 FROM inbox_forgotten_messages WHERE tenant_id = ? AND product = ? AND message_id = ?`)
+                .get(...this.ns, messageId) !== undefined
+        );
     }
 
     searchInboxMessages(query: string, limit = 20): InboxMessageRow[] {

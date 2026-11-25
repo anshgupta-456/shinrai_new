@@ -175,6 +175,30 @@ check("provenance is reported honestly", () => {
     assert.ok(ctxA.grounded_on.threads_scanned >= 2);
 });
 
+check("an older row whose one recipient entry holds a whole To line still names each recipient", () => {
+    // Rows stored before recipients were split hold e.g. ["Alice <alice@x.jp>, Bob <bob@y.jp>"]: read whole, that
+    // names no single mailbox, so both people were dropped from the context and from the involvement check.
+    h.upsertInboxThread({
+        thread_id: "th-legacy",
+        account_id: "acc",
+        subject: "Quarterly figures",
+        snippet: "Figures attached",
+        participants: JSON.stringify([ME]),
+        labels: JSON.stringify(["INBOX"]),
+        unread: 0,
+        message_count: 1,
+        last_message_at: "2026-08-02T09:00:00.000Z",
+    });
+    h.upsertInboxMessage({
+        message_id: "l1", thread_id: "th-legacy", from_addr: ME,
+        to_addrs: JSON.stringify(["Alice <alice@x.jp>, Bob <bob@y.jp>"]), sent_at: "2026-08-02T09:00:00.000Z",
+        body_text: "Figures attached.",
+    });
+    const ctx = buildThreadContext(TENANT, PRODUCT, "th-legacy", { nowIso: NOW });
+    assert.deepEqual(ctx.people.map((p) => p.address).sort(), ["alice@x.jp", "bob@y.jp", ME]);
+    assert.ok(ctx.relationship && ctx.relationship.emails >= 1, "the recipient's thread counts as involving them");
+});
+
 try {
     rmSync(dir, { recursive: true, force: true });
 } catch {

@@ -25,7 +25,10 @@ function assertNoCrlf(fields: Record<string, string | undefined>): void {
     }
 }
 
-function transportFor(account: ImapAccountRow, password: string): nodemailer.Transporter {
+// nodemailer 10 no longer exposes a `nodemailer.Transporter` namespace type to our typings: take the type from the factory itself.
+type Transporter = ReturnType<typeof nodemailer.createTransport>;
+
+function transportFor(account: ImapAccountRow, password: string): Transporter {
     return nodemailer.createTransport({
         host: account.smtp_host,
         port: account.smtp_port,

@@ -10,7 +10,7 @@
  * every address they wrote to or copied. Pure parsing here; the store read and a short cache are `knownCorrespondents`.
  */
 
-import { bareAddress } from "./triage.ts";
+import { bareAddress, sameAddress } from "./triage.ts";
 import { splitAddressList } from "./mailSignals.ts";
 
 /** Domain of an address, lowercased; empty when there is none. (Not shared with smartInbox.ts: it imports this file.) */
@@ -104,7 +104,8 @@ export function isKnownOrganisation(c: Correspondents | undefined, rawAddress: s
 // ── store read with a short cache ───────────────────────────────────────────────────────────────────────────────────
 
 interface ReadHandle {
-    listRecipientsOfMessagesFrom(address: string): string[];
+    /** `isOwner` keeps the rows whose sender IS the owner: the stores' match on `address` is a substring one. Required. */
+    listRecipientsOfMessagesFrom(address: string, isOwner: (fromAddr: string) => boolean): string[];
 }
 
 const CACHE_MS = 60_000;
@@ -120,7 +121,12 @@ export function knownCorrespondents(h: ReadHandle, key: string, myAddress: strin
     const cacheKey = `${key}\u0000${bareAddress(myAddress)}`;
     const hit = cache.get(cacheKey);
     if (hit && now - hit.at < CACHE_MS) return hit.value;
-    const value = correspondentsFrom(h.listRecipientsOfMessagesFrom(myAddress), myAddress);
+    // The bare sender must BE the owner: the store's match is a substring one, and `owner@acme.co.jp.evil.example` or a display
+    // name holding the owner's address would otherwise make a stranger's recipients "people the owner writes to".
+    const value = correspondentsFrom(
+        h.listRecipientsOfMessagesFrom(bareAddress(myAddress), (from) => sameAddress(from, myAddress)),
+        myAddress,
+    );
     cache.set(cacheKey, { at: now, value });
     return value;
 }

@@ -22,9 +22,11 @@
 import { openMirrorStore } from "../localFirst/index.ts";
 import type { Product } from "../product.ts";
 import { llmComplete, type LlmMessage } from "../llm.ts";
-import { NEEDS_REPLY_OPINION_SIG, buildMessages } from "../prompts.ts";
+import { NEEDS_REPLY_OPINION_SIG, buildMessages, fenceSafe } from "../prompts.ts";
+import { oneLine } from "../brainClient.ts";
 import { mailboxAddress } from "./mailbox.ts";
 import { knownCorrespondents, isKnownAddress } from "./correspondents.ts";
+import { recipientsOf } from "./mailSignals.ts";
 import { classifyThread, daysBetween } from "./smartInbox.ts";
 import { sameAddress } from "./triage.ts";
 
@@ -63,13 +65,15 @@ export interface OpinionContext {
 }
 
 export function opinionMessages(ctx: OpinionContext): LlmMessage[] {
+    // Sender and subject are the sender's own words, like the body: inside the fence. Only the mail system's facts stay out.
+    // Each stays on its own line (oneLine): a line break in either would start a header line the sender wrote.
     return buildMessages(NEEDS_REPLY_OPINION_SIG, {
-        From: ctx.from.slice(0, 200),
-        Subject: ctx.subject.slice(0, 300),
         Addressed: ctx.addressed,
         KnownSender: ctx.knownSender ? "yes — the recipient has written to this sender before" : "no",
         Age: `${ctx.ageDays} day(s) old`,
-        Body: `${FENCE_OPEN}\n${ctx.body.slice(0, BODY_CAP)}\n${FENCE_CLOSE}`,
+        Email:
+            `${FENCE_OPEN}\nFrom: ${fenceSafe(oneLine(ctx.from.slice(0, 200)))}\nSubject: ${fenceSafe(oneLine(ctx.subject.slice(0, 300)))}\n\n` +
+            `${fenceSafe(ctx.body.slice(0, BODY_CAP))}\n${FENCE_CLOSE}`,
     });
 }
 
@@ -118,7 +122,8 @@ export async function opineNeedsReply(
             const smart = classifyThread({ thread: t, messages, myAddress: me, nowIso, correspondents });
             // The mail the rules could not place, and a stranger's mail they put in Needs Reply: the model reads both.
             if (!smart.second_opinion_candidate && !smart.ai_review_candidate) continue;
-            const direct = JSON.parse(last.to_addrs || "[]") as string[];
+            // One entry per address: an entry stored before recipient lines were split can hold a whole To line.
+            const direct = recipientsOf(last.to_addrs);
             const raw = await deps
                 .ask(
                     opinionMessages({

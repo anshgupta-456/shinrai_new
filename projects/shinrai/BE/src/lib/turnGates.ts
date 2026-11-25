@@ -48,6 +48,10 @@ export function localeGate(locale: "en" | "ja"): string {
     );
 }
 
+// Measured 2026-11-06 (testdata/evals/corporate_rag_result.md, round 3): adding "put the excerpt's number after each fact"
+// and "numbers in earlier messages refer to other excerpts" here raised [n] markers but cost ~2 points of answer accuracy
+// on 218 questions, deterministically (same excerpts, temperature 0). Missing markers are covered by inferred sources and
+// stale ones by citationLadder.repairCitationMarkers instead; measure any wording change here before keeping it.
 export const GROUNDED_TASK_DIRECTIVE = [
     "----- GROUNDED TASK -----",
     "Answer the user's question from the numbered excerpts in SHINRAI_RETRIEVED_SOURCES.",
@@ -61,4 +65,30 @@ export const GROUNDED_TASK_DIRECTIVE = [
 
 export function groundedTaskDirective(grounded: boolean): string | null {
     return grounded ? GROUNDED_TASK_DIRECTIVE : null;
+}
+
+/** The sentence that says which source to prefer when the best-matching document was grounded whole. */
+export function wholeDocumentPreference(first: number, last: number): string {
+    return (
+        `[${first}]–[${last}] are the best-matching document, whole and in reading order; the excerpts after it are ` +
+        "the next-best matches from other documents, ranked. Answer from that document unless it plainly does not " +
+        "answer the question."
+    );
+}
+
+/**
+ * The directive for what the model was actually shown: GROUNDED_TASK_DIRECTIVE, except that when the best-matching
+ * document was grounded whole (brainClient.ts) "[1] is the strongest match" would point at its first part — usually
+ * a header — so that one sentence names the whole document instead. Null when the turn is not grounded.
+ */
+export function groundedTaskDirectiveFor(
+    grounding: { contextBlock?: string; wholeDocument?: { first: number; last: number; document_id?: string } } | null | undefined,
+): string | null {
+    if (!grounding?.contextBlock) return null;
+    const whole = grounding.wholeDocument;
+    if (!whole) return GROUNDED_TASK_DIRECTIVE;
+    return GROUNDED_TASK_DIRECTIVE.replace(
+        "[1] is the strongest match. Prefer it unless it plainly does not answer the question.",
+        wholeDocumentPreference(whole.first, whole.last),
+    );
 }

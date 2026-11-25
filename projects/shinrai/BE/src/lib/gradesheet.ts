@@ -19,7 +19,7 @@
  * This module is PURE: parsing + verification only. It never scores, never calls
  * a model, and never decides an outcome — the teacher does that at the seal.
  */
-import { quoteOccursIn } from "./actions/reasoning.ts";
+import { quoteOccursIn, undoFenceDefang } from "./actions/reasoning.ts";
 // ONE parser, shared with the cockpit (D-003): the evidence verdict below is
 // keyed by the id it resolves, so a second implementation could silently hide
 // a flag. Re-exported so existing importers of this module are unaffected.
@@ -45,7 +45,8 @@ function stripTrail(s: string): string {
 }
 
 function compact(s: string): string {
-    return stripTrail(nfkc(s).replace(/\s+/g, " ").trim());
+    // A quote read through a fence carries ‹‹‹ / ››› for <<< / >>> (reasoning.ts undoFenceDefang).
+    return stripTrail(undoFenceDefang(nfkc(s)).replace(/\s+/g, " ").trim());
 }
 
 function blankNorm(s: string): string {
@@ -255,8 +256,8 @@ export function nearQuoteIn(quote: string, source: string): NearHit | null {
     // inserts them); EN lowercases and keeps single spaces.
     const qc = isCjk ? q.replace(/\s+/g, "") : q.toLowerCase();
     const sc = (isCjk
-        ? nfkc(source).replace(/\s+/g, "")
-        : nfkc(source).toLowerCase().replace(/\s+/g, " ")
+        ? undoFenceDefang(nfkc(source)).replace(/\s+/g, "")
+        : undoFenceDefang(nfkc(source)).toLowerCase().replace(/\s+/g, " ")
     ).slice(0, NEAR_SOURCE_CAP);
     if (qc.length < 2 || sc.length < qc.length) return null;
 

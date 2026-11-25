@@ -21,7 +21,7 @@
  */
 import type { FileRow } from "../types/shinraiDb.d.ts";
 import type { Product } from "./product.ts";
-import { brainBaseUrl, index, type IndexArgs } from "./gbrainClient.ts";
+import { brainBaseUrl, deleteDocument, index, type IndexArgs } from "./gbrainClient.ts";
 import { withContextualIndexArgs } from "./contextualPrefix.ts";
 import { TRANSCRIPT_CHUNK_MAX_CHARS } from "./transcriptChunks.ts";
 import { loadTranscriptIR, segmentsFromTranscriptMeta } from "./meetingTranscript.ts";
@@ -29,17 +29,22 @@ import type { TranscriptSegment } from "./meetingMinutes.ts";
 import { speakerOverrideNameMap } from "./meetingSpeaker.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { isLocalFirst, openMirrorStore } from "./localFirst/index.ts";
+import { MAX_INDEX_CHUNKS, brainIndexTimeoutMs } from "./brainIndexLimit.ts";
 
-const INDEX_TIMEOUT_MS = 120_000;
-const MAX_INDEX_CHUNKS = 400;
+// The Brain's own per-document limit and a wait that grows with the transcript (both shared with Files: brainIndexLimit.ts).
 /** Waits between tries after the Brain refused: 5 min, doubling, capped at 6 h. */
 const RETRY_BASE_MS = 5 * 60_000;
 const RETRY_CAP_MS = 6 * 3600_000;
 
 export type TranscriptRowKind = "meeting" | "audio";
 
-/** Which kind of transcript a row holds, or null when it holds none to index. Pure. */
+/**
+ * Which kind of transcript a row holds, or null when it holds none to index. A superseded one (Google's own transcript
+ * of the same meeting replaced it, routes/meetings.ts) is kept but is not the meeting's transcript any more: not indexed.
+ * Pure.
+ */
 export function transcriptRowKind(row: Pick<FileRow, "kind">, meta: Record<string, unknown>): TranscriptRowKind | null {
+    if (meta.superseded === true) return null;
     if (row.kind === "transcript") return "meeting";
     if (row.kind === "recording" && !meta.meeting_id && meta.status === "done" && Array.isArray(meta.segments)) {
         return "audio";
@@ -212,7 +217,7 @@ async function indexOnce(tenant: string, product: Product, fileId: string, now: 
         const done = await index(tenant, product, await withContextualIndexArgs(args), {
             warnTag: "transcript-brain",
             keptNoun: "transcript kept",
-            timeoutMs: INDEX_TIMEOUT_MS,
+            timeoutMs: brainIndexTimeoutMs(args.chunks.length),
         });
         if (done === null) {
             const tries = Number(parseMeta(row.meta).brain_tries) || 0;
@@ -222,6 +227,13 @@ async function indexOnce(tenant: string, product: Product, fileId: string, now: 
                 brain_retry_at: new Date(now + Math.min(RETRY_BASE_MS * 2 ** tries, RETRY_CAP_MS)).toISOString(),
             });
             return "brain_down";
+        }
+        // Deleted, or replaced by Google's transcript, while the Brain was writing it: take it back out, or the
+        // Assistant would go on citing a transcript nobody can see any more.
+        const after = openMirrorStore(tenant, product).getFile(fileId);
+        if (!after || parseMeta(after.meta).superseded === true) {
+            deleteDocument(tenant, product, fileId);
+            return "nothing";
         }
         patchRowMeta(tenant, product, fileId, {
             brain: "indexed",

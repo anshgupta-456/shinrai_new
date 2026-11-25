@@ -8,8 +8,10 @@
  * resolves every address of the name at connect time and refuses the same ranges (IPv4 and IPv6, including
  * IPv4-mapped IPv6). RFC1918 stays allowed: on-prem mail servers live there.
  *
- * Checked when an account is connected, not on every sync: a name that later re-points (DNS rebinding) is not
- * caught here. SHINRAI_MAIL_ALLOW_LOOPBACK=1 allows loopback (never link-local) for a local test server only.
+ * Checked when an account is connected AND again before every sync (imapClient.ts) and every SMTP send
+ * (emailExecutors.ts), so a name that later re-points (DNS rebinding) is refused on its next use. The narrow window
+ * between this lookup and the client's own lookup remains. SHINRAI_MAIL_ALLOW_LOOPBACK=1 allows loopback (never
+ * link-local) for a local test server only.
  */
 import { lookup as dnsLookup } from "node:dns/promises";
 import { ImapConfigError } from "./imapConfig.ts";

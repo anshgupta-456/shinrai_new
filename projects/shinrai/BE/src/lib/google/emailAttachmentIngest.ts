@@ -24,8 +24,12 @@ import { openMirrorStore } from "../localFirst/index.ts";
 import type { Product } from "../product.ts";
 import * as gmail from "./gmail.ts";
 import { createLimiter } from "./syncLimits.ts";
+import { bareAddress } from "./triage.ts";
+import type { DocumentOrigin } from "../../routes/ingest.ts";
 
 export const EMAIL_ATTACHMENT_FOLDER = "/Email attachments";
+/** Every attachment's file id starts with this (attachmentFileId), and nothing else's does: the Brain labels it by it. */
+export const EMAIL_ATTACHMENT_ID_PREFIX = "att_";
 const MAX_PER_MESSAGE = 20;
 const MIN_BYTES = 1024;
 const MIN_IMAGE_BYTES = 8 * 1024;
@@ -41,7 +45,26 @@ export function emailIngestEnabled(product: Product): boolean {
 /** Stable across re-syncs (Gmail attachmentIds are not). */
 export function attachmentFileId(messageId: string, filename: string, size: number): string {
     const h = createHash("sha1").update(`${messageId}|${filename}|${size}`).digest("hex");
-    return `att_${h.slice(0, 20)}`;
+    return `${EMAIL_ATTACHMENT_ID_PREFIX}${h.slice(0, 20)}`;
+}
+
+/**
+ * The provenance an attachment is ingested with: it is what its sender wrote, never a company record (brainClient.ts),
+ * and the message it came with, so a verdict of spam reached while it is being read still keeps it out of the Brain.
+ */
+function attachmentOrigin(sender: string | undefined, messageId: string, threadId?: string): DocumentOrigin {
+    const from = bareAddress(sender ?? "");
+    return { kind: "email_attachment", ...(from ? { from } : {}), message: messageId, ...(threadId ? { thread: threadId } : {}) };
+}
+
+type SpamCache = { getEmailAiCache(messageId: string): { is_spam: number } | null };
+
+function judgedSpam(h: SpamCache, messageId: string): boolean {
+    try {
+        return h.getEmailAiCache(messageId)?.is_spam === 1;
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -130,17 +153,24 @@ async function ingestRoute() {
     return import("../../routes/ingest.ts");
 }
 
-/** IMAP: the parser already holds every attachment's bytes — no extra network cost. */
+/**
+ * IMAP: the parser already holds every attachment's bytes — no extra network cost. `sender` is the message's From,
+ * kept as the documents' provenance.
+ */
 export async function ingestImapAttachments(
     tenant: string,
     product: Product,
     messageId: string,
     attachments: MailAttachment[],
+    sender?: string,
 ): Promise<void> {
     try {
         if (!emailIngestEnabled(product)) return;
         // Most mail has no attachment: do not pull in the whole ingest route module for it.
         if (attachments.length === 0) return;
+        // Mail already judged spam (a re-sync) brings nothing into the Brain.
+        if (judgedSpam(openMirrorStore(tenant, product), messageId)) return;
+        const origin = attachmentOrigin(sender, messageId);
         const { ingestDocumentBytes, isSupportedDocumentName } = await ingestRoute();
         let taken = 0;
         const consider = async (list: MailAttachment[], nested: boolean): Promise<void> => {
@@ -162,6 +192,7 @@ export async function ingestImapAttachments(
                         filename: fwd.filename,
                         bytes: fwd.markdown,
                         folder: EMAIL_ATTACHMENT_FOLDER,
+                        origin,
                     });
                     // its own attachments, one level down: a forwarded message inside it is read, not opened
                     if (!nested) await consider(fwd.attachments, true);
@@ -178,6 +209,7 @@ export async function ingestImapAttachments(
                     filename,
                     bytes,
                     folder: EMAIL_ATTACHMENT_FOLDER,
+                    origin,
                 });
             }
         };
@@ -222,7 +254,12 @@ async function ingestGmailAttachmentsNow(
         const storedKeys = new Set(
             h.listFiles().filter((f) => f.folder === EMAIL_ATTACHMENT_FOLDER).map((f) => attachmentKey(f.name, f.size_bytes)),
         );
+        // A thread whose newest message was judged spam brings nothing into the Brain; nor does a message judged spam.
+        const newest = detail.messages.at(-1);
+        if (newest && judgedSpam(h, newest.message_id)) return;
         for (const m of detail.messages) {
+            if (judgedSpam(h, m.message_id)) continue;
+            const origin = attachmentOrigin(m.from, m.message_id, detail.thread_id);
             let taken = 0;
             for (const a of m.attachments ?? []) {
                 if (taken >= MAX_PER_MESSAGE) break;
@@ -241,7 +278,7 @@ async function ingestGmailAttachmentsNow(
                     // Its own attachments are not opened here: Gmail lists them as parts of this message already.
                     const fwd = await readForwardedMessage(bytes);
                     if (!fwd) continue;
-                    ingestDocumentBytes({ tenant, product, fileId, filename: fwd.filename, bytes: fwd.markdown, folder: EMAIL_ATTACHMENT_FOLDER });
+                    ingestDocumentBytes({ tenant, product, fileId, filename: fwd.filename, bytes: fwd.markdown, folder: EMAIL_ATTACHMENT_FOLDER, origin });
                     continue;
                 }
                 ingestDocumentBytes({
@@ -251,6 +288,7 @@ async function ingestGmailAttachmentsNow(
                     filename: a.filename,
                     bytes,
                     folder: EMAIL_ATTACHMENT_FOLDER,
+                    origin,
                 });
             }
         }

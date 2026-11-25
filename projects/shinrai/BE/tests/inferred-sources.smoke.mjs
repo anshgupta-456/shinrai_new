@@ -31,6 +31,7 @@ async function check(name, fn) {
 }
 
 let answer = "";
+let usedTool = null; // a tool name the fake run reports before its answer
 const fakeRuntime = createServer((req, res) => {
     if ((req.headers.authorization ?? "") !== `Bearer ${RUNTIME_KEY}`) return void res.writeHead(401).end();
     if (req.method === "POST" && req.url === "/v1/runs") {
@@ -43,6 +44,10 @@ const fakeRuntime = createServer((req, res) => {
     }
     if (req.method === "GET" && req.url === "/v1/runs/run_i01/events") {
         res.writeHead(200, { "content-type": "text/event-stream" });
+        if (usedTool) {
+            res.write(`data: ${JSON.stringify({ event: "tool.started", tool: usedTool })}\n\n`);
+            res.write(`data: ${JSON.stringify({ event: "tool.completed", tool: usedTool, duration: 0.1 })}\n\n`);
+        }
         res.write(`data: ${JSON.stringify({ event: "message.delta", delta: answer })}\n\n`);
         res.write(`data: ${JSON.stringify({ event: "run.completed", output: answer })}\n\n`);
         res.end();
@@ -59,10 +64,17 @@ const row = (i, content, title = "tpc_brochure") => ({
     chunk_id: `doc:chunk:${i}`, document_id: "doc", title, chunk_index: i, content, char_start: i * 100, char_end: i * 100 + 90,
     page_start: i + 1, page_end: i + 1, evidence_type: "chunk", table_index: null, bbox: null, score: 1 - i * 0.1,
 });
+const searchedFor = []; // every /search query the Brain received, in order
 const fakeBrain = createServer((req, res) => {
     if (req.method === "POST" && req.url === "/search") {
-        req.on("data", () => {});
+        let raw = "";
+        req.on("data", (c) => (raw += c));
         req.on("end", () => {
+            try {
+                searchedFor.push(JSON.parse(raw).query);
+            } catch {
+                searchedFor.push(null);
+            }
             res.writeHead(200, { "content-type": "application/json" });
             res.end(JSON.stringify({ results: [
                 row(0, "Training Placement Officer Our Website: https://tnpfot.du.ac.in/ 22"),
@@ -120,6 +132,61 @@ await check("an answer nothing supports gets no sources", async () => {
     answer = "The warranty lasts 36 months and covers batteries.";
     const v = (await turn("warranty?")).filter((e) => e.type === "citation_verification");
     assert.deepEqual(v, []);
+});
+
+// Live 2026-11-06: a follow-up in a chat cited "[12]", a number from an EARLIER answer; this turn had no source 12.
+await check("a stale number becomes this turn's passage that holds the claim, in the message and in the stored turn", async () => {
+    answer = "The highest package in the placement statistics was 42 LPA [12].";
+    const events = await turn("what was the highest package?");
+    const message = events.find((e) => e.type === "message");
+    assert.equal(message.content, "The highest package in the placement statistics was 42 LPA [3].");
+    const v = events.filter((e) => e.type === "citation_verification");
+    assert.deepEqual(v.map((e) => [e.ref, e.status]), [[3, "supported"]]);
+    const turns = await (await fetch(`${BE}/agent/chats/chat-i/turns`, { headers: H })).json();
+    const last = turns.turns.filter((t) => t.role === "assistant").at(-1);
+    assert.equal(last.content, message.content, "a reload shows the repaired answer too");
+});
+
+await check("a stale number that nothing of this turn supports is removed", async () => {
+    answer = "The warranty lasts 36 months [9].";
+    const events = await turn("warranty?");
+    assert.equal(events.find((e) => e.type === "message").content, "The warranty lasts 36 months.");
+    assert.deepEqual(events.filter((e) => e.type === "citation_verification"), []);
+});
+
+await check("a turn that used a tool keeps its numbers (a tool's results are numbered on their own)", async () => {
+    usedTool = "web_research";
+    try {
+        answer = "The highest package was 42 LPA [12].";
+        const events = await turn("highest package?");
+        assert.equal(events.find((e) => e.type === "message").content, answer);
+        assert.deepEqual(events.filter((e) => e.type === "citation_verification").map((e) => [e.ref, e.status]), [[12, "unsupported"]]);
+    } finally {
+        usedTool = null;
+    }
+});
+
+// Live 2026-11-06: "Where in the document does it say that?" searched alone retrieved unrelated mail.
+await check("a follow-up that names no topic is searched together with the previous question", async () => {
+    await fetch(`${BE}/agent/chats`, { method: "POST", headers: H, body: JSON.stringify({ chat_id: "chat-f", title: "follow-up" }) });
+    const ask = async (message) => {
+        answer = "The highest package was 42 LPA.";
+        const res = await fetch(`${BE}/agent/chats/chat-f/turns`, { method: "POST", headers: H, body: JSON.stringify({ message }) });
+        assert.equal(res.status, 200);
+        await res.text();
+    };
+    searchedFor.length = 0;
+    await ask("What was the highest package in the placement statistics?");
+    assert.deepEqual(searchedFor, ["What was the highest package in the placement statistics?"], "a first question is searched as typed");
+    searchedFor.length = 0;
+    await ask("Where in the document does it say that? Cite the source.");
+    assert.deepEqual(searchedFor, ["What was the highest package in the placement statistics"]);
+    searchedFor.length = 0;
+    await ask("Which candidates were placed at Orion Systems in the 2027 batch?");
+    assert.deepEqual(searchedFor, ["Which candidates were placed at Orion Systems in the 2027 batch?"], "a new topic is searched as typed");
+    searchedFor.length = 0;
+    await ask("Who wrote that?");
+    assert.deepEqual(searchedFor, ["Which candidates were placed at Orion Systems in the 2027 batch"], "the NEWEST question, not the first");
 });
 
 server.close();

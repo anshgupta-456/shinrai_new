@@ -64,6 +64,22 @@ test("the length limit counts code points, not UTF-16 units, and has a sharp bou
 
 // ── what gets indexed ────────────────────────────────────────────────────────
 
+test("a text part that is really an HTML page is indexed as its words, not its markup", () => {
+    const page =
+        '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">\r\n' +
+        '<html><head><style>.x{color:red}</style></head><body><table><tr><td><p>r/NITJalandhar: <b>PLACEMENT STATS 2026</b></p>' +
+        "<p>These are the official placement stats.</p></td></tr></table></body></html>";
+    const content = chunksOf(buildEmailIndexArgs("th-html", "PLACEMENT STATS 2026", [msg(1, page)])).map((c) => c.content).join("\n");
+    assert.ok(!/<!DOCTYPE|<html|<td|<style|color:red/i.test(content), content);
+    assert.match(content, /PLACEMENT STATS 2026/);
+    assert.match(content, /official placement stats/);
+    // Ordinary text that merely mentions a tag, or starts with "<" for another reason, is left exactly as written.
+    const plain = "<b> is bold in HTML. See https://example.com/<path>";
+    assert.match(chunksOf(buildEmailIndexArgs("th-txt", "S", [msg(2, plain)])).map((c) => c.content).join("\n"), /<b> is bold in HTML/);
+    const quoted = "<tanaka@partner.example> wrote:\n> the venue is fixed";
+    assert.match(chunksOf(buildEmailIndexArgs("th-q", "S", [msg(3, quoted)])).map((c) => c.content).join("\n"), /<tanaka@partner\.example> wrote:/);
+});
+
 test("every chunk carries the thread id and subject: the reply tool can only learn thread_id from the text", () => {
     const args = buildEmailIndexArgs("th-1", "Quasar-9 warranty", [msg(1, "first"), msg(2, "second")]);
     assert.ok(args);

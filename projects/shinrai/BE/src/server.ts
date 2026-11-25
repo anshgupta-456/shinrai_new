@@ -9,13 +9,15 @@
  */
 // FIRST: load BE/.env before any other module evaluates (several read settings when they load).
 import "./loadLocalEnv.ts";
-import { buildApp, BOOT_MARKER } from "./app.ts";
+import { buildApp, buildInternalReadApp, BOOT_MARKER } from "./app.ts";
 import { moatBootSelfTest } from "./lib/moat.ts";
 import { installDesktopMintFromEnv } from "./lib/desktopMintBoot.ts";
 import { isExternalMoatMint } from "./lib/actionIntent.ts";
 import { wireGoogleExecutors } from "./lib/wireGoogleExecutors.ts";
 import { wireRecordExecutors } from "./lib/wireRecordExecutors.ts";
 import { startSyncLoop } from "./lib/google/sync.ts";
+import { startRecorderSweep } from "./routes/meetRecorder.ts";
+import { startProjectSweep } from "./routes/projects.ts";
 import { startEducationRoutinesLoop } from "./lib/educationRoutines.ts";
 import { isWorkspaceRuntimeEnabled } from "./lib/workspace/flag.ts";
 import { recoverWorkspacesOnBoot } from "./lib/workspace/recovery.ts";
@@ -53,6 +55,10 @@ if (!moatBootSelfTest()) {
 wireGoogleExecutors();
 wireRecordExecutors();
 startSyncLoop();
+// Meetings the Meet-recorder extension left unfinished (laptop closed, tab crashed) are finished after a few quiet minutes.
+startRecorderSweep();
+// Projects: new mail, files, meetings and chats are sorted into projects every 3 minutes (SHINRAI_PROJECTS_SWEEP=0 stops it).
+startProjectSweep();
 // E5.1 overnight Education routines. Self-gates on SHINRAI_ROUTINES_ENABLED=1
 // and logs which way it went — a scheduler that starts agent turns must never
 // be something a deployment acquires silently by upgrading.
@@ -75,6 +81,15 @@ if (isWorkspaceRuntimeEnabled()) {
         console.error("[workspace] boot recovery failed — workspace routes may 503:", err);
         process.env.SHINRAI_WORKSPACE_RUNTIME_DEGRADED = "1";
     }
+}
+
+// The agent runtimes' read channel on a port of its own (loopback only), for a reverse tunnel from the machine they run on.
+const internalReadPort = Number(process.env.SHINRAI_INTERNAL_READ_PORT) || 0;
+if (internalReadPort > 0) {
+    buildInternalReadApp().listen(internalReadPort, "127.0.0.1", () => {
+        // eslint-disable-next-line no-console
+        console.log(`[shinrai-be] runtime read channel listening on 127.0.0.1:${internalReadPort} (/internal/read only)`);
+    });
 }
 
 const app = buildApp();

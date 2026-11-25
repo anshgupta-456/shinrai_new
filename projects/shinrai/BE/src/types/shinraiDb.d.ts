@@ -181,6 +181,13 @@ export interface TurnRow {
      *  Stored rather than recomputed: without the chunk numbers a rerun could
      *  silently upgrade a `partial` to `supported`, which would overstate trust. */
     verifications: string;
+    /** JSON `{usage?, context?}` — what the runtime measured for this answer (tokens, context
+     *  use), '' when it reported nothing. Stored so the context meter and the answer's token
+     *  line survive a reload; read back through `storedRunStats`, never trusted raw. */
+    run_stats: string;
+    /** JSON trajectory (shared/trajectory.ts) — what the run did, step by step, '' when there is
+     *  none. Read back through `storedTrajectory`, never trusted raw. */
+    trajectory: string;
 }
 
 /** Episodic memory: one rolling budgeted summary per chat (P8·8 memory v1). */
@@ -233,6 +240,10 @@ export interface TurnInsert {
     citations?: string;
     /** JSON CitationVerification[] (see TurnRow.verifications). */
     verifications?: string;
+    /** JSON run stats (see TurnRow.run_stats); build it with `runStatsJson`. */
+    run_stats?: string;
+    /** JSON trajectory (see TurnRow.trajectory); build it with `trajectoryJson`. */
+    trajectory?: string;
 }
 
 export interface ChatUpsert {
@@ -614,6 +625,8 @@ export interface ShinraiHandle {
     insertTranscriptSegment(input: TranscriptSegmentInsert): TranscriptSegmentRow;
     getTranscriptSegment(meetingId: string, segmentId: string): TranscriptSegmentRow | null;
     listTranscriptSegments(meetingId: string, limit?: number): TranscriptSegmentRow[];
+    /** Remove a meeting's live-caption record (the person deleted its transcript). Returns how many lines went. */
+    deleteTranscriptSegments(meetingId: string): number;
     listTranscribedMeetings(limit?: number): Array<{ meeting_id: string; segments: number; last_at: string }>;
 
     insertFile(input: FileInsert): FileRow;
@@ -683,6 +696,8 @@ export interface ShinraiHandle {
     setInboxThreadUnread(threadId: string, unread: number): void;
     deleteInboxThread(threadId: string): void;
 
+    /** One stored message by its id, or null (IMAP keys mail by Message-ID: a reply names its parent that way). */
+    getInboxMessage(messageId: string): InboxMessageRow | null;
     upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow;
     /** Messages of one thread in this ns, oldest first. */
     listThreadMessages(threadId: string): InboxMessageRow[];
@@ -695,13 +710,39 @@ export interface ShinraiHandle {
     setInboxMessageSignals(messageId: string, ccAddrs: string, headers: string): number;
     /** Threads with a message whose headers were never read, newest first (the header backfill's queue). */
     listThreadsMissingSignals(limit: number): string[];
-    /** The `to_addrs` / `cc_addrs` JSON of every message sent FROM `address` — who this mailbox's owner writes to. */
-    listRecipientsOfMessagesFrom(address: string): string[];
+    /**
+     * Gmail threads (the account the Gmail sync writes) holding stored messages whose labels say they may have left the inbox — the
+     * thread or one of its messages in Spam or Trash, or the thread without INBOX — after `afterThreadId`, in thread-id order: the
+     * one-time pass over mail stored before such threads were kept out (google/sync.ts sweepLeftMailOnce).
+     */
+    listThreadsMaybeOutsideInbox(afterThreadId: string, limit: number): string[];
+    /**
+     * The `to_addrs` / `cc_addrs` JSON of every message the owner SENT from `address` — who this mailbox's owner writes to. Only
+     * rows whose From line `isOwner` accepts count (the match on `address` is a substring one); a caller that leaves it out (an
+     * untyped one) gets none.
+     */
+    listRecipientsOfMessagesFrom(address: string, isOwner: (fromAddr: string) => boolean): string[];
     /** Threads whose Brain entry is missing or behind their newest message, newest first
      *  (emailBrainIndex.ts catchUpEmailBrainIndex). */
     listThreadsPendingBrainIndex(limit?: number): Array<{ thread_id: string; subject: string; last_message_at: string }>;
     /** Record that the Brain now holds the thread as of `indexedThrough` (its last_message_at then). */
     markThreadBrainIndexed(threadId: string, indexedThrough: string): void;
+    /** A forgotten thread's Brain document still to delete, first tried at `dueAt` (google/sync.ts forgetInboxThread). */
+    queueBrainForget(threadId: string, documentId: string, dueAt: string): void;
+    /** The forgotten documents whose next delete try is due at `nowIso`, the longest-waiting first. */
+    listBrainForgetsDue(nowIso: string, limit?: number): Array<{ document_id: string; thread_id: string; tries: number }>;
+    /** The Brain did not confirm the delete: one more try counted, the next at `nextAt`. */
+    noteBrainForgetFailed(documentId: string, nextAt: string): void;
+    /** The Brain confirmed the delete: the document leaves the queue, and its thread's Brain mark goes with it. */
+    clearBrainForget(documentId: string): void;
+    /**
+     * Record the Message-IDs of an IMAP thread the inbox forgot (google/sync.ts forgetInboxThread), before its rows go. A Message-ID
+     * is the sender's to choose, so a new mail under one of these is not that message: it takes neither its key, nor its thread id,
+     * nor its place as a later reply's parent (imap/imapClient.ts). The newest `keep` (default 50,000) per namespace are kept.
+     */
+    rememberForgottenMessages(messageIds: readonly string[], keep?: number): void;
+    /** Whether `messageId` was recorded by rememberForgottenMessages (and not yet dropped by its bound). */
+    isForgottenMessage(messageId: string): boolean;
     /** Substring search over subject/from/snippet/body in this ns. */
     searchInboxMessages(query: string, limit?: number): InboxMessageRow[];
 

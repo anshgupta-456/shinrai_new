@@ -13,10 +13,10 @@ import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { openMirrorStore } from "../lib/localFirst/index.ts";
-import { extOf, putBlob } from "../lib/blobStore.ts";
+import { extOf, putBlob, readBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
-import { brainBaseUrl, documentText, index, type IndexArgs } from "../lib/gbrainClient.ts";
+import { brainBaseUrl, deleteDocument, documentText, index, type IndexArgs } from "../lib/gbrainClient.ts";
 import { toBrainIndexChunk } from "../lib/brainIndexChunk.ts";
 import { withContextualIndexArgs } from "../lib/contextualPrefix.ts";
 import { identityExcerptFromChunks, withIdentityIndexArgs } from "../lib/identityLlm.ts";
@@ -31,6 +31,7 @@ import {
     retryableFailureMeta,
 } from "../lib/jobRetry.ts";
 import { postLongForm } from "../lib/longPost.ts";
+import { MAX_INDEX_CHUNKS, brainIndexTimeoutMs, partialIndexNote } from "../lib/brainIndexLimit.ts";
 import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
 import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
 import {
@@ -70,8 +71,6 @@ function sidecarTimeoutMs(): number {
     const n = Number(process.env.SHINRAI_INGEST_TIMEOUT_MS);
     return Number.isFinite(n) && n > 0 ? n : 20 * 60_000;
 }
-const BRAIN_TIMEOUT_MS = 120_000;
-const MAX_INDEX_CHUNKS = 400;
 const SUPPORTED_DOCUMENT_EXTS = new Set([
     ".bmp",
     ".csv",
@@ -132,7 +131,11 @@ type QueuedDocumentJob = {
     filename: string;
     kind: string;
     folder: string;
-    bytes: Buffer;
+    /**
+     * The file itself, or absent when it is already in the blob store: then it is read when the job runs, so a backlog of queued
+     * jobs (a burst of mail attachments) costs only these few fields each, not every file held in memory at once.
+     */
+    bytes?: Buffer;
     blobExt: string;
     /** Set when a restart cut this job off and it is being run again (lib/interruptedJobs.ts). */
     resumeCount?: number;
@@ -156,10 +159,36 @@ function drainDocumentIngestQueue(): void {
         const job = documentQueue.shift();
         if (!job) return;
         documentJobsRunning += 1;
-        void documentIngestJob(job).finally(() => {
+        void runQueuedDocument(job).finally(() => {
             documentJobsRunning = Math.max(0, documentJobsRunning - 1);
             drainDocumentIngestQueue();
         });
+    }
+}
+
+/** Run a queued job, reading its file from the blob store first when the job was queued without it. */
+async function runQueuedDocument(job: QueuedDocumentJob): Promise<void> {
+    const bytes = job.bytes ?? readBlob(job.tenant, job.product, job.fileId, job.blobExt);
+    if (bytes) {
+        await documentIngestJob({ ...job, bytes });
+        return;
+    }
+    // The stored original is gone (deleted meanwhile, or the disk failed): say so on the row rather than leaving it "processing".
+    try {
+        const h = openMirrorStore(job.tenant, job.product);
+        const row = h.getFile(job.fileId);
+        if (!row) return;
+        let meta: Record<string, unknown> = {};
+        try {
+            meta = JSON.parse(row.meta || "{}") as Record<string, unknown>;
+        } catch {
+            meta = {};
+        }
+        h.deleteFile(row.file_id);
+        h.insertFile({ ...row, meta: JSON.stringify({ ...meta, status: "failed", reason: "the stored file could not be read" }) });
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[ingest] could not mark ${job.fileId} failed:`, err);
     }
 }
 
@@ -220,6 +249,12 @@ export function ingestDocumentBytes(opts: {
     filename: string;
     bytes: Buffer;
     folder?: string;
+    /**
+     * Where the document came from, kept on the file row (`origin`, `origin_from`, `origin_message`): an email attachment
+     * is what its SENDER wrote, and the Assistant is told so when it is retrieved (brainClient.ts) — never shown it as
+     * company knowledge under the document's own title. Mail judged spam is not kept in the Brain (fromSpamMail).
+     */
+    origin?: DocumentOrigin;
 }): { file_id: string } | null {
     const { tenant, product, fileId, bytes } = opts;
     const filename = opts.filename.slice(0, 200);
@@ -249,9 +284,11 @@ export function ingestDocumentBytes(opts: {
                 status: "processing",
                 ...knowledgeIngestMeta(product, kind),
                 ...(blobStored ? { blob_ext: ext } : {}),
+                ...originMeta(opts.origin),
             }),
         });
-        enqueueDocumentIngestJob({ tenant, product, fileId, filename, kind, folder, bytes, blobExt: ext });
+        // Stored: the queue keeps only the job's description and reads the file when its turn comes (runQueuedDocument).
+        enqueueDocumentIngestJob({ tenant, product, fileId, filename, kind, folder, ...(blobStored ? {} : { bytes }), blobExt: ext });
         return { file_id: fileId };
     } catch (err) {
         // eslint-disable-next-line no-console
@@ -260,7 +297,60 @@ export function ingestDocumentBytes(opts: {
     }
 }
 
-function enqueueUnlimitedOcrEnrichment(job: QueuedDocumentJob, sourceKind?: string | null): void {
+/** Where a document came from: an email attachment, with the address that sent it and the message it came with. */
+/** `thread`: the email thread it arrived in (Projects file an attachment with its thread; lib/projects/catalog.ts). */
+export type DocumentOrigin = { kind: "email_attachment"; from?: string; message?: string; thread?: string };
+
+// A sender kept as provenance is an address and nothing more: whoever sent the mail chose it.
+const ORIGIN_SENDER = /^[^\s@<>"'`()[\]]{1,100}@[^\s@<>"'`()[\]]{1,100}$/;
+const ORIGIN_MESSAGE = /^[^\u0000-\u001f\u007f]{1,998}$/;
+
+/** The file-row fields that say where a document came from (ingestDocumentBytes `origin`). */
+function originMeta(origin: DocumentOrigin | undefined): Record<string, string> {
+    if (origin?.kind !== "email_attachment") return {};
+    const from = (origin.from ?? "").trim();
+    const message = origin.message ?? "";
+    const thread = origin.thread ?? "";
+    return {
+        origin: "email_attachment",
+        ...(ORIGIN_SENDER.test(from) ? { origin_from: from } : {}),
+        ...(ORIGIN_MESSAGE.test(message) ? { origin_message: message } : {}),
+        ...(ORIGIN_MESSAGE.test(thread) ? { origin_thread: thread } : {}),
+    };
+}
+
+/** The provenance fields of a stored row, to restate: every update of a document job replaces the whole meta. */
+function keptOrigin(metaRaw: string | undefined): Record<string, string> {
+    try {
+        const meta = JSON.parse(metaRaw || "{}") as { origin?: unknown; origin_from?: unknown; origin_message?: unknown; origin_thread?: unknown };
+        if (meta.origin !== "email_attachment") return {};
+        return originMeta({
+            kind: "email_attachment",
+            ...(typeof meta.origin_from === "string" ? { from: meta.origin_from } : {}),
+            ...(typeof meta.origin_message === "string" ? { message: meta.origin_message } : {}),
+            ...(typeof meta.origin_thread === "string" ? { thread: meta.origin_thread } : {}),
+        });
+    } catch {
+        return {};
+    }
+}
+
+/**
+ * True when the document is an email attachment whose message triage has judged spam. Spam is nobody's knowledge, and
+ * the verdict often lands while the attachment is still being read: emailBrainIndex.ts dropSpamFromBrain takes out what
+ * was indexed before it, and the jobs below check again once they have indexed.
+ */
+function fromSpamMail(h: ReturnType<typeof openMirrorStore>, fileId: string): boolean {
+    try {
+        const meta = JSON.parse(h.getFile(fileId)?.meta || "{}") as { origin?: unknown; origin_message?: unknown };
+        if (meta.origin !== "email_attachment" || typeof meta.origin_message !== "string") return false;
+        return h.getEmailAiCache(meta.origin_message)?.is_spam === 1;
+    } catch {
+        return false;
+    }
+}
+
+function enqueueUnlimitedOcrEnrichment(job: QueuedDocumentJob & { bytes: Buffer }, sourceKind?: string | null): void {
     if (!shouldVisionEnrich(job.filename, sourceKind)) return;
     unlimitedOcrChain = unlimitedOcrChain
         .catch(() => {
@@ -579,11 +669,13 @@ async function audioIngestJob(opts: {
 /** Wait before the n-th retry (n = retries so far): 5 min, doubling, capped at 6 h (lib/interruptedJobs.ts runs them). */
 export const documentRetryDelayMs = retryDelayMs;
 
-async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
+async function documentIngestJob(opts: QueuedDocumentJob & { bytes: Buffer }): Promise<void> {
     const { tenant, product, fileId, filename, kind, folder, bytes, blobExt, resumeCount, retryCount } = opts;
     const h = openMirrorStore(tenant, product);
-    // Each update replaces the whole meta, so a resumed or retried job restates its counts every time.
+    // Each update replaces the whole meta, so a resumed or retried job restates its counts every time — and where the
+    // file came from (an email attachment: ingestDocumentBytes), read back from the row it wrote.
     const counts = {
+        ...keptOrigin(h.getFile(fileId)?.meta),
         ...(resumeCount ? { resume_count: resumeCount } : {}),
         ...(retryCount ? { retry_count: retryCount } : {}),
     };
@@ -719,7 +811,7 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
                     tenant,
                     product,
                     indexArgs,
-                    { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+                    { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: brainIndexTimeoutMs(idxChunks.length) },
                 );
                 if (!indexed) {
                     // Parsed but not in the Brain is not done: the Assistant could never find it, and "done" would
@@ -729,6 +821,12 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
                 }
                 chunksIndexed = indexed.chunks_indexed;
             }
+        }
+        // Checked after the index, not before: a verdict that lands while the Brain is still embedding is caught too.
+        if (fromSpamMail(h, fileId)) {
+            deleteDocument(tenant, product, fileId);
+            updateRow({ status: "failed", blob_ext: blobExt, reason: "not kept in the Brain: the email it came with was judged spam" });
+            return;
         }
         const extracted = extractedTextFromChunks(chunksForExtract(chunks));
         // The parser ANSWERED, but its OCR server could not be reached: what the text layer held is indexed and searchable now,
@@ -747,9 +845,18 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
               : {
                     reason: `OCR never became available after ${retryCount ?? 0} readings; the image pages of this document were not read — upload it again once OCR is running`,
                 };
+        // Longer than the Brain takes per document: the first part is searchable, and the row says so (lib/brainIndexLimit.ts).
+        const partial =
+            chunksIndexed > 0 && chunks.length > MAX_INDEX_CHUNKS
+                ? { index_partial: { indexed: chunksIndexed, total: chunks.length } }
+                : {};
+        const notes = [(ocrNote as { reason?: string }).reason, partial.index_partial ? partialIndexNote(chunksIndexed, chunks.length) : undefined]
+            .filter((s): s is string => typeof s === "string" && s.length > 0);
         updateRow({
             status: "done",
             ...ocrNote,
+            ...partial,
+            ...(notes.length ? { reason: notes.join("; ") } : {}),
             ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
             ...(extracted ? { extracted_text: extracted } : {}),
             blob_ext: blobExt,
@@ -773,7 +880,7 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
     }
 }
 
-async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<void> {
+async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob & { bytes: Buffer }): Promise<void> {
     // tenant/product/fileId are read by the `stamp` closure below. They were
     // once dropped from this destructure while stamp still referenced them, so
     // every stamp threw ReferenceError into its own swallowing catch and the
@@ -812,7 +919,7 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
     }
 }
 
-async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
+async function enrichInner(opts: QueuedDocumentJob & { bytes: Buffer }): Promise<void> {
     const { tenant, product, fileId, filename, bytes } = opts;
     const chunks = await hybridDocChunks(bytes, filename);
     if (!chunks?.length) return;
@@ -853,10 +960,15 @@ async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
                   tenant,
                   product,
                   indexArgs,
-                  { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+                  { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: brainIndexTimeoutMs(idxChunks.length) },
               );
     const extracted = extractedTextFromChunks(idxChunks);
     const h = openMirrorStore(tenant, product);
+    // A re-index must not bring back an attachment taken out of the Brain as spam (fromSpamMail).
+    if (fromSpamMail(h, fileId)) {
+        deleteDocument(tenant, product, fileId);
+        return;
+    }
     const row = h.getFile(fileId);
     if (!row) return;
     let meta: Record<string, unknown> = {};
@@ -916,7 +1028,9 @@ export function ingestRouter(): Router {
                 try {
                     putBlob(tenant, product, fileId, earlyExt, bytes);
                     blobOk = true;
-                    warmPlaybackCache(tenant, product, fileId, earlyExt);
+                    // Asked once the copy is made, long after the row below exists: a file deleted meanwhile gets no copy.
+                    const stillWanted = () => openMirrorStore(tenant, product).getFile(fileId) !== null;
+                    warmPlaybackCache(tenant, product, fileId, earlyExt, stillWanted);
                 } catch {
                     /* transcript still lands; original just won't be replayable */
                 }
@@ -1167,7 +1281,7 @@ export function ingestRouter(): Router {
                             tenant,
                             product,
                             indexArgs,
-                            { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+                            { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: brainIndexTimeoutMs(idxChunks.length) },
                         );
                         if (r) chunksIndexed = r.chunks_indexed;
                     }
@@ -1195,6 +1309,12 @@ export function ingestRouter(): Router {
                     meta: JSON.stringify({
                         ...knowledgeIngestMeta(product, kind),
                         ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
+                        ...(chunksIndexed > 0 && chunks.length > MAX_INDEX_CHUNKS
+                            ? {
+                                  index_partial: { indexed: chunksIndexed, total: chunks.length },
+                                  reason: partialIndexNote(chunksIndexed, chunks.length),
+                              }
+                            : {}),
                         ...(extracted ? { extracted_text: extracted } : {}),
                         ...(blobStored ? { blob_ext: ext } : {}),
                         ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),

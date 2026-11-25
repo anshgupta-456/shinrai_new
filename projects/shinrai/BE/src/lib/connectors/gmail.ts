@@ -14,8 +14,9 @@
 import { getGoogleAccessToken } from "../google/client.ts";
 import { listThreads } from "../google/gmail.ts";
 import { mailboxAddress } from "../google/mailbox.ts";
-import { classifyInbox } from "../google/smartCache.ts";
+import { classifyInboxAsync, WHOLE_INBOX } from "../google/smartCache.ts";
 import { triageBucket } from "../google/triage.ts";
+import { googleConnectorStatus, googleLoginOf } from "./googleLogin.ts";
 import { openCredentialStore, openMirrorStore } from "../localFirst/index.ts";
 import {
     disconnectedStatus,
@@ -37,16 +38,8 @@ export const gmailConnector: Connector = {
     async status(ctx: ConnectorContext): Promise<ConnectorStatus> {
         const account = openCredentialStore(ctx.tenant, ctx.product).getGoogleAccount();
         if (!account) return disconnectedStatus(ID, NAME, [...CAPS]);
-        return {
-            id: ID,
-            name: NAME,
-            connected: true,
-            // Label only — the refresh token stays encrypted and never surfaces.
-            account: account.email,
-            permissions: account.scopes.split(" ").filter(Boolean),
-            capabilities: [...CAPS],
-            sync: { state: "idle", last_sync: account.connected_at },
-        };
+        // A stored row is not a working login: ask Google (cached), so an expired one says "reconnect", not "connected".
+        return googleConnectorStatus({ id: ID, name: NAME, capabilities: [...CAPS] }, account, await googleLoginOf(ctx.tenant, ctx.product));
     },
 
     async signals(ctx: ConnectorContext): Promise<NormalizedSignal[]> {
@@ -57,8 +50,8 @@ export const gmailConnector: Connector = {
         // The synced inbox, classified once and cached — the same answer the Email page gives. Newest first.
         const mirror = openMirrorStore(ctx.tenant, ctx.product);
         if (mirror.listInboxThreads(1).length > 0) {
-            const threads = mirror.listInboxThreads(5000);
-            const view = classifyInbox(mirror, {
+            const threads = mirror.listInboxThreads(WHOLE_INBOX);
+            const view = await classifyInboxAsync(mirror, {
                 ns: `${ctx.tenant}:${ctx.product}`,
                 threads,
                 myAddress: mailboxAddress(h) || account.email,

@@ -54,7 +54,7 @@ import { checkExamConsistency } from "./examConsistency.ts";
 import { checkExamCoverage } from "./examCoverage.ts";
 import { checkExamSource } from "./examSource.ts";
 import type { BrainGrounding } from "./brainClient.ts";
-import { GROUNDED_TASK_DIRECTIVE } from "./turnGates.ts";
+import { groundedTaskDirectiveFor } from "./turnGates.ts";
 import type { SseEmitter } from "../events/emitter.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 import {
@@ -67,8 +67,12 @@ import { mintActionIntent } from "./actionIntent.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
-import { inferCitations, verifyCitations } from "./citationLadder.ts";
-import type { AnswerCitation, CitationVerificationEvent } from "../../../events/protocol.ts";
+import { inferCitations, repairCitationMarkers, verifyCitations } from "./citationLadder.ts";
+import { runtimeStateless } from "./runtimeStateless.ts";
+import { productContext } from "./productContext.ts";
+import type { AnswerCitation, CitationVerificationEvent, RunContext, RunUsage } from "../../../events/protocol.ts";
+import { runStatsOf } from "./runStats.ts";
+import { finishTrajectory, newTrajectory, trajectoryReduce, type Trajectory } from "../../../shared/trajectory.ts";
 import { pageVisionInstruction, type OcrPageImage } from "./ocrPageVision.ts";
 import {
     gpuBusyBackoffMs,
@@ -284,6 +288,9 @@ interface HermesEvent {
     duration?: number;
     error?: boolean | string;
     output?: string;
+    /** Only on `run.completed`, when the runtime reports them (see runStats.ts). */
+    usage?: unknown;
+    context?: unknown;
     /** Only on `tool.result` frames (the mint-only approval draft). */
     approval_draft?: unknown;
     /** B6: unsigned ActionIntent — Core or desktop mint (never Hermes). */
@@ -463,6 +470,10 @@ export function runChatTurn(opts: {
     onAssistantFinal?: (
         content: string,
         trust?: { citations: AnswerCitation[]; verifications: CitationVerificationEvent[] },
+        /** What the runtime measured for this answer (already sanitised), to store with the turn. */
+        stats?: { usage?: RunUsage; context?: RunContext },
+        /** What the run did, step by step (shared/trajectory.ts), to store with the turn; null when it did nothing. */
+        trajectory?: Trajectory | null,
     ) => void;
     /** P4·7 groundInBrain result (already resolved, honest-skip upstream).
      *  contextBlock rides into the persona instructions (it carries its own
@@ -487,6 +498,9 @@ export function runChatTurn(opts: {
     /** Query-time scan-page PNGs (cap 2). Hermes multimodal input; citation
      *  rectangles stay on ingest bboxes. Omit / empty → plain string input. */
     pageImages?: ReadonlyArray<OcrPageImage> | null;
+    /** A project page's turn: Core's read scope (lib/projects/readScope.ts). Rides the run body as `read_scope`; the
+     *  runtime sends it back on every read, so its tools see only the project. Omitted for an ordinary turn. */
+    readScope?: string;
 }): TurnHandle {
     const {
         product,
@@ -594,13 +608,19 @@ export function runChatTurn(opts: {
             journalAppend(t, ev);
         }
     });
+    // The run's trajectory — a second tap on the same frames the page receives, so what is stored with the answer
+    // is what the page built live. The journal above is pruned after a day; this rides with the turn.
+    let trajectory = newTrajectory();
+    emitter.onEmit((ev) => {
+        trajectory = trajectoryReduce(trajectory, ev as unknown as Record<string, unknown>, Date.now());
+    });
 
     const headers = {
         Authorization: `Bearer ${target.key}`,
         "Content-Type": "application/json",
     };
 
-    function terminate(ev: { type: "run_finished"; run_id: string } | { type: "run_error"; run_id?: string; code: string; message: string }): void {
+    function terminate(ev: { type: "run_finished"; run_id: string; usage?: RunUsage; context?: RunContext } | { type: "run_error"; run_id?: string; code: string; message: string }): void {
         if (terminalSent) return;
         terminalSent = true;
         clearInterval(keepalive);
@@ -661,12 +681,13 @@ export function runChatTurn(opts: {
                 input: hermesRunInput(message, pageImages),
                 instructions: [
                     persona.system_message,
+                    productContext(product),
                     grounding?.contextBlock,
                     extraInstructions,
                     pageVisionInstruction(pageImages),
                     // W1.5c: last tokens re-point at the numbered excerpts so
                     // recency is the task, not locale/viz affordances.
-                    grounding?.contextBlock ? GROUNDED_TASK_DIRECTIVE : "",
+                    groundedTaskDirectiveFor(grounding) ?? "",
                 ]
                     .filter(Boolean)
                     .join("\n"),
@@ -676,7 +697,10 @@ export function runChatTurn(opts: {
                 // not treat an empty list as "absent" and fall back to SessionDB.
                 ...(conversationHistory !== undefined
                     ? { conversation_history: [...conversationHistory] }
-                    : {}),
+                    : runtimeStateless()
+                      ? // a run with no conversation (a routine, an extraction): still none of Hermes' own
+                        { conversation_history: [] }
+                      : {}),
                 // The TENANT identity for the run (key-gated body — the model
                 // never controls it). Mint tools fail closed without it.
                 user_id: tenant,
@@ -686,6 +710,7 @@ export function runChatTurn(opts: {
                 // web_research" that the instruction gate alone can't stop. Sent
                 // only when explicit; absent → runtime defaults to enabled.
                 ...(opts.webEnabled === undefined ? {} : { web_enabled: opts.webEnabled }),
+                ...(opts.readScope ? { read_scope: opts.readScope } : {}),
             }),
             controller.signal,
         );
@@ -1040,7 +1065,24 @@ ${note}` : ""),
                         break;
                     case "run.completed": {
                         const output = typeof ev.output === "string" ? ev.output : "";
-                        const content = output.length > 0 ? output : streamedText;
+                        const answered = output.length > 0 ? output : streamedText;
+                        // A number naming no source of THIS turn (the model reused one from an earlier answer in the chat)
+                        // becomes the passage that holds its claim, or goes (citationLadder.repairCitationMarkers). Only when
+                        // the answer came from the grounding alone: a tool's results (web research, a Brain search) carry
+                        // numbering of their own that the turn's sources do not know.
+                        const repair =
+                            grounding && grounding.citations.length > 0 && toolSeq === 0
+                                ? repairCitationMarkers(answered, grounding.citations, grounding.textByRef)
+                                : null;
+                        const content = repair ? repair.content : answered;
+                        if (repair && repair.changes.length > 0) {
+                            // eslint-disable-next-line no-console
+                            console.log(
+                                `[citations] run ${run_id}: renumbered stale markers ${repair.changes
+                                    .map((c) => `[${c.from.join(",")}]→${c.to.length ? `[${c.to.join(",")}]` : "removed"}`)
+                                    .join(" ")}`,
+                            );
+                        }
                         const explicit =
                             grounding && grounding.citations.length > 0
                                 ? verifyCitations(content, grounding.citations, {
@@ -1063,13 +1105,19 @@ ${note}` : ""),
                         // Terminate FIRST so a store-side preview failure can never
                         // relabel a successful turn as a runtime error (the callback
                         // is a DB write that can throw). Isolate it.
-                        terminate({ type: "run_finished", run_id });
+                        // What the runtime measured rides the closing frame (sanitised: a malformed
+                        // report must never turn a good answer into a rejected frame).
+                        const stats = runStatsOf(ev);
+                        terminate({ type: "run_finished", run_id, ...stats });
                         try {
                             onAssistantFinal?.(
                                 content,
                                 grounding && grounding.citations.length > 0
                                     ? { citations: grounding.citations, verifications }
                                     : undefined,
+                                stats,
+                                // The closing frame went out just above, so this is the whole run.
+                                finishTrajectory(trajectory, Date.now()),
                             );
                         } catch (cbErr) {
                             // eslint-disable-next-line no-console

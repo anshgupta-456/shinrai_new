@@ -64,7 +64,8 @@ def _calendar_propose(
     except ValueError:
         return tool_error("numeric arguments invalid")
     try:
-        data = core_read("calendar/events", {"from": from_iso, "to": to_iso})
+        # busy=1: in a project chat Core still gives every event's times (a slot is free only if no meeting holds it).
+        data = core_read("calendar/events", {"from": from_iso, "to": to_iso, "busy": 1})
     except ReadChannelError as e:
         return tool_error(str(e))
 
@@ -82,16 +83,22 @@ def _calendar_propose(
         ws = day.replace(hour=day_start, minute=0, second=0, microsecond=0)
         we = day.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(hours=day_end)
         cursor = max(ws, a)
+
+        def fill(until):
+            # Every slot a free stretch holds, back to back (an empty day is nine one-hour slots, not one).
+            nonlocal cursor
+            while len(slots) < want and until - cursor >= dur:
+                slots.append((cursor, cursor + dur))
+                cursor = cursor + dur
+
         for s, e in busy:
             if e <= cursor or s >= we:
                 continue
-            if s - cursor >= dur:
-                slots.append((cursor, cursor + dur))
-                if len(slots) >= want:
-                    break
+            fill(min(s, b))
+            if len(slots) >= want:
+                break
             cursor = max(cursor, e)
-        if len(slots) < want and we - cursor >= dur and cursor + dur <= b:
-            slots.append((cursor, cursor + dur))
+        fill(min(we, b))
         day = (day + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(tz)
 
     iso = lambda d: d.isoformat(timespec="minutes")  # noqa: E731

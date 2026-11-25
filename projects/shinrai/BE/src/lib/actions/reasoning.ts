@@ -26,7 +26,7 @@
  * honestly.
  */
 import { llmComplete } from "../llm.ts";
-import { ACTION_REASONING_SIG, buildMessages } from "../prompts.ts";
+import { ACTION_REASONING_SIG, buildMessages, fenceSafe } from "../prompts.ts";
 import { computePriority, detectDeadline } from "./extract.ts";
 import {
     CONFIDENCE,
@@ -59,9 +59,19 @@ const VALID_TYPES = new Set<ActionType>([
     "read",
 ]);
 
-/** Normalize for quote verification: whitespace and case must not defeat it. */
+/**
+ * Fenced text reaches a model with every `<<<` / `>>>` turned into `‹‹‹` / `›››` (the agent's read tools,
+ * agents/shinrai_read/tools/_read.py fence(), and the BE's fenceSafe), so a quote copied out of a fenced submission
+ * carries the look-alikes where the source has the real runs. Mapped back on both sides before matching only — never
+ * in what is stored or shown.
+ */
+export function undoFenceDefang(s: string): string {
+    return s.replace(/‹‹‹/g, "<<<").replace(/›››/g, ">>>");
+}
+
+/** Normalize for quote verification: whitespace, case and the fence defang must not defeat it. */
 function norm(s: string): string {
-    return s.replace(/\s+/g, " ").trim().toLowerCase();
+    return undoFenceDefang(s).replace(/\s+/g, " ").trim().toLowerCase();
 }
 
 /** Default evidence floor: below this a quote proves nothing in prose ("the",
@@ -100,11 +110,14 @@ export async function reasonActions(
     const sourceText = (candidate.text ?? "").slice(0, TEXT_CAP);
     if (!sourceText.trim()) return [];
 
+    // The title and the text are the sender's: neither may carry a marker that ends the fence early, and the title,
+    // outside the fence, stays on its own line. The quote check below still runs on the raw text (norm() maps the
+    // look-alikes back), so a quote the model copies from what it read verifies.
     const msgs = buildMessages(
         ACTION_REASONING_SIG,
         {
-            Title: candidate.title.slice(0, 300),
-            Content: `${FENCE_OPEN}\n${sourceText}\n${FENCE_CLOSE}`,
+            Title: fenceSafe(candidate.title.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, 300)),
+            Content: `${FENCE_OPEN}\n${fenceSafe(sourceText)}\n${FENCE_CLOSE}`,
         },
         "en",
     );

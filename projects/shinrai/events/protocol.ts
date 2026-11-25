@@ -114,10 +114,36 @@ export interface RunStartedEvent extends ShinraiEventBase {
     persona?: PersonaKey;
 }
 
-/** EMIT: runtime, once on clean completion. FE: closes the turn, stops spinner. */
+/** Token accounting for one finished run, when the runtime reports it. */
+export interface RunUsage {
+    /** Prompt tokens, summed over the run's model steps. */
+    input_tokens: number;
+    /** Tokens the model wrote, summed over the run's model steps. */
+    output_tokens: number;
+}
+
+/** How full the model's context window is after a run, and what was trimmed to keep it inside. */
+export interface RunContext {
+    /** The conversation as the model last saw it, plus what it then wrote. */
+    used_tokens: number;
+    /** The model's context window. */
+    window_tokens: number;
+    /** Model steps the run took (a tool call and its answer are two). */
+    steps?: number;
+    /** Earlier exchanges of the conversation left out because they did not fit. */
+    history_dropped?: number;
+    /** Tool results shortened to their head and tail because they were too long. */
+    results_pruned?: number;
+}
+
+/** EMIT: runtime, once on clean completion. FE: closes the turn, stops spinner;
+ *  with `usage` / `context` (optional, runtime-reported) it also shows the
+ *  answer's token line and updates the composer's context meter. */
 export interface RunFinishedEvent extends ShinraiEventBase {
     type: "run_finished";
     run_id: string;
+    usage?: RunUsage;
+    context?: RunContext;
 }
 
 /** EMIT: runtime/Core on a fatal turn error. FE: renders an inline error +
@@ -1061,9 +1087,23 @@ export function assertShinraiEvent(ev: unknown): asserts ev is ShinraiEvent {
         case "run_started":
             reqStr(ev, "run_id", t);
             return;
-        case "run_finished":
+        case "run_finished": {
             reqStr(ev, "run_id", t);
+            // Optional, but never half-formed: the page divides by window_tokens.
+            const usage = ev["usage"];
+            if (usage !== undefined) {
+                if (!isObj(usage)) throw new MalformedShinraiEvent(`${t}: "usage" must be an object when present`);
+                reqNum(usage, "input_tokens", t);
+                reqNum(usage, "output_tokens", t);
+            }
+            const context = ev["context"];
+            if (context !== undefined) {
+                if (!isObj(context)) throw new MalformedShinraiEvent(`${t}: "context" must be an object when present`);
+                reqNum(context, "used_tokens", t);
+                reqNum(context, "window_tokens", t);
+            }
             return;
+        }
         case "run_error":
             reqStr(ev, "code", t);
             reqStr(ev, "message", t);

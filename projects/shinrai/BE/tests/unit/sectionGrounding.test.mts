@@ -85,13 +85,15 @@ test("AnswerCitation stays byte-identical — section fields never enter it", as
     }
 });
 
-test("default request body carries no Stage-6 keys (top_k=8, ns only)", async () => {
+test("default request body carries no Stage-6 keys (top_k=8, ns, and the whole-document budget only)", async () => {
+    // whole_document_chars is the one default addition (2026-11-06, wholeDocumentGrounding.test.mts); a GBrain
+    // without the knob ignores it.
     process.env[BRAIN] = "http://brain:8210";
     const fx = installFetch({ results: [] });
     try {
         await groundInBrain("t", "corporate", "q");
         const body = JSON.parse(String(fx.calls[0].init.body));
-        assert.deepEqual(Object.keys(body).sort(), ["product", "query", "tenant_id", "top_k"]);
+        assert.deepEqual(Object.keys(body).sort(), ["product", "query", "tenant_id", "top_k", "whole_document_chars"]);
         assert.equal(body.top_k, 8);
     } finally {
         teardown(fx);

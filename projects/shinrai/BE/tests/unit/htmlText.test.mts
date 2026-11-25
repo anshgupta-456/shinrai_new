@@ -66,3 +66,13 @@ test("an unclosed block does not swallow the rest of the message", () => {
     // <style> with no closing tag: the regex needs the close to match, so the text after it must still be present
     assert.ok(htmlToPlainText("<style>.a{b:c}<p>Visible after an unclosed style.</p>").includes("Visible after an unclosed style."));
 });
+
+test("the doctype and the invisible preheader filler of marketing mail are dropped", () => {
+    const filler = "\u034f&zwnj; ".repeat(40);
+    const out = htmlToPlainText(
+        `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"><html><body><div>${filler}</div><p>Stats 2026</p>\u200b&zwj;&shy;</body></html>`,
+    );
+    assert.equal(out, "Stats 2026");
+    // ordinary text keeps its characters, Japanese included
+    assert.equal(htmlToPlainText("<p>\u5951\u7d04\u66f8 &amp; terms</p>"), "\u5951\u7d04\u66f8 & terms");
+});

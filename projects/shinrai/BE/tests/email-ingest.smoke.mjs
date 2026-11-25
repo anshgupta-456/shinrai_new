@@ -86,7 +86,7 @@ function gmailThread(tid) {
             headers: hdrs(t.subject),
             parts: [{ mimeType: "text/html", body: { data: b64(t.html) } }],
         };
-        return { id: tid, messages: [{ id: `${tid}-m1`, threadId: tid, internalDate: "1781200000000", payload }] };
+        return { id: tid, messages: [{ id: `${tid}-m1`, threadId: tid, internalDate: "1781200000000", labelIds: ["INBOX"], payload }] };
     }
     const payload = t.attachments.length
         ? {
@@ -95,13 +95,15 @@ function gmailThread(tid) {
               parts: [{ mimeType: "text/plain", body: { data: b64(t.text) } }, ...t.attachments],
           }
         : { mimeType: "text/plain", headers: hdrs(t.subject), body: { data: b64(t.text) } };
-    const messages = [{ id: `${tid}-m1`, threadId: tid, internalDate: "1781200000000", payload }];
+    // Inbox messages, as Gmail labels them: a thread with no INBOX message left is not the inbox's (sync.ts inboxMessagesOf).
+    const messages = [{ id: `${tid}-m1`, threadId: tid, internalDate: "1781200000000", labelIds: ["INBOX"], payload }];
     if (t.reply) {
         // a later reply: what makes Gmail report the thread as changed
         messages.push({
             id: `${tid}-m2`,
             threadId: tid,
             internalDate: "1781200900000",
+            labelIds: ["INBOX"],
             payload: { mimeType: "text/plain", headers: hdrs(`Re: ${t.subject}`), body: { data: b64(t.reply) } },
         });
     }

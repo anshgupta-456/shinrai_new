@@ -13,8 +13,10 @@ process.env.SHINRAI_DB_PATH = join(dir, "sc.db");
 
 const { getDb } = await import("../../src/db/shinraiDb.ts");
 const { classifyThread } = await import("../../src/lib/google/smartInbox.ts");
-const { classifyThreadCached, classifyInbox, warmSmartCache, forgetClassifications, cachedClassifications } = await import("../../src/lib/google/smartCache.ts");
+const { classifyThreadCached, classifyInbox, classifyInboxAsync, warmSmartCache, forgetClassifications, cachedClassifications, REQUEST_STALE_HOURS, WHOLE_INBOX } =
+    await import("../../src/lib/google/smartCache.ts");
 const { correspondentsFrom, forgetCorrespondents } = await import("../../src/lib/google/correspondents.ts");
+const { buildBriefing } = await import("../../src/lib/google/briefing.ts");
 
 const ME = "ansh@shristyverse.com";
 const NOW = "2026-10-20T09:00:00.000Z";
@@ -198,6 +200,117 @@ test("the warm-up fills the cache for the whole mailbox and lets other work run 
     assert.ok(ticked >= 1, "the event loop was not held for the whole warm-up");
     assert.equal(await warmSmartCache(h, { ns: "sc-d:corporate", myAddress: "", chunk: 10 }), 0, "no mailbox address: nothing is classified");
     assert.equal(cachedClassifications("sc-d:corporate"), 55, "and what was held is left alone");
+});
+
+// ── the hour turning, a cold cache, and a mailbox larger than 5,000 ─────────────────────────────────────────────────
+
+const later = (hours: number) => new Date(Date.parse(NOW) + hours * 3_600_000).toISOString();
+
+test("when only the hour moved, a request may reuse an answer up to REQUEST_STALE_HOURS old; never one from a later hour", () => {
+    forgetClassifications();
+    const l = counted();
+    classifyThreadCached(args({}, l));
+    assert.equal(l.loads, 1);
+    classifyThreadCached(args({ nowIso: later(1) }, l), REQUEST_STALE_HOURS);
+    assert.equal(l.loads, 1, "an hour later, nothing else changed: the answer stands");
+    classifyThreadCached(args({ nowIso: later(REQUEST_STALE_HOURS) }, l), REQUEST_STALE_HOURS);
+    assert.equal(l.loads, 1, "still within the allowance");
+    classifyThreadCached(args({ nowIso: later(REQUEST_STALE_HOURS + 1) }, l), REQUEST_STALE_HOURS);
+    assert.equal(l.loads, 2, "past the allowance it is computed again");
+    // the entry now carries NOW+7h; asking for NOW (an earlier hour) never takes an answer from the future
+    classifyThreadCached(args({}, l), REQUEST_STALE_HOURS);
+    assert.equal(l.loads, 3);
+    // strict (the default, and the warm-up): the hour alone recomputes
+    classifyThreadCached(args({ nowIso: later(1) }, l));
+    assert.equal(l.loads, 4);
+    // anything else that changed is never excused by the allowance
+    classifyThreadCached(args({ nowIso: later(2), thread: thread({ unread: 0 }) }, l), REQUEST_STALE_HOURS);
+    assert.equal(l.loads, 5, "a changed thread is computed again, whatever the allowance");
+});
+
+test("the first page load after the hour turns reads no message; the warm-up refreshes those answers for the new hour", async () => {
+    forgetClassifications();
+    forgetCorrespondents();
+    const h = seed("sc-e", 40);
+    const threads = h.listInboxThreads(100);
+    classifyInbox(h, { ns: "sc-e:corporate", threads, myAddress: ME, nowIso: NOW });
+    const noReads = Object.create(h, { listThreadMessagesLite: { value: () => { throw new Error("read a message after the hour turned"); } } });
+    const view = classifyInbox(noReads as typeof h, { ns: "sc-e:corporate", threads, myAddress: ME, nowIso: later(1) });
+    assert.equal(view.byThread.size, 40);
+    let reads = 0;
+    const counting = Object.create(h, { listThreadMessagesLite: { value: (id: string) => (reads++, h.listThreadMessagesLite(id)) } });
+    await warmSmartCache(counting as typeof h, { ns: "sc-e:corporate", myAddress: ME, chunk: 10, nowIso: later(1) });
+    assert.equal(reads, 40, "the warm-up is strict about the hour: every answer is brought up to date");
+    reads = 0;
+    classifyInbox(counting as typeof h, { ns: "sc-e:corporate", threads, myAddress: ME, nowIso: later(1), staleHours: 0 });
+    assert.equal(reads, 0, "and the refreshed answers hold for the new hour");
+});
+
+test("classifyInboxAsync gives classifyInbox's answers, and on a cold cache lets other work run while it computes", async () => {
+    forgetClassifications();
+    forgetCorrespondents();
+    const h = seed("sc-f", 120);
+    const threads = h.listInboxThreads(200);
+    let ticked = 0;
+    const timer = setInterval(() => ticked++, 0);
+    const cold = await classifyInboxAsync(h, { ns: "sc-f:corporate", threads, myAddress: ME, nowIso: NOW, yieldEvery: 10 });
+    clearInterval(timer);
+    assert.ok(ticked >= 1, "the event loop was not held while 120 threads were computed");
+    forgetClassifications();
+    const direct = classifyInbox(h, { ns: "sc-f:corporate", threads, myAddress: ME, nowIso: NOW });
+    for (const t of threads) assert.deepEqual(cold.byThread.get(t.thread_id), direct.byThread.get(t.thread_id), t.thread_id);
+    assert.deepEqual([...cold.latestByThread], [...direct.latestByThread]);
+});
+
+test("classifyInboxAsync also lets other work run between the store reads every thread shares", async () => {
+    forgetClassifications();
+    forgetCorrespondents();
+    const h = seed("sc-h", 20);
+    const threads = h.listInboxThreads(50);
+    // A heartbeat on the check phase: it advances only when the event loop gets a turn.
+    let beats = 0;
+    let on = true;
+    const beat = () => {
+        beats++;
+        if (on) setImmediate(beat);
+    };
+    setImmediate(beat);
+    await new Promise<void>((r) => setImmediate(r));
+    const seen: number[] = [];
+    const spy = Object.create(h, {
+        mapLatestMessageIdsForThreads: { value: (ids: string[]) => (seen.push(beats), h.mapLatestMessageIdsForThreads(ids)) },
+        getEmailAiCaches: { value: (ids: string[]) => (seen.push(beats), h.getEmailAiCaches(ids)) },
+        listRecipientsOfMessagesFrom: { value: (a: string, f: (x: string) => boolean) => (seen.push(beats), h.listRecipientsOfMessagesFrom(a, f)) },
+    });
+    await classifyInboxAsync(spy as typeof h, { ns: "sc-h:corporate", threads, myAddress: ME, nowIso: NOW });
+    const asyncSeen = [...seen];
+    seen.length = 0;
+    forgetCorrespondents();
+    classifyInbox(spy as typeof h, { ns: "sc-h:corporate", threads, myAddress: ME, nowIso: NOW });
+    on = false;
+    // the latest-message map, the AI caches, the correspondents, then the opinions (which read the map again)
+    assert.ok(asyncSeen.length >= 3, `${asyncSeen}`);
+    for (let i = 1; i < asyncSeen.length; i++) {
+        assert.ok(asyncSeen[i]! > asyncSeen[i - 1]!, `the loop ran between the reads: ${asyncSeen}`);
+    }
+    assert.ok(seen.every((b) => b === seen[0]), `the synchronous pass holds the loop, as before: ${seen}`);
+});
+
+test("a mailbox larger than 5,000 threads is classified whole: the briefing scans every synced thread", async () => {
+    forgetClassifications();
+    forgetCorrespondents();
+    const n = 5_012;
+    const h = getDb().open("sc-g", "corporate");
+    h.upsertGoogleAccount({ email: ME, encrypted_refresh: "x", scopes: "" });
+    for (let i = 0; i < n; i++) {
+        const at = new Date(Date.parse(NOW) - (i + 1) * 60_000).toISOString();
+        h.upsertInboxThread({ thread_id: `g${i}`, account_id: "google-primary", subject: `Note ${i}`, snippet: "", participants: "[]", labels: '["INBOX"]', unread: 1, message_count: 1, last_message_at: at });
+        h.upsertInboxMessage({ message_id: `gm${i}`, thread_id: `g${i}`, from_addr: "Tanaka <tanaka@partner.example>", to_addrs: JSON.stringify([ME]), sent_at: at, snippet: "", body_text: "Could you confirm?" });
+    }
+    assert.ok(WHOLE_INBOX >= n);
+    const briefing = await buildBriefing("sc-g", "corporate", { nowIso: NOW });
+    assert.equal(briefing.scanned, n, "every thread, not the newest 5,000");
+    assert.equal(briefing.unread, n);
 });
 
 test.after(() => {

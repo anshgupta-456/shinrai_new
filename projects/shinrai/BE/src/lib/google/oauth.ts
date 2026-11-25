@@ -12,6 +12,8 @@ export interface OAuthState {
     exp: number;
     /** Product-scoped FE path to return after consent (e.g. /corporate/calendar). */
     return_to?: string;
+    /** The signed-in person who clicked Connect. Only that person can finish the sign-in (see PendingGoogleLink). */
+    principal?: string;
 }
 
 /** Allow only same-origin relative paths — blocks open redirects. */
@@ -70,6 +72,63 @@ export function verifyOAuthState(token: string): OAuthState | null {
     if (typeof parsed.exp !== "number" || Date.now() > parsed.exp) return null;
     if (!parsed.tenant_id || !parsed.product || !parsed.nonce) return null;
     return parsed;
+}
+
+/**
+ * A Google login that came back from consent and is not stored yet.
+ *
+ * The callback has no session, only the signed state, so on its own it cannot tell WHOSE browser came back. Someone with an
+ * account here could start a Connect, send the Google link to a colleague, and the colleague's consent would attach the
+ * colleague's mailbox to the sender's workspace. So the callback only holds the login under a fresh random code and sends the
+ * browser to the app, where the person signed in there finishes it: it lands only when that person is the one who started it.
+ * The sender never sees the code (it is only in the returning browser's address bar).
+ */
+export interface PendingGoogleLink {
+    tenant_id: string;
+    product: string;
+    principal: string;
+    email: string;
+    /** Already encrypted (tokenStore.encryptSecret): the plain token is never held here. */
+    encrypted_refresh: string;
+    scopes: string;
+    return_to: string;
+    exp: number;
+}
+
+const pendingLinks = new Map<string, PendingGoogleLink>();
+const PENDING_TTL_MS = 10 * 60 * 1000;
+const PENDING_MAX = 200;
+const PENDING_CODE_RE = /^[A-Za-z0-9_-]{20,64}$/;
+
+/** Hold a returned login; the code goes to the browser, which finishes it with takePendingGoogleLink. */
+export function stashPendingGoogleLink(link: Omit<PendingGoogleLink, "exp">, now: number = Date.now()): string {
+    for (const [code, p] of pendingLinks) if (p.exp < now) pendingLinks.delete(code);
+    while (pendingLinks.size >= PENDING_MAX) pendingLinks.delete(pendingLinks.keys().next().value as string);
+    const code = randomBytes(24).toString("base64url");
+    pendingLinks.set(code, { ...link, exp: now + PENDING_TTL_MS });
+    return code;
+}
+
+/** The held login for a code, once: a second call (or an expired code) returns null. */
+export function takePendingGoogleLink(code: unknown, now: number = Date.now()): PendingGoogleLink | null {
+    if (typeof code !== "string" || !PENDING_CODE_RE.test(code)) return null;
+    const link = pendingLinks.get(code) ?? null;
+    pendingLinks.delete(code);
+    return link && link.exp >= now ? link : null;
+}
+
+/** Nonces of states already used, until their state would have expired anyway. */
+const usedNonces = new Map<string, number>();
+
+/**
+ * Use a verified state's nonce once. False when it was already used: a callback URL that leaked (browser history, a proxy
+ * log) cannot be replayed within the state's ten minutes to land a second sign-in.
+ */
+export function claimOAuthNonce(state: OAuthState, now: number = Date.now()): boolean {
+    for (const [nonce, exp] of usedNonces) if (exp < now) usedNonces.delete(nonce);
+    if (usedNonces.has(state.nonce)) return false;
+    usedNonces.set(state.nonce, state.exp);
+    return true;
 }
 
 export function buildGoogleAuthUrl(state: string): string {

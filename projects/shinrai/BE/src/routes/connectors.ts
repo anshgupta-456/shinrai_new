@@ -47,7 +47,8 @@ export function connectorsRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         res.setHeader("Cache-Control", "no-store");
-        const limit = Math.min(Number(req.query.limit) || 25, 50);
+        // Bounded on both sides: a negative limit (`?limit=-1`) used to pass straight through.
+        const limit = Math.min(Math.max(Math.floor(Number(req.query.limit)) || 25, 1), 50);
         const briefing = await getBriefingCached({ tenant: tenantOf(res), product, limit });
         res.json(briefing);
     });

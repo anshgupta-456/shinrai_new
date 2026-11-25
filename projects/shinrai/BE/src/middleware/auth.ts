@@ -295,3 +295,59 @@ export function mintAuthToken(claims: PasswordSessionClaims | OpsSessionClaims):
     const secret = jwtSecret();
     return jwt.sign(claims, secret, { algorithm: "HS256", expiresIn: "12h" });
 }
+
+// ── the meeting-recorder token (the browser extension) ───────────────────────────────────────────────────────────────
+// The extension records a Google Meet on the person's own computer and uploads the audio. It is given a token that can do
+// that and NOTHING else: its role is "recorder", so `requireAuth` above refuses it everywhere (a password session needs
+// role "authenticated", an ops token carries no `tid`), and only `requireRecorder` accepts it. It is bound to the same
+// durable user version and membership as a password session, so changing the password or disabling the user ends it.
+
+const RECORDER_PURPOSE = "meet-recorder";
+const RECORDER_TTL = "30d";
+
+/** Mint a recorder token from a verified password session. Corporate only: the recorder is a Corporate feature. */
+export function mintRecorderToken(session: VerifiedPasswordSession): string {
+    if (session.prd !== "corporate") throw new Error("the meeting recorder is a Corporate feature");
+    return jwt.sign(
+        {
+            sub: session.sub,
+            tid: session.tid,
+            prd: session.prd,
+            email: session.email,
+            auth_version: session.auth_version,
+            role: "recorder",
+            purpose: RECORDER_PURPOSE,
+        },
+        jwtSecret(),
+        { algorithm: "HS256", expiresIn: RECORDER_TTL },
+    );
+}
+
+/** Verify a recorder token against the current user version and membership; null when it is anything else. */
+export function verifyRecorderToken(token: string): VerifiedPasswordSession | null {
+    const payload = verifiedPayload(token);
+    if (!payload || payload.role !== "recorder" || payload.purpose !== RECORDER_PURPOSE) return null;
+    // Same durable checks as a password session: reuse them with the role it expects.
+    return passwordSession({ ...payload, role: "authenticated" });
+}
+
+/** Accept ONLY a recorder token (never a normal session); sets the same locals as requireAuth. */
+export function requireRecorder(req: Request, res: Response, next: NextFunction): void {
+    const token = bearer(req);
+    const session = token ? verifyRecorderToken(token) : null;
+    if (!session) {
+        res.status(401).json({ error: "unauthorized", message: "a valid recorder token is required" });
+        return;
+    }
+    (res.locals as AuthedLocals).userId = session.sub;
+    (res.locals as AuthedLocals).tenantId = session.tid;
+    (res.locals as { recorderProduct?: Product }).recorderProduct = session.prd;
+    (res.locals as { recorderEmail?: string }).recorderEmail = session.email;
+    next();
+}
+
+/** The verified password session behind a bearer token (for the route that exchanges it for a recorder token). */
+export function sessionOfRequest(req: Request): VerifiedPasswordSession | null {
+    const token = bearer(req);
+    return token ? verifyPasswordSessionToken(token) : null;
+}

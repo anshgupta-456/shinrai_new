@@ -30,6 +30,8 @@ const originalEnv = {
 };
 
 process.env.SHINRAI_DB_PATH = dbPath;
+// This file models many separate clients by rotating x-forwarded-for from ONE connection; the per-connection ceiling is not what it tests.
+process.env.SHINRAI_LOGIN_SOCKET_LIMIT = "100000";
 process.env.SUPABASE_JWT_SECRET = TEST_SECRET;
 process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
 writeFileSync(bootstrapPasswordPath, OPERATOR_PASSWORD, { mode: 0o600 });

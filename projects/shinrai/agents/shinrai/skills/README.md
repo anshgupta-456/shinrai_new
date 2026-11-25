@@ -9,11 +9,16 @@ content is **ours** — reimplemented natively, never code-lifted from `openai/s
 *structure*). See `docs/DECISIONS` / AGENTS.md §4 for the OSS=pattern-steal doctrine.
 
 ## How they load
-The vendored hermes `skills` toolset (`skills_list` / `skill_view`) discovers every
-`*/SKILL.md` under the runtime home's `skills/` directory. `mk-home.sh` copies this
-folder into each per-`(tenant, product)` home, so skills are namespace-isolated by
-construction (Edu⟂Corp safe). The agent sees each skill's `name` + `description`
-(progressive disclosure) and calls `skill_view` to load the body on demand.
+`mk-home.sh` still copies this folder into each per-`(tenant, product)` home's
+`skills/` directory, so every copy is namespace-isolated by construction (Edu⟂Corp
+safe). **They are inert today:** the home offers no `skills` toolset. The vendored
+hermes one bundles `skill_manage` (runtime create/edit of skills, whose descriptions
+every later session obeys) with `skills_list` / `skill_view`, so the whole toolset
+is left out (PI-7; see the home template's `platform_toolsets` and
+`agents/shinrai/tests/test_home_memory_skills_off.py`). With no skills tool offered,
+hermes neither lists nor loads them. They wait for a read-only skills path; once
+there is one, the agent sees each skill's `name` + `description` (progressive
+disclosure) and loads the body on demand.
 
 ## Catalog
 | Skill | What it does |

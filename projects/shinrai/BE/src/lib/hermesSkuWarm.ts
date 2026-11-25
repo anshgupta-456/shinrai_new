@@ -29,13 +29,33 @@ function runtimeUrl(product: Product, env: NodeJS.ProcessEnv): string {
 }
 
 async function healthy(baseUrl: string): Promise<boolean> {
-    if (!baseUrl) return false;
+    return (await probe(baseUrl, 2_500)) === "up";
+}
+
+/**
+ * "up" answered OK; "down" answered not-OK or refused the connection; "slow" did not answer in time. A slow runtime is
+ * a BUSY one — it answers /health in milliseconds, but not while it finishes a run (saving the session) — and must not
+ * be mistaken for a cold one: measured 2026-11-06, 12 of 60 Assistant turns were refused with 503 that way.
+ */
+async function probe(baseUrl: string, timeoutMs: number): Promise<"up" | "down" | "slow"> {
+    if (!baseUrl) return "down";
     try {
-        const res = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(2_500) });
-        return res.ok;
-    } catch {
-        return false;
+        const res = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(timeoutMs) });
+        return res.ok ? "up" : "down";
+    } catch (err) {
+        const name = (err as { name?: unknown } | null)?.name;
+        return name === "TimeoutError" || name === "AbortError" ? "slow" : "down";
     }
+}
+
+/** The runtime's state after giving a slow answer two more, longer chances. */
+async function settledState(baseUrl: string): Promise<"up" | "down" | "slow"> {
+    let state = await probe(baseUrl, 2_500);
+    for (let i = 0; state === "slow" && i < 2; i++) {
+        await sleep(1_000);
+        state = await probe(baseUrl, 10_000);
+    }
+    return state;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -56,7 +76,8 @@ export async function ensureHermesRuntime(
     if (!baseUrl) {
         throw new HermesSkuWarmError(product, "runtime URL not configured");
     }
-    if (await healthy(baseUrl)) return;
+    // Only a runtime that is DOWN is warmed; a busy one is let through (the run request has its own admission and timeouts).
+    if ((await settledState(baseUrl)) !== "down") return;
 
     const token = (env.SHINRAI_HERMES_WARM_TOKEN || env.SHINRAI_SPARK_TOKEN || "").trim();
     if (!token) {
@@ -74,6 +95,9 @@ export async function ensureHermesRuntime(
             signal: AbortSignal.timeout(90_000),
         });
     } catch (err) {
+        // The warm service is gone (a retired machine's tunnel, a restart). If the runtime answers now, it was only
+        // between runs: go on. Still down → fail closed, as before.
+        if ((await probe(baseUrl, 10_000)) === "up") return;
         throw new HermesSkuWarmError(
             product,
             `hermes sku warm unreachable: ${err instanceof Error ? err.message : String(err)}`,

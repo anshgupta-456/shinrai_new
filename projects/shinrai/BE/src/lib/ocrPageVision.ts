@@ -25,6 +25,9 @@ export interface OcrPageHit {
     source_kind?: string | null;
     ocr_used?: boolean;
     ref?: number;
+    /** Search rank (1 = best) when the citation numbers do not follow it — a short top document grounded whole is
+     *  numbered in reading order. Absent: the citation number is the rank. */
+    rank?: number;
 }
 
 export interface OcrPageRef {
@@ -194,13 +197,16 @@ export function selectRetrievedScanPages(
     const topRefs = opts.topRefs ?? retrievedTopRefs();
     const cap = opts.cap ?? (maxPages() || RETRIEVED_PAGE_CAP);
     const ranked = hits
-        .map((h, i) => ({ h, ref: typeof h.ref === "number" ? h.ref : i + 1 }))
+        .map((h, i) => {
+            const ref = typeof h.ref === "number" ? h.ref : i + 1;
+            return { h, ref, rank: typeof h.rank === "number" ? h.rank : ref };
+        })
         .filter((x) => isOcrVisionSource(x.h))
-        .sort((a, b) => a.ref - b.ref);
+        .sort((a, b) => a.rank - b.rank);
     const best = new Map<string, number>();
-    for (const { h, ref } of ranked) {
+    for (const { h, rank } of ranked) {
         const id = hitDocId(h);
-        if (id && !best.has(id)) best.set(id, ref);
+        if (id && !best.has(id)) best.set(id, rank);
     }
     const out: OcrPageRef[] = [];
     const seen = new Set<string>();

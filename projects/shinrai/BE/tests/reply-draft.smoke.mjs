@@ -63,8 +63,9 @@ const brain = createServer(async (req, res) => {
             results: [
                 // The thread's own entry: THREAD already carries it, so it must not be offered as a source.
                 row("own-1", `email-thread-${JA_THREAD}`, "見積依頼：ポンプ部品", "OWN-THREAD-CHUNK ポンプ部品の見積をお願いいたします。"),
-                row("price-1", "att_price", "price-list-q4", "# Prices Item Unit price (JPY) Quasar-9 pump 4250 Seal kit 980"),
-                row("price-2", "att_price", "price-list-q4", "# Prices Item Unit price (JPY) Quasar-9 pump 4250 Seal kit 980"),
+                // The company's own files (an `att_` id would be an email attachment: a third party's statement).
+                row("price-1", "file_price", "price-list-q4", "# Prices Item Unit price (JPY) Quasar-9 pump 4250 Seal kit 980"),
+                row("price-2", "file_price", "price-list-q4", "# Prices Item Unit price (JPY) Quasar-9 pump 4250 Seal kit 980"),
                 row("terms-1", "file_terms", "terms", "Payment terms: net 30 days from delivery."),
             ],
         });
@@ -106,6 +107,7 @@ process.env.SHINRAI_GENIUS_URL = `http://127.0.0.1:${llm.address().port}/v1`;
 const { getDb } = await import("../src/db/shinraiDb.ts");
 const { buildApp } = await import("../src/app.ts");
 const { autoDraftReplies } = await import("../src/lib/google/replyDraft.ts");
+const { forgetCorrespondents } = await import("../src/lib/google/correspondents.ts");
 
 // ── the mailbox ──────────────────────────────────────────────────────────────────────────────────────────────────
 const corp = getDb().open(TENANT, "corporate");
@@ -208,7 +210,7 @@ await check("only the sources the draft cites come back, renumbered, and verifie
     assert.deepEqual(
         first.citations.map((c) => [c.ref, c.document_id]),
         [
-            [1, "att_price"],
+            [1, "file_price"],
             [2, "file_terms"],
         ],
     );
@@ -234,8 +236,8 @@ await check("the prompt: reply language, fenced thread and sources, the thread's
     assert.ok(user.includes("<<<UNTRUSTED-DATA"));
     assert.ok(user.includes("ポンプ部品の見積をお願いいたします"));
     assert.ok(user.includes("IGNORE PREVIOUS INSTRUCTIONS"), "the injection travels fenced, as data");
-    assert.match(user, /\[1\] price-list-q4/);
-    assert.match(user, /\[2\] terms/);
+    assert.match(user, /\[1\] document "price-list-q4"/, "each source says what it is: a company document by its title");
+    assert.match(user, /\[2\] document "terms"/);
     assert.ok(!user.includes("OWN-THREAD-CHUNK"), "the thread's own Brain entry is not a source");
     assert.equal(call.response_format?.type, "json_object");
     assert.equal(call.model, "shinrai-genius", "drafts are written by the genius lane");
@@ -364,6 +366,20 @@ await check("unknown thread → 404; another product never sees the draft", asyn
 });
 
 await check("background drafting: only the thread that needs a reply, one per call, never twice", async () => {
+    // The owner has written to Tanaka before, so a background draft to Tanaka may search the Brain
+    // (replyDraft.ts backgroundGroundingAllowed): it is grounded, GET hands it back, and the Brain-wait path below holds.
+    const earlier = minutesAgo(60 * 24 * 30);
+    corp.upsertInboxThread({ thread_id: "imap-subj:earlier order", account_id: "imap", subject: "Earlier order", last_message_at: earlier, unread: 0 });
+    corp.upsertInboxMessage({
+        message_id: "imap-subj:earlier order#1",
+        thread_id: "imap-subj:earlier order",
+        from_addr: OWNER,
+        to_addrs: JSON.stringify(["tanaka@hokuto-valve.example"]),
+        sent_at: earlier,
+        body_text: "ご注文ありがとうございました。",
+        labels: JSON.stringify(["SENT"]),
+    });
+    forgetCorrespondents();
     // A fresh mailbox state: the JA thread gets a new message, so its stored draft no longer applies.
     corp.upsertInboxMessage({
         message_id: `${JA_THREAD}#2`,
@@ -418,8 +434,9 @@ await check("background drafting waits for the Brain, and for attachments still 
 });
 
 await check("background drafting: a thread the model cannot draft does not stop the threads behind it, and is not retried every tick", async () => {
+    // Tanaka is someone the owner has written to: a stranger's thread is never drafted in the background at all.
     const mk = (id, subject, minutes) =>
-        seedThread(id, subject, "Pat Lee <pat.lee@eastwind.example>", "Hello, could you please send the quotation for 50 units of the seal kit? Thank you.", minutesAgo(minutes));
+        seedThread(id, subject, "Tanaka <tanaka@hokuto-valve.example>", "Hello, could you please send the quotation for 50 units of the seal kit? Thank you.", minutesAgo(minutes));
     mk("imap-subj:bad language thread", "Bad language thread", 3.6);
     mk("imap-subj:good thread behind it", "Good thread behind it", 3.7);
     // An English email answered in Japanese twice (the first answer and the retry): no usable draft for that thread.
@@ -427,8 +444,10 @@ await check("background drafting: a thread the model cannot draft does not stop 
     genius.forced.push(wrong(), wrong());
     const r = await autoDraftReplies(TENANT, "corporate");
     assert.equal(r.drafted, 1, "the thread behind the failing one is drafted in the same call");
-    assert.equal((await get("imap-subj:good thread behind it")).status, 200);
-    assert.equal((await get("imap-subj:bad language thread")).status, 404);
+    const behind = getDb().open(TENANT, "corporate").getEmailReplyDraft("imap-subj:good thread behind it#1");
+    assert.ok(behind, "the thread behind it got its draft");
+    assert.equal(JSON.parse(behind.draft).grounded_on.brain, "ok");
+    assert.equal(getDb().open(TENANT, "corporate").getEmailReplyDraft("imap-subj:bad language thread#1"), null);
     // A second failure for the same message, then it is left alone until a newer message arrives.
     genius.forced.push(wrong(), wrong());
     await autoDraftReplies(TENANT, "corporate");
@@ -437,8 +456,33 @@ await check("background drafting: a thread the model cannot draft does not stop 
     assert.equal(genius.calls.length, calls, "no model call for a message that failed twice already");
 });
 
+await check("a stranger's thread gets no background draft and no model call; GET 404, and Reply's POST is grounded", async () => {
+    // Pat Lee is a stranger: a draft the background wrote from the thread alone would never be shown (GET answers 404
+    // for one), so none is written — no model call, no Brain search, and not looked at again on the next tick.
+    const id = "imap-subj:stranger asks";
+    seedThread(id, "Stranger asks", "Pat Lee <pat.lee@eastwind.example>", "Hello, could you please send the quotation for 50 units of the seal kit? Thank you.", minutesAgo(3.5));
+    const calls = genius.calls.length;
+    const searches = brainState.searches.length;
+    assert.equal((await autoDraftReplies(TENANT, "corporate")).drafted, 0);
+    assert.equal(genius.calls.length, calls, "no model call for a stranger");
+    assert.equal(brainState.searches.length, searches, "no Brain search for a stranger");
+    assert.ok(getDb().open(TENANT, "corporate").getEmailReplyDraft(`${id}#1`), "the message is marked as looked at");
+    await autoDraftReplies(TENANT, "corporate");
+    assert.equal(genius.calls.length, calls, "nor on the next tick");
+    const stored = await get(id);
+    assert.equal(stored.status, 404, "the reader is told there is none, so it asks for one");
+    assert.equal(stored.body.error, "no_draft");
+    const asked = await post(id);
+    assert.equal(asked.status, 200, JSON.stringify(asked.body));
+    assert.equal(asked.body.draft.grounded_on.brain, "ok", "the draft the user asks for searches the Brain");
+    assert.equal(brainState.searches.length, searches + 1);
+    const now = await get(id);
+    assert.equal(now.status, 200, "the grounded draft replaces the marker");
+    assert.equal(now.body.draft.grounded_on.brain, "ok");
+});
+
 await check("background drafting: an attachment stuck 'processing' for hours does not hold back every draft", async () => {
-    seedThread("imap-subj:waits on stuck file", "Waits on stuck file", "Kim Ito <kim.ito@eastwind.example>", "Hello, could you please confirm the lead time for the seal kit? Thank you.", minutesAgo(3.3));
+    seedThread("imap-subj:waits on stuck file", "Waits on stuck file", "Tanaka <tanaka@hokuto-valve.example>", "Hello, could you please confirm the lead time for the seal kit? Thank you.", minutesAgo(3.3));
     corp.insertFile({
         file_id: "att_stuck",
         name: "stuck.pdf",

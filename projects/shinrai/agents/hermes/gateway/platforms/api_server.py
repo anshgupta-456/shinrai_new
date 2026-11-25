@@ -1050,6 +1050,18 @@ class APIServerAdapter(BasePlatformAdapter):
                         candidate.unlink()
                 except OSError as exc:
                     logger.debug("ephemeral state.db unlink failed (%s): %s", candidate, exc)
+            # SHINRAI 2026-11-08: the session files too. A model call that fails for good writes
+            # sessions/request_dump_*.json — the whole request, the user's messages included — and it
+            # outlived the state.db wipe. An ephemeral home keeps nothing between runs. Regular files
+            # only, never through a symlinked sessions dir.
+            sessions = get_hermes_home() / "sessions"
+            if sessions.is_dir() and not sessions.is_symlink():
+                for entry in sessions.iterdir():
+                    try:
+                        if entry.is_file() and not entry.is_symlink():
+                            entry.unlink()
+                    except OSError as exc:
+                        logger.debug("ephemeral session file unlink failed (%s): %s", entry, exc)
         except Exception as exc:
             logger.debug("ephemeral SessionDB wipe failed: %s", exc)
 

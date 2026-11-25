@@ -86,13 +86,20 @@ delegation:
 # (substituted by mk-home.sh — Edu⟂Corp at the allow-list level: a corporate
 # home never lists grading/exams and vice versa). Every write tool only MINTS
 # an approval draft; landing happens solely in Core POST /agent/approve.
+#
+# NO `memory` and NO `skills`. Both write files that every LATER session in this
+# home reads as instructions — MEMORY.md / USER.md go into the system prompt
+# unfenced, a skill's description into the skills index — and neither asks for
+# approval, so one turn that read an outsider's email could plant a standing
+# instruction for the whole product. hermes ships no read-only skills toolset
+# (skill_manage comes bundled with skills_list / skill_view), so the toolset goes
+# whole. SHINRAI's own memory is fenced and namespace-scoped in Core
+# (BE/src/lib/memory.ts).
 platform_toolsets:
   api_server:
     - clarify
     - delegation
-    - memory
     - session_search
-    - skills
     - todo
     - web
     - vision
@@ -128,9 +135,12 @@ skills:
   # pinned here so a config merge can't flip it silently).
   inline_shell: false
 
+# Off together with the `memory` toolset above, and pinned here because hermes
+# defaults both to true: with them on, MEMORY.md / USER.md already on disk would
+# still be read into every session's system prompt.
 memory:
-  memory_enabled: true
-  user_profile_enabled: true
+  memory_enabled: false
+  user_profile_enabled: false
 
 web:
   backend: searxng            # the only web backend in the artifact (SEARXNG_URL gates it)

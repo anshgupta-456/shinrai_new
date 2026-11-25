@@ -2,6 +2,7 @@
  * Drawing attachment detection — deck Use case ① Step 1–2.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
+import { bareAddress } from "./google/triage.ts";
 
 const DRAWING_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".pdf"]);
 const DRAWING_MIME = new Set([
@@ -35,10 +36,13 @@ export function isDrawingAttachment(filename: string, mime: string): boolean {
     return isDrawingFilename(filename) || isDrawingMime(mime);
 }
 
-/** Infer partner/vendor folder name from From header (simple local-part or domain). */
+/**
+ * Infer partner/vendor folder name from From header (simple local-part or domain). The address is read the way the
+ * inbox reads it (triage.ts bareAddress): the display name is the sender's to choose, so `"<sales@acme.co.jp>"
+ * <x@evil.example>` files under evil-example, never under a partner it names.
+ */
 export function partnerFolderFromEmail(fromHeader: string): string {
-    const match = fromHeader.match(/<([^>]+)>/) ?? fromHeader.match(/([\w.+-]+@[\w.-]+)/);
-    const addr = (match?.[1] ?? fromHeader).trim().toLowerCase();
+    const addr = bareAddress(fromHeader);
     const domain = addr.split("@")[1] ?? addr;
     const slug = domain.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     return slug || "unknown-partner";

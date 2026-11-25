@@ -20,7 +20,9 @@
 
 import type { Product } from "../product.ts";
 import { openCredentialStore, openMirrorStore } from "../localFirst/index.ts";
+import { putBlob, readBlob } from "../blobStore.ts";
 import { getGoogleAccessToken } from "./client.ts";
+import { isPublicMailDomain } from "./correspondents.ts";
 
 export const MEET_SCOPE = "https://www.googleapis.com/auth/meetings.space.readonly";
 
@@ -33,6 +35,7 @@ export type MeetImportState =
     | "needs_permission" // connected before the Meet permission was asked for: reconnect Google
     | "api_disabled" // the Google Cloud project has not enabled the Google Meet REST API
     | "unavailable" // Google refused for another reason (an account without Meet transcripts, a network error)
+    | "personal_account" // a personal Gmail-type account: Google never transcribes its meetings (the recorder extension does)
     | "off"; // SHINRAI_MEET_IMPORT=0
 
 export interface MeetImportStatus {
@@ -123,12 +126,20 @@ export interface ImportedSegment {
     text: string;
 }
 
-/** A participant's display name; "Speaker N" (in order of first appearance) when Google gives none. */
+/**
+ * A participant's display name; "Speaker N" (in order of first appearance) when Google gives none. Only a signed-in
+ * participant's name is their account's: a guest typed theirs at the door and a phone caller's is whatever the dial-in
+ * shows, so those are marked " (guest)" / " (phone)" — a guest who types a colleague's name is never credited as that
+ * colleague, and never merged with them, in the transcript, the minutes or the Brain.
+ */
 export function participantNames(participants: readonly ParticipantResource[]): Map<string, string> {
     const out = new Map<string, string>();
     for (const p of participants) {
-        const name = (p.signedinUser?.displayName || p.anonymousUser?.displayName || p.phoneUser?.displayName || "").trim();
-        if (p.name && name) out.set(p.name, name.slice(0, 120));
+        const signedIn = (p.signedinUser?.displayName || "").trim().slice(0, 120);
+        const guest = (p.anonymousUser?.displayName || "").trim().slice(0, 120);
+        const phone = (p.phoneUser?.displayName || "").trim().slice(0, 120);
+        const name = signedIn || (guest ? `${guest} (guest)` : phone ? `${phone} (phone)` : "");
+        if (p.name && name) out.set(p.name, name);
     }
     return out;
 }
@@ -188,21 +199,37 @@ export interface CalendarCandidate {
     title: string;
     starts_at: string;
     meet_url?: string;
+    /**
+     * The Meet link is Google's own conference link of the event (hangoutLink / conferenceData), which only Google issues —
+     * not one written into the invite's text (its location or description), where anyone who sends an invite can paste
+     * any meeting's link. Unknown (absent) counts as not.
+     */
+    meet_link_from_conference?: boolean;
 }
 
 /**
  * The calendar event this conference belongs to: the same Meet code, and the closest start time within 12 hours (a
  * recurring meeting reuses its code every week). null when none matches.
+ *
+ * When more than one event in that window carries the code, only one whose link is Google's own conference link can be
+ * it: an outsider's invite with an internal meeting's Meet link pasted into it would otherwise be given that meeting's
+ * transcript (or its recording) whenever it starts closer in time. When that does not tell them apart, none is chosen —
+ * the transcript keeps its own gmeet-<code>-<day> meeting id instead of joining an event that may not be its own.
  */
 export function matchCalendarEvent(code: string, startIso: string | undefined, events: readonly CalendarCandidate[]): CalendarCandidate | null {
     if (!code) return null;
     const at = Date.parse(startIso ?? "");
-    let best: CalendarCandidate | null = null;
-    let bestGap = Number.POSITIVE_INFINITY;
+    const inWindow: { ev: CalendarCandidate; gap: number }[] = [];
     for (const ev of events) {
         if (meetingCodeOf(ev.meet_url) !== code) continue;
         const gap = Number.isFinite(at) ? Math.abs(Date.parse(ev.starts_at) - at) : 0;
-        if (gap <= 12 * 3_600_000 && gap < bestGap) {
+        if (gap <= 12 * 3_600_000) inWindow.push({ ev, gap });
+    }
+    const pool = inWindow.length > 1 ? inWindow.filter((c) => c.ev.meet_link_from_conference === true) : inWindow;
+    let best: CalendarCandidate | null = null;
+    let bestGap = Number.POSITIVE_INFINITY;
+    for (const { ev, gap } of pool) {
+        if (gap < bestGap) {
             best = ev;
             bestGap = gap;
         }
@@ -323,16 +350,112 @@ function intervalMs(state: MeetImportState | undefined): number {
     return state === "ok" || state === undefined ? 10 * 60_000 : 60 * 60_000;
 }
 
+/**
+ * The connected Google account is a personal one (gmail.com and the like): Google Meet never makes transcripts for its
+ * meetings, so there is nothing to import — those meetings are recorded by the Meet-recorder extension instead. A Workspace
+ * address (the company's own domain) is not.
+ */
+export function connectedAccountIsPersonal(tenant: string, product: Product): boolean {
+    try {
+        const email = openCredentialStore(tenant, product).getGoogleAccount()?.email ?? "";
+        const domain = email.split("@")[1] ?? "";
+        return domain !== "" && isPublicMailDomain(domain);
+    } catch {
+        return false;
+    }
+}
+
 export function meetImportStatus(tenant: string, product: Product): MeetImportStatus {
-    return (
-        statuses.get(`${tenant}:${product}`) ?? { state: process.env.SHINRAI_MEET_IMPORT === "0" ? "off" : "ok", checked_at: null, imported_total: 0, last_imported: [] }
-    );
+    const known = statuses.get(`${tenant}:${product}`);
+    if (known) return known;
+    if (process.env.SHINRAI_MEET_IMPORT === "0") return { state: "off", checked_at: null, imported_total: 0, last_imported: [] };
+    return { state: connectedAccountIsPersonal(tenant, product) ? "personal_account" : "ok", checked_at: null, imported_total: 0, last_imported: [] };
 }
 
 /** For tests. */
 export function forgetMeetImportState(): void {
     statuses.clear();
     lastRun.clear();
+}
+
+/** The mailbox's calendar events between two instants, as the importer and the recorder match them (by their Meet link). */
+export function meetCalendarCandidates(tenant: string, product: Product, fromIso: string, toIso: string): CalendarCandidate[] {
+    try {
+        return openMirrorStore(tenant, product)
+            .listCalendarEvents(fromIso, toIso)
+            .map((e) => {
+                let meet_url: string | undefined;
+                let description = "";
+                try {
+                    const meta = JSON.parse(e.meta || "{}") as { meet_url?: unknown; description?: unknown };
+                    if (typeof meta.meet_url === "string") meet_url = meta.meet_url;
+                    if (typeof meta.description === "string") description = meta.description;
+                } catch {
+                    /* no meta */
+                }
+                // The link is read from hangoutLink / conferenceData first and from the invite's text only after them
+                // (lib/google/meet.ts extractGoogleMeetUrl). A link taken from the text has its code in that text, so a code
+                // found nowhere in the location or description came from Google's conference data. One that is in the
+                // text may have come from either, and is not trusted to tell two events apart.
+                const code = meetingCodeOf(meet_url);
+                const inText = code !== "" && `${e.location ?? ""}\n${description}`.toLowerCase().includes(code);
+                return {
+                    event_id: e.event_id,
+                    title: e.title,
+                    starts_at: e.starts_at,
+                    ...(meet_url ? { meet_url, meet_link_from_conference: code !== "" && !inText } : {}),
+                };
+            });
+    } catch {
+        return [];
+    }
+}
+
+// ── transcripts the person deleted (kept so the import does not bring them back) ─────────────────────────────────────
+// A small list beside the namespace's blobs, not a row: a marker row would show up wherever transcripts are listed.
+
+const DELETED_BLOB = "meet_import_deleted";
+const DELETED_EXT = ".json";
+/** Far more than the import window (meetImportDays, at most 60 days) can hold; the oldest names go first. */
+const DELETED_MAX = 2000;
+
+function deletedNames(tenant: string, product: Product): string[] {
+    try {
+        const raw = readBlob(tenant, product, DELETED_BLOB, DELETED_EXT);
+        const parsed: unknown = raw ? JSON.parse(raw.toString("utf8")) : [];
+        return Array.isArray(parsed) ? parsed.filter((n): n is string => typeof n === "string") : [];
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * A file row was deleted (routes/files.ts): when it was an imported Google Meet transcript, remember its Google name
+ * (`conferenceRecords/…/transcripts/…`) so the import never brings it back. Any other row is ignored.
+ */
+export function rememberDeletedMeetTranscript(tenant: string, product: Product, row: { kind: string; meta: string }): void {
+    if (row.kind !== "transcript") return;
+    let transcriptName = "";
+    try {
+        const meta = JSON.parse(row.meta || "{}") as { source?: unknown; google_transcript?: unknown };
+        if (meta.source === "google_meet" && typeof meta.google_transcript === "string") transcriptName = meta.google_transcript;
+    } catch {
+        return;
+    }
+    if (!transcriptName) return;
+    try {
+        const names = deletedNames(tenant, product).filter((n) => n !== transcriptName);
+        names.push(transcriptName);
+        putBlob(tenant, product, DELETED_BLOB, DELETED_EXT, Buffer.from(JSON.stringify(names.slice(-DELETED_MAX)), "utf8"));
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[meet-import] could not remember a deleted transcript (${tenant}/${product}):`, err);
+    }
+}
+
+/** True when the person deleted this Google Meet transcript after it was imported. */
+export function meetTranscriptDeleted(tenant: string, product: Product, transcriptName: string): boolean {
+    return transcriptName !== "" && deletedNames(tenant, product).includes(transcriptName);
 }
 
 /** Where imported transcripts go (routes/meetings.ts meetTranscriptWriter: the same store a recording's transcript uses). */
@@ -359,6 +482,17 @@ export async function importMeetTranscripts(
     const prior = statuses.get(key);
     if (!opts.force && now().getTime() - (lastRun.get(key) ?? 0) < intervalMs(prior?.state)) return meetImportStatus(tenant, product);
     lastRun.set(key, now().getTime());
+    // A personal account has no Meet transcripts to read: say so instead of asking Google every ten minutes.
+    if (connectedAccountIsPersonal(tenant, product)) {
+        const status: MeetImportStatus = {
+            state: "personal_account",
+            checked_at: now().toISOString(),
+            imported_total: prior?.imported_total ?? 0,
+            last_imported: prior?.last_imported ?? [],
+        };
+        statuses.set(key, status);
+        return status;
+    }
     const result = await importMeetTranscriptsWith({
         token: async () => (await getGoogleAccessToken(tenant, product)).accessToken,
         scopes: () => {
@@ -368,23 +502,7 @@ export async function importMeetTranscripts(
                 return null;
             }
         },
-        calendarEvents: (fromIso, toIso) => {
-            try {
-                return openMirrorStore(tenant, product)
-                    .listCalendarEvents(fromIso, toIso)
-                    .map((e) => {
-                        let meet_url: string | undefined;
-                        try {
-                            meet_url = (JSON.parse(e.meta || "{}") as { meet_url?: string }).meet_url;
-                        } catch {
-                            /* no meta */
-                        }
-                        return { event_id: e.event_id, title: e.title, starts_at: e.starts_at, ...(meet_url ? { meet_url } : {}) };
-                    });
-            } catch {
-                return [];
-            }
-        },
+        calendarEvents: (fromIso, toIso) => meetCalendarCandidates(tenant, product, fromIso, toIso),
         alreadyImported: (name) => writer.alreadyImported(name),
         store: (input) => writer.store({ ...input, tenant, product }),
         now,

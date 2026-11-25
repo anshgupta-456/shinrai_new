@@ -14,6 +14,7 @@
  *   - delta via the highest-seen UID cursor (UIDVALIDITY-guarded → full resync on
  *     mailbox reset). Bounded fetch per tick (quota/latency safety).
  */
+import { createHash } from "node:crypto";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { signalsFromHeaders } from "../google/mailSignals.ts";
@@ -23,10 +24,12 @@ import { htmlToPlainText } from "../htmlText.ts";
 import { stripReplyPrefix } from "../mailSubject.ts";
 import { catchUpEmailBrainIndex } from "../google/emailBrainIndex.ts";
 import { ingestImapAttachments } from "../google/emailAttachmentIngest.ts";
-import type { ImapAccountRow } from "../../types/shinraiDb.d.ts";
+import type { ImapAccountRow, InboxMessageRow, ShinraiHandle } from "../../types/shinraiDb.d.ts";
 import { getDb } from "../../db/shinraiDb.ts";
+import { openNs } from "../nsDb.ts";
 import { openCredentialStore, openMirrorStore } from "../localFirst/index.ts";
 import { decryptSecret } from "../google/tokenStore.ts";
+import { assertMailHostAllowed } from "./mailHostGuard.ts";
 
 /** Newest messages fetched per sync tick (bounds latency + memory). */
 const MAX_FETCH = 40;
@@ -83,12 +86,80 @@ function addrList(list: { address?: string }[] | undefined): string[] {
     return (list || []).map((a) => a.address || "").filter(Boolean);
 }
 
+/** A From line as written, on one line and bounded: what the inbox list shows when it names no single sender. */
+function oneLineFrom(text: string): string {
+    return text.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, 300);
+}
+
 export { stripReplyPrefix };
 
-/** Subject-based v1 threading: replies and forwards share their original's key. */
-function threadKey(subject: string): string {
-    const norm = stripReplyPrefix(subject).toLowerCase();
-    return norm.length > 0 ? `imap-subj:${norm}` : "";
+/** Message-IDs one message may name: more than any real chain, and a bound on the lookups one message can cause. */
+const MAX_REFERENCES = 30;
+
+/**
+ * Pure: the Message-IDs a message answers, nearest first — In-Reply-To, then References from the newest end — without its own
+ * id. Threading follows these and nothing else: a subject line is the sender's to write, so "Re: <subject>" from a stranger used
+ * to land inside an internal thread (its Brain entry, its reply drafts).
+ */
+export function referencedMessageIds(parsed: { messageId?: string; inReplyTo?: string; references?: string | string[] }): string[] {
+    // mailparser hands In-Reply-To back as one string, which may name more than one id.
+    const inReplyTo = String(parsed.inReplyTo ?? "").split(/\s+/);
+    const references = [parsed.references ?? []].flat().flatMap((r) => String(r).split(/\s+/)).reverse();
+    const out: string[] = [];
+    for (const raw of [...inReplyTo, ...references]) {
+        const id = raw.trim();
+        if (id !== "" && id !== parsed.messageId && !out.includes(id)) out.push(id);
+        if (out.length >= MAX_REFERENCES) break;
+    }
+    return out;
+}
+
+/**
+ * The message the store holds under `id`, or null — read through the store's declared by-id read. The local-first catalog had
+ * none, and a lookup that answered "not held" for it let a second mail under a stored one's Message-ID rewrite it, and no reply
+ * find its parent. A store that still cannot read by id answers undefined, which the sync takes as held (fail-closed): the
+ * message is stored under a key of its own, and joins no thread.
+ */
+function storedMessage(h: Pick<ShinraiHandle, "getInboxMessage">, id: string): InboxMessageRow | null | undefined {
+    return typeof h.getInboxMessage === "function" ? h.getInboxMessage(id) : undefined;
+}
+
+/**
+ * Whether the store still keeps something about a message once stored under `id` and since forgotten (an archive or a trash in
+ * SHINRAI deletes its rows, not these): the record that its thread was forgotten (sync.ts forgetInboxThread), its cached triage,
+ * the model's opinion, a reply draft — all keyed by message id. A new mail under that id would take them over (a "not spam,
+ * urgent" verdict that skips triage and lets the Brain index it, a draft written for someone else), and with the id itself the
+ * thread key a conversation's first message gives (`imap-msg:<id>`) and the place of the parent later replies join. So the id is
+ * still held. Triage, opinions and drafts exist only for a thread's newest message; the record covers every message, the root
+ * of a thread included. Reply drafts are kept in the Core store in either mode (replyDraft.ts).
+ */
+function leftTraces(
+    h: Pick<ShinraiHandle, "isForgottenMessage" | "getEmailAiCache" | "getEmailOpinions">,
+    drafts: Pick<ShinraiHandle, "getEmailReplyDraft">,
+    id: string,
+): boolean {
+    return (
+        h.isForgottenMessage(id) ||
+        h.getEmailAiCache(id) !== null ||
+        h.getEmailOpinions([id]).size > 0 ||
+        drafts.getEmailReplyDraft(id) !== null
+    );
+}
+
+/** Pure: `stored` is this very message again (a reset mailbox hands everything back; one mail can be delivered twice). */
+export function isSameMessage(
+    stored: Pick<InboxMessageRow, "from_addr" | "sent_at" | "body_text">,
+    m: { from_addr: string; sent_at: string; body_text: string },
+): boolean {
+    return stored.from_addr === m.from_addr && stored.sent_at === m.sent_at && stored.body_text === m.body_text;
+}
+
+/**
+ * Pure: the key for a message whose Message-ID the store already holds for ANOTHER message. Made from its content, not its UID, so
+ * the same message fetched again after a mailbox reset finds its row instead of becoming a copy.
+ */
+export function collisionKey(parts: readonly string[]): string {
+    return `imap-dup:${createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 32)}`;
 }
 
 /**
@@ -102,6 +173,7 @@ export async function syncImapInboxOnce(
 ): Promise<{ mode: "bootstrap" | "delta"; messages_synced: number }> {
     const vault = openCredentialStore(tenantId, product);
     const h = openMirrorStore(tenantId, product);
+    const drafts = openNs(tenantId, product);
     const account: ImapAccountRow | null = vault.getImapAccount();
     if (!account) return { mode: "bootstrap", messages_synced: 0 };
 
@@ -128,6 +200,9 @@ export async function syncImapInboxOnce(
     let mode: "bootstrap" | "delta" = "bootstrap";
     let maxUid = 0;
 
+    // Checked again on every sync, not only at connect: a name that re-points to loopback or link-local later (DNS
+    // rebinding) must not turn the sync loop into a way to reach this machine's own ports.
+    await assertMailHostAllowed(account.imap_host, "imapHost");
     await client.connect();
     try {
         const mailbox = await client.mailboxOpen("INBOX");
@@ -172,9 +247,12 @@ export async function syncImapInboxOnce(
                 log(`${tenantId}/${product}: uid ${uid} could not be parsed — skipped (${(err as Error).message?.slice(0, 120)})`);
                 continue;
             }
-            const messageId = parsed.messageId || `imap-uid:${uidValidity}:${uid}`;
             const subject = parsed.subject || "(no subject)";
-            const fromAddr = parsed.from?.value?.[0]?.address || "";
+            // The sender is the From line's address only when it names one mailbox. A From list is the sender's to write, and
+            // its first entry may be anyone (the owner, a colleague): it never reads as one of its addresses, as on the Gmail path.
+            // Everything below that knows the sender (the stored row, the owner and spam checks, the attachments' label) uses this.
+            const fromList = parsed.from?.value ?? [];
+            const fromAddr = fromList.length === 1 ? fromList[0]?.address || "" : "";
             const to = addrList(parsed.to && "value" in parsed.to ? parsed.to.value : undefined);
             const cc = addrList(parsed.cc && "value" in parsed.cc ? parsed.cc.value : undefined);
             const sentAt = (parsed.date ?? new Date()).toISOString();
@@ -184,14 +262,45 @@ export async function syncImapInboxOnce(
             // which stored an empty body: nothing for the snippet, the triage prompts or the Brain.
             const bodyText = parsed.text || (bodyHtml ? htmlToPlainText(bodyHtml) : "");
             const snippet = bodyText.replace(/\s+/g, " ").trim().slice(0, 120);
-            const tid = threadKey(subject) || messageId;
+            // A Message-ID is the sender's to choose, and anyone who saw a message (a co-recipient, a References line) knows
+            // its id. A second arrival under an id the store holds must never rewrite the first (its sender, body, date and
+            // thread, then re-indexed), nor take over what was kept about it once it was forgotten: the same message again is
+            // skipped, any other one is stored under a key of its own — and so is any message a store cannot look up.
+            let messageId = parsed.messageId || `imap-uid:${uidValidity}:${uid}`;
+            if (parsed.messageId) {
+                const held = storedMessage(h, parsed.messageId);
+                if (held && isSameMessage(held, { from_addr: fromAddr, sent_at: sentAt, body_text: bodyText })) continue;
+                if (held !== null || leftTraces(h, drafts, parsed.messageId)) {
+                    messageId = collisionKey([parsed.messageId, fromAddr, sentAt, subject, bodyText, bodyHtml]);
+                    if (storedMessage(h, messageId)) continue; // that same message, handed back again by a reset mailbox
+                }
+            }
+            // A thread is joined only by naming a message the store holds; a new conversation is a thread of its own, under its
+            // own id — never under its subject, a key an archive frees for anyone who writes that subject next. Thread ids keep the
+            // `imap-` prefix: the inbox actions tell IMAP threads by it.
+            let tid = "";
+            for (const ref of referencedMessageIds(parsed)) {
+                const parent = storedMessage(h, ref);
+                if (parent) {
+                    tid = parent.thread_id;
+                    break;
+                }
+            }
+            const joined = tid !== "" ? h.getInboxThread(tid) : null;
+            if (tid === "") tid = messageId.startsWith("imap-") ? messageId : `imap-msg:${messageId}`;
 
             h.upsertInboxThread({
                 thread_id: tid,
                 account_id: account.address,
-                subject,
+                // A reply keeps the thread's subject: its reference let it in, but its subject line is still the sender's to write.
+                subject: joined?.subject || subject,
                 snippet,
-                participants: JSON.stringify([fromAddr, ...to].filter(Boolean)),
+                // The inbox list shows participants[0] as the sender. With no single sender, a recipient (most often the
+                // owner) must not take that place: the From line goes there as written, the way the Gmail path keeps raw
+                // From headers, so the list shows every address it names and bareAddress reads it as nobody.
+                participants: JSON.stringify(
+                    [fromAddr || oneLineFrom(parsed.from?.text ?? "") || "(unknown sender)", ...to].filter(Boolean),
+                ),
                 labels: JSON.stringify([]),
                 last_message_at: sentAt,
             });
@@ -216,8 +325,9 @@ export async function syncImapInboxOnce(
                     ),
                 ),
             });
-            // Same fire-and-forget contract as the Gmail path (sync.ts): never awaited, never throws.
-            void ingestImapAttachments(tenantId, product, messageId, parsed.attachments ?? []);
+            // Same fire-and-forget contract as the Gmail path (sync.ts): never awaited, never throws. The sender goes with them,
+            // so each document is labelled as mail from that sender, never as an unknown one's.
+            void ingestImapAttachments(tenantId, product, messageId, parsed.attachments ?? [], fromAddr);
             synced += 1;
         }
 

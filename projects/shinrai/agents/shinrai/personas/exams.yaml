@@ -11,9 +11,10 @@ display:
 # `system_message` from this file and POST /v1/runs has no per-run toolset
 # parameter, so EDITING THIS LIST CHANGES NOTHING AT RUNTIME. It is kept because
 # it records what each page agent is meant to reach; it is named `intended_` so
-# nobody mistakes it for a second boundary (D-007).
+# nobody mistakes it for a second boundary (D-007). `memory` and `skills` are not
+# on it: the home offers neither, because each writes what every later session
+# obeys (PI-7, agents/shinrai/tests/test_home_memory_skills_off.py).
 intended_toolsets:
-  - memory
   - shinrai_files
   - shinrai_files_read
   - shinrai_brain

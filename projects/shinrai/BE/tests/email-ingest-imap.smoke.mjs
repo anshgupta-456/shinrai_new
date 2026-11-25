@@ -11,7 +11,8 @@
  *   - a thread index must hold EVERY message of the thread, not just the one synced last (a re-index replaces);
  *   - "everything after my cursor" returns the newest message again when there is no new mail (RFC 3501: `n:*`
  *     always matches the highest UID), so an unguarded loop re-processes it on every tick;
- *   - a thread id derived from a subject can be longer than the Brain accepts, or hold a control character.
+ *   - a thread id derived from a Message-ID (the sender's to write) can be longer than the Brain accepts, or hold a control
+ *     character.
  *
  * NOT covered: the IMAP wire protocol (TLS, STARTTLS, LOGIN) — that is imapflow's, stubbed here.
  */
@@ -108,12 +109,14 @@ connectAccount("corporate");
 const CRLF = "\r\n";
 const wrap64 = (buf) => buf.toString("base64").match(/.{1,76}/g).join(CRLF);
 const at = (minute) => `Sat, 03 Oct 2026 ${String(9 + Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}:00 +0000`;
-const head = ({ from, subject, minute, id }) => [
+const head = ({ from, subject, minute, id, inReplyTo }) => [
     `From: ${from}`,
     `To: ${USER}`,
     `Subject: ${subject}`,
     `Date: ${at(minute)}`,
     `Message-ID: <${id}@example.com>`,
+    // A reply names the message it answers: that, not its subject, threads it (imapClient.ts referencedMessageIds).
+    ...(inReplyTo ? [`In-Reply-To: <${inReplyTo}@example.com>`, `References: <${inReplyTo}@example.com>`] : []),
     "MIME-Version: 1.0",
 ];
 const plain = (o, text) => [...head(o), "Content-Type: text/plain; charset=utf-8", "", text, ""].join(CRLF);
@@ -160,9 +163,11 @@ const filler = "Filler paragraph so the document clears the minimum attachment s
 const DOC = { name: "quasar9-warranty-terms.md", bytes: Buffer.from(`# Warranty\n\nIMAP-DOC-MARKER: 18 month warranty.\n\n${filler}`, "utf8") };
 const LOGO = Buffer.alloc(40_000, 1); // above the image-size gate: only the inline/related rule can skip it
 
-const QUASAR = "imap-subj:quasar-9 warranty terms"; // threadKey("Quasar-9 warranty terms")
+// A new conversation is a thread of its own, under its first message's id; a reply joins it by naming a message in it.
+const threadOf = (id) => `imap-msg:<${id}@example.com>`;
+const QUASAR = threadOf("m1");
 const QUASAR_DOC = `email-thread-${QUASAR}`;
-const LUNCH_DOC = "email-thread-imap-subj:lunch on friday";
+const LUNCH_DOC = `email-thread-${threadOf("m3")}`;
 
 // ── helpers ──────────────────────────────────────────────────────────────────────────────────────
 const store = () => openMirrorStore(TENANT, "corporate");
@@ -198,13 +203,13 @@ await check("bootstrap: three messages become two threads, and the thread index 
             DOC,
         ),
     );
-    stub.addMessage(plain({ from: "Sato <sato@example.co.jp>", subject: "Re: Quasar-9 warranty terms", minute: 5, id: "m2" }, "REPLY-MARKER: confirmed, renewal on 15 November."));
+    stub.addMessage(plain({ from: "Sato <sato@example.co.jp>", subject: "Re: Quasar-9 warranty terms", minute: 5, id: "m2", inReplyTo: "m1" }, "REPLY-MARKER: confirmed, renewal on 15 November."));
     stub.addMessage(plain({ from: "Ito <ito@example.co.jp>", subject: "Lunch on Friday", minute: 10, id: "m3" }, "LUNCH-MARKER: noon on Friday?"));
 
     const r = await syncImapInboxOnce(TENANT, "corporate");
     assert.equal(r.mode, "bootstrap");
     assert.equal(r.messages_synced, 3);
-    assert.equal(store().listInboxThreads().length, 2, "subject threading: m1 and m2 are one thread");
+    assert.equal(store().listInboxThreads().length, 2, "threading by reference: m2 answers m1, so they are one thread");
     assert.equal(store().listThreadMessages(QUASAR).length, 2);
 
     await until(() => brainState.has(QUASAR_DOC) && brainState.has(LUNCH_DOC), "both threads reach the Brain");
@@ -224,6 +229,10 @@ await check("bootstrap: the document attachment is ingested once; the inline log
     await settle(500);
     assert.deepEqual(sidecarCalls.map((c) => c.filename), [DOC.name], "exactly one document, and not logo.png");
     assert.ok(sidecarCalls[0].text.includes("IMAP-DOC-MARKER"), "the real attachment bytes must reach the parser");
+    // The Assistant is told who sent an attachment when it retrieves it: the file row names the sender, never an unknown one.
+    const filed = store().listFiles().find((f) => f.name === DOC.name);
+    assert.ok(filed, "the attachment is a file");
+    assert.equal(JSON.parse(filed.meta || "{}").origin_from, "tanaka@example.co.jp", `origin: ${filed.meta}`);
 });
 
 await check("the cursor is stored, and the next tick asks only for what is after it", async () => {
@@ -246,7 +255,7 @@ await check("delta with no new mail: the newest message the server hands back ag
 });
 
 await check("delta with a new reply: the thread index now holds all three messages, and the other thread is left alone", async () => {
-    stub.addMessage(plain({ from: "Sato <sato@example.co.jp>", subject: "Re: Re: Quasar-9 warranty terms", minute: 20, id: "m4" }, "SECOND-REPLY-MARKER: legal signed it."));
+    stub.addMessage(plain({ from: "Sato <sato@example.co.jp>", subject: "Re: Re: Quasar-9 warranty terms", minute: 20, id: "m4", inReplyTo: "m2" }, "SECOND-REPLY-MARKER: legal signed it."));
     const lunchBefore = attempts(LUNCH_DOC);
     const r = await syncImapInboxOnce(TENANT, "corporate");
     assert.equal(r.mode, "delta");
@@ -260,17 +269,19 @@ await check("delta with a new reply: the thread index now holds all three messag
     assert.equal(attempts(LUNCH_DOC), lunchBefore, "a thread with no new message must not be re-indexed");
 });
 
-await check("a very long subject cannot make a thread unindexable (the Brain refuses ids over 256 characters)", async () => {
+await check("a very long Message-ID cannot make a thread unindexable (the Brain refuses ids over 256 characters)", async () => {
     const subject = `Annual maintenance schedule ${"for the northern warehouse ".repeat(12)}`.trim();
     assert.ok(subject.length > 300);
-    stub.addMessage(plain({ from: "Ops <ops@example.co.jp>", subject, minute: 30, id: "m5" }, "LONGSUBJECT-MARKER: inspection in March."));
+    stub.addMessage(plain({ from: "Ops <ops@example.co.jp>", subject, minute: 30, id: `m5-${"x".repeat(300)}` }, "LONGSUBJECT-MARKER: inspection in March."));
     await syncImapInboxOnce(TENANT, "corporate");
-    await until(() => [...brainState.values()].some((p) => p.chunks.some((c) => c.content.includes("LONGSUBJECT-MARKER"))), "the long-subject thread reaches the Brain");
+    const long = store().listInboxThreads().find((t) => t.subject.startsWith("Annual maintenance"));
+    assert.ok(long && long.thread_id.length > 256, `precondition: a thread id over the Brain's limit, got ${long?.thread_id.length}`);
+    await until(() => [...brainState.values()].some((p) => p.chunks.some((c) => c.content.includes("LONGSUBJECT-MARKER"))), "the long-id thread reaches the Brain");
     assert.equal(brainAttempts.filter((a) => a.status === 422).length, 0, "no index call may be refused by the Brain's document-id guard");
 });
 
-await check("a control character in the subject cannot make a thread unindexable either", async () => {
-    stub.addMessage(plain({ from: "Ops <ops@example.co.jp>", subject: "Tabbed\tsubject\u0007bell", minute: 35, id: "m6" }, "CONTROLCHAR-MARKER: see attached."));
+await check("a control character in the Message-ID cannot make a thread unindexable either", async () => {
+    stub.addMessage(plain({ from: "Ops <ops@example.co.jp>", subject: "Tabbed\tsubject\u0007bell", minute: 35, id: "m6\tid\u0007bell" }, "CONTROLCHAR-MARKER: see attached."));
     await syncImapInboxOnce(TENANT, "corporate");
     // Precondition: the parser really did hand us a thread id with a control character in it. If it ever
     // sanitises them away, this check would pass for the wrong reason, so it must say so.
@@ -289,8 +300,8 @@ await check("html-only mail: the Brain gets the text, never the markup", async (
         ),
     );
     await syncImapInboxOnce(TENANT, "corporate");
-    await until(() => docText("email-thread-imap-subj:your itinerary").includes("HTML-MARKER"), "the thread reaches the Brain");
-    const text = docText("email-thread-imap-subj:your itinerary");
+    await until(() => docText(`email-thread-${threadOf("m7")}`).includes("HTML-MARKER"), "the thread reaches the Brain");
+    const text = docText(`email-thread-${threadOf("m7")}`);
     assert.ok(text.includes("flight NH 205 at 09:40"));
     for (const markup of ["<style", "<div", "<b>", "font-family"]) assert.ok(!text.includes(markup), `markup leaked into the Brain: ${markup}`);
 });
@@ -321,7 +332,7 @@ await check("UIDVALIDITY change (a reset mailbox): a full resync, no error, and 
     const state = JSON.parse(openCredentialStore(TENANT, "corporate").getImapAccount().sync_state);
     assert.equal(state.uid_validity, 2);
     assert.equal(state.last_uid, 1);
-    await until(() => docText("email-thread-imap-subj:fresh start").includes("FRESH-MARKER"), "the new thread reaches the Brain");
+    await until(() => docText(`email-thread-${threadOf("m8")}`).includes("FRESH-MARKER"), "the new thread reaches the Brain");
 });
 
 await check("auth failure: the sync fails loudly and leaves the cursor and the inbox untouched", async () => {
@@ -343,13 +354,13 @@ await check("kill switch: SHINRAI_EMAIL_INGEST=0 stops indexing from the IMAP lo
         await syncImapInboxOnce(TENANT, "corporate");
         await settle(800);
         assert.equal(brainAttempts.length, marker, "nothing may be indexed while the switch is off");
-        assert.ok(store().listInboxThreads().some((t) => t.thread_id === "imap-subj:while switched off"), "sync itself must still run");
+        assert.ok(store().listInboxThreads().some((t) => t.thread_id === threadOf("m9")), "sync itself must still run");
     } finally {
         delete process.env.SHINRAI_EMAIL_INGEST;
     }
     stub.addMessage(plain({ from: "X <x@example.co.jp>", subject: "After it is lifted", minute: 58, id: "m10" }, "ON-MARKER: indexed again."));
     await syncImapInboxOnce(TENANT, "corporate");
-    await until(() => docText("email-thread-imap-subj:after it is lifted").includes("ON-MARKER"), "new mail is indexed once the switch is lifted");
+    await until(() => docText(`email-thread-${threadOf("m10")}`).includes("ON-MARKER"), "new mail is indexed once the switch is lifted");
 });
 
 await check("one unreadable message is skipped; the mail after it is still synced and the cursor passes it", async () => {
@@ -359,7 +370,7 @@ await check("one unreadable message is skipped; the mail after it is still synce
     stub.addMessage(plain({ from: "B <b@example.co.jp>", subject: "After the bad one", minute: 61, id: "p2" }, "AFTER-MARKER"));
     const r = await syncImapInboxOnce(TENANT, "corporate");
     assert.equal(r.messages_synced, 2, "the two readable messages are stored");
-    assert.ok(store().listInboxThreads().some((t) => t.thread_id === "imap-subj:after the bad one"));
+    assert.ok(store().listInboxThreads().some((t) => t.thread_id === threadOf("p2")));
     const last = JSON.parse(openCredentialStore(TENANT, "corporate").getImapAccount().sync_state).last_uid;
     assert.equal(last, before + 3);
     assert.ok(last > badUid, "the cursor is past the unreadable message, so it is not fetched forever");

@@ -9,7 +9,7 @@ import { openCredentialStore, openMirrorStore, type MirrorStore } from "../lib/l
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
-import { upsertThreadDetail } from "../lib/google/sync.ts";
+import { forgetInboxThread, upsertThreadDetail } from "../lib/google/sync.ts";
 import {
     overviewFromCache,
     overviewMatchesLocale,
@@ -22,7 +22,7 @@ import {
 import { classifyThread } from "../lib/google/smartInbox.ts";
 import { knownCorrespondents } from "../lib/google/correspondents.ts";
 import { aiOpinionsFor } from "../lib/google/aiOpinion.ts";
-import { classifyInbox } from "../lib/google/smartCache.ts";
+import { classifyInboxAsync, WHOLE_INBOX } from "../lib/google/smartCache.ts";
 import { createFailureMemo, needsLiveFetch, storedAttachments } from "../lib/google/threadLive.ts";
 import { buildBriefing } from "../lib/google/briefing.ts";
 import { summarizeConversation } from "../lib/google/conversation.ts";
@@ -88,13 +88,13 @@ export function inboxRouter(): Router {
 
     // P9·4 task 2 switchover: the synced store is the FIRST read source for inbox
     // only — sent/drafts/trash always proxy Gmail live (sync poller is INBOX-only).
-    function storeThreads(
+    async function storeThreads(
         req: Request,
         res: Response,
         max: number,
         folder: gmail.GmailFolder,
         offset = 0,
-    ): boolean {
+    ): Promise<boolean> {
         if (folder !== "inbox") return false;
         const product = productOf(req, res);
         if (product === null) return true; // response already sent
@@ -109,7 +109,7 @@ export function inboxRouter(): Router {
         // list can carry them on every render instead of a second round trip. The same function (and cache) classifies for the
         // header counts and the briefing, so the three always agree and an unchanged thread costs nothing to answer.
         const myAddress = mailboxAddress(h);
-        const view = classifyInbox(h, { ns: `${tenantOf(res)}:${product}`, threads: rows, myAddress, nowIso: new Date().toISOString() });
+        const view = await classifyInboxAsync(h, { ns: `${tenantOf(res)}:${product}`, threads: rows, myAddress, nowIso: new Date().toISOString() });
         const latestByThread = view.latestByThread;
         const caches = view.aiCaches;
         res.setHeader("Cache-Control", "no-store");
@@ -212,7 +212,7 @@ export function inboxRouter(): Router {
     /** Most threads one list/triage request may return from the synced store (a backfilled 90 days is hundreds). */
     const INBOX_LIST_MAX = 1000;
     /** Threads the header counts look at: the whole synced inbox, newest first, up to this many (a backfill is hundreds). */
-    const INBOX_TRIAGE_MAX = Number(process.env.SHINRAI_INBOX_TRIAGE_MAX) || 5000;
+    const INBOX_TRIAGE_MAX = Number(process.env.SHINRAI_INBOX_TRIAGE_MAX) || WHOLE_INBOX;
 
     router.get("/inbox/threads", requireAuth, async (req, res) => {
         const max = Math.min(Number(req.query.limit) || 50, INBOX_LIST_MAX);
@@ -227,7 +227,7 @@ export function inboxRouter(): Router {
         }
         // The local-store lane has no label index — labels are a Gmail-lane feature.
         const offset = Math.max(0, Math.floor(Number(req.query.offset)) || 0);
-        if (!label && storeThreads(req, res, max, folder, offset)) return;
+        if (!label && (await storeThreads(req, res, max, folder, offset))) return;
         const tok = await access(req, res);
         if (!tok) return;
         try {
@@ -270,7 +270,7 @@ export function inboxRouter(): Router {
             const buckets: Record<string, TriageBucket> = {};
             // Every synced thread, not one page's worth: the header counts are about the whole inbox.
             const allThreads = h.listInboxThreads(INBOX_TRIAGE_MAX);
-            const view = classifyInbox(h, { ns: `${tenantOf(res)}:${product}`, threads: allThreads, myAddress: me, nowIso });
+            const view = await classifyInboxAsync(h, { ns: `${tenantOf(res)}:${product}`, threads: allThreads, myAddress: me, nowIso });
             for (const t of allThreads) {
                 // The store holds the bodies, so use the classifier the rail uses — a Japanese request that is
                 // already read is still Needs Reply in both places.
@@ -465,11 +465,11 @@ export function inboxRouter(): Router {
      * briefing is about what we have already ingested and classified; going live
      * would make the cheapest surface in the product the slowest.
      */
-    router.get("/inbox/briefing", requireAuth, (req, res) => {
+    router.get("/inbox/briefing", requireAuth, async (req, res) => {
         const product = productOf(req, res);
         if (!product) return;
         try {
-            const briefing = buildBriefing(tenantOf(res), product, {
+            const briefing = await buildBriefing(tenantOf(res), product, {
                 locale: req.query.locale ?? req.query.lang,
                 limit: Number(req.query.limit) || INBOX_TRIAGE_MAX,
                 ...(req.query.follow_up_days !== undefined
@@ -646,7 +646,9 @@ export function inboxRouter(): Router {
             const detail = await gmail.getThread(tok.accessToken, threadId);
             upsertThreadDetail(h, detail, { tenantId: tenant, product });
             res.setHeader("Cache-Control", "no-store");
-            res.json({ thread: detail });
+            // An inbox thread is in the store now: shown from there, as every later open is — without what Gmail put in Spam or
+            // Trash. A thread the inbox does not hold (opened from Sent or Trash) is shown as Gmail gave it.
+            res.json({ thread: buildStoreThread(req, res, threadId) ?? detail });
         } catch (err) {
             upstream502(res, "getThread", err);
         }
@@ -660,7 +662,7 @@ export function inboxRouter(): Router {
         res: Response,
         threadId: string,
         mutate: (tok: string) => Promise<void>,
-        storePatch?: (h: MirrorStore) => void,
+        storePatch?: (h: MirrorStore, ns: { tenantId: string; product: NonNullable<ReturnType<typeof productOf>> }) => void,
     ): Promise<void> {
         const product = productOf(req, res);
         if (product === null) return;
@@ -669,7 +671,7 @@ export function inboxRouter(): Router {
             // read / unread / archive / trash used to demand a Gmail token and answered 502 google_not_connected for every IMAP
             // thread. The local mirror is the source of truth for the inbox view; apply the change there.
             try {
-                if (storePatch) storePatch(openMirrorStore(tenant, product));
+                if (storePatch) storePatch(openMirrorStore(tenant, product), { tenantId: tenant, product });
                 res.setHeader("Cache-Control", "no-store");
                 res.json({ ok: true });
             } catch (err) {
@@ -684,7 +686,7 @@ export function inboxRouter(): Router {
         try {
             await mutate(tok.accessToken);
             const h = openMirrorStore(tenant, product);
-            if (storePatch) storePatch(h);
+            if (storePatch) storePatch(h, { tenantId: tenant, product });
             res.setHeader("Cache-Control", "no-store");
             res.json({ ok: true });
         } catch (err) {
@@ -692,17 +694,18 @@ export function inboxRouter(): Router {
         }
     }
 
+    // Archived or trashed: out of the inbox AND out of the Brain, as the sync does when Gmail reports the same change.
     router.post("/inbox/threads/:id/archive", requireAuth, async (req, res) => {
         const threadId = req.params.id;
-        await mutateThread(req, res, threadId, (tok) => gmail.archiveThread(tok, threadId), (h) => {
-            h.deleteInboxThread(threadId);
+        await mutateThread(req, res, threadId, (tok) => gmail.archiveThread(tok, threadId), (h, ns) => {
+            forgetInboxThread(h, threadId, ns);
         });
     });
 
     router.post("/inbox/threads/:id/trash", requireAuth, async (req, res) => {
         const threadId = req.params.id;
-        await mutateThread(req, res, threadId, (tok) => gmail.trashThread(tok, threadId), (h) => {
-            h.deleteInboxThread(threadId);
+        await mutateThread(req, res, threadId, (tok) => gmail.trashThread(tok, threadId), (h, ns) => {
+            forgetInboxThread(h, threadId, ns);
         });
     });
 
@@ -733,7 +736,9 @@ export function inboxRouter(): Router {
         res.setHeader("Cache-Control", "no-store");
         try {
             const draft = getStoredReplyDraft(tenantOf(res), product, req.params.id);
-            if (draft === null) {
+            // A background draft to a stranger was written from the thread alone (`withheld`): it is not the draft the user
+            // asks for. "None stored" makes the reader POST, which writes one grounded in the Brain.
+            if (draft === null || draft.grounded_on?.brain === "withheld") {
                 res.status(404).json({ error: "no_draft" });
                 return;
             }

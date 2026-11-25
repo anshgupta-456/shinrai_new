@@ -596,7 +596,9 @@ test("runChatTurn drops empty/falsy instruction parts (filter(Boolean))", async 
         streamChunks: [dataLine({ event: "run.completed", output: "ok" })],
     });
     const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/runs"));
-    assert.equal(submit!.body.instructions, "You are the orchestrator.");
+    // The persona, then the line naming the product (productContext.ts, always present) — and no empty parts.
+    const { productContext } = await import("../../src/lib/productContext.ts");
+    assert.equal(submit!.body.instructions, `You are the orchestrator.\n${productContext("corporate")}`);
 });
 
 test("runChatTurn emits agent_sources right after run_started when grounding has citations", async () => {

@@ -10,7 +10,7 @@
  * - bootstrap = metadata listing + bodies for the newest few threads only.
  * Fail-soft per namespace: one tenant's quota burn never stops another's sync.
  */
-import { listAllGoogleAccountNamespaces, listAllImapAccountNamespaces } from "../nsDb.ts";
+import { listAllGoogleAccountNamespaces, listAllImapAccountNamespaces, openNs } from "../nsDb.ts";
 import { openCredentialStore, openMirrorStore } from "../localFirst/index.ts";
 import type { Product } from "../product.ts";
 import { agentParallelism, runBounded } from "../agentParallelism.ts";
@@ -20,7 +20,8 @@ import * as gcal from "./calendar.ts";
 import { triageInboxOnce } from "./triage.ts";
 import { syncImapInboxOnce } from "../imap/imapClient.ts";
 import { mergeDrawingLabel, scanThreadForDrawings } from "../drawingEmailHook.ts";
-import { catchUpEmailBrainIndex } from "./emailBrainIndex.ts";
+import { catchUpEmailBrainIndex, emailThreadDocumentId } from "./emailBrainIndex.ts";
+import { brainBaseUrl, deleteDocument, deleteDocumentConfirmed } from "../gbrainClient.ts";
 import { autoDraftReplies } from "./replyDraft.ts";
 import { ingestGmailAttachments } from "./emailAttachmentIngest.ts";
 import { opineNeedsReply } from "./aiOpinion.ts";
@@ -34,7 +35,17 @@ import { createInFlightGuard, createLimiter, DeadlineExceeded, withDeadline } fr
 import type { ShinraiHandle } from "../../types/shinraiDb.d.ts";
 
 /** Subset used by Gmail thread persist (Core Handle or local-first catalog). */
-export type InboxWriteHandle = Pick<ShinraiHandle, "upsertInboxThread" | "upsertInboxMessage">;
+export type InboxWriteHandle = Pick<
+    ShinraiHandle,
+    | "tenantId"
+    | "product"
+    | "upsertInboxThread"
+    | "upsertInboxMessage"
+    | "getInboxThread"
+    | "deleteInboxThread"
+    | "listThreadMessagesLite"
+    | "rememberForgottenMessages"
+>;
 
 const ACCOUNT_ID = "google-primary";
 const CAL_ID = "google-primary";
@@ -81,27 +92,135 @@ function toJson(v: unknown): string {
     return JSON.stringify(v ?? []);
 }
 
-/** Persist a full Gmail thread (text + HTML bodies) into the ns store. */
+/**
+ * Pure: the messages of a full Gmail thread that belong in the inbox store — none in Spam or Trash — or [] when the thread is not
+ * the inbox's: no INBOX message is left (archived, trashed, or nothing but spam), and it is not a conversation only the owner has
+ * written in so far. That one (sent, no answer yet) is what Waiting On and the follow-up nudge are for, and an outsider cannot
+ * make one: Gmail itself sets SENT and DRAFT. The history names every changed thread whatever the change, so this is what keeps a
+ * spam delivery or a trashed thread out of the Inbox, the Brain and Files (an outsider's spam must not reach the Brain).
+ */
+export function inboxMessagesOf<M extends Pick<gmail.InboxMessage, "label_ids">>(detail: { messages: M[] }): M[] {
+    const kept = detail.messages.filter((m) => !gmail.inSpamOrTrash(m));
+    const has = (m: M, label: string) => (m.label_ids ?? []).includes(label);
+    const ownerOnly = kept.some((m) => has(m, "SENT")) && kept.every((m) => has(m, "SENT") || has(m, "DRAFT"));
+    return kept.some((m) => has(m, "INBOX")) || ownerOnly ? kept : [];
+}
+
+/** Forgotten threads' Brain deletes retried per mailbox per tick (retryBrainForgets). */
+const FORGET_RETRY_BATCH = 25;
+
+/** How long a forgotten thread's Brain document waits for its next delete after `tries` failed ones: a minute, doubling, at most an hour. */
+export function forgetRetryDelayMs(tries: number): number {
+    return Math.min(60, 2 ** Math.min(Math.max(0, tries), 6)) * 60_000;
+}
+
+/** Delete one forgotten thread's Brain document: its tombstone is cleared once the Brain confirms, else the try is counted. Never throws. */
+async function confirmForget(
+    store: Pick<ShinraiHandle, "clearBrainForget" | "noteBrainForgetFailed">,
+    ns: { tenantId: string; product: Product },
+    documentId: string,
+    tries: number,
+): Promise<boolean> {
+    const gone = await deleteDocumentConfirmed(ns.tenantId, ns.product, documentId);
+    try {
+        if (gone) store.clearBrainForget(documentId);
+        else store.noteBrainForgetFailed(documentId, new Date(Date.now() + forgetRetryDelayMs(tries + 1)).toISOString());
+    } catch (err) {
+        log(`${ns.tenantId}/${ns.product}: Brain forget not recorded (isolated): ${(err as Error).message?.slice(0, 200)}`);
+    }
+    return gone;
+}
+
+/**
+ * Forget a thread the inbox no longer holds: its rows and its Brain mark (deleteInboxThread), and its Brain document, so neither
+ * the Inbox nor the Assistant serves it again. The documents its attachments became stay in Files. A thread the store does not
+ * hold costs nothing (the history also names spam that was never stored). The rows and the mark were all that remembered the
+ * document, so a delete the Brain missed (down, refusing) left it retrievable and citable for good: a tombstone is written before
+ * they go, and cleared only when the Brain confirms; until then the sync poller tries again (retryBrainForgets).
+ *
+ * IMAP mail is keyed by its Message-ID, which the sender chooses and every co-recipient knows. Its ids are remembered first: a new
+ * mail under one of them would otherwise take the forgotten message's key and thread id, and later real replies would join it
+ * (imapClient.ts). Gmail's ids are Gmail's own, so a Gmail thread (the account the Gmail sync writes) needs no record.
+ */
+export function forgetInboxThread(
+    h: Pick<ShinraiHandle, "getInboxThread" | "deleteInboxThread" | "listThreadMessagesLite" | "rememberForgottenMessages">,
+    threadId: string,
+    ns: { tenantId: string; product: Product },
+): void {
+    const thread = h.getInboxThread(threadId);
+    if (thread === null) return;
+    if (thread.account_id !== ACCOUNT_ID || threadId.startsWith("imap-")) {
+        // Keys the sync made itself (imap-uid:, imap-dup:) are never a sender's Message-ID: mailparser hands those back in <>.
+        h.rememberForgottenMessages(h.listThreadMessagesLite(threadId).map((m) => m.message_id).filter((id) => !id.startsWith("imap-")));
+    }
+    const documentId = emailThreadDocumentId(threadId);
+    // No GBrain to confirm with: grounding is off, or local-first, where deleteDocument is the laptop's own index.
+    const brain = brainBaseUrl(ns.product) === null ? null : openNs(ns.tenantId, ns.product);
+    brain?.queueBrainForget(threadId, documentId, new Date(Date.now() + forgetRetryDelayMs(0)).toISOString());
+    h.deleteInboxThread(threadId);
+    if (brain === null) deleteDocument(ns.tenantId, ns.product, documentId);
+    else void confirmForget(brain, ns, documentId, 0);
+}
+
+/**
+ * Delete again the Brain documents of forgotten threads that the Brain has not confirmed gone (forgetInboxThread's tombstones),
+ * the longest-waiting first, a few per tick. Stops at the first one not confirmed: the Brain is away, and the rest wait for their
+ * own next try. Returns how many were confirmed; never throws.
+ */
+export async function retryBrainForgets(tenantId: string, product: Product, now: number = Date.now()): Promise<number> {
+    if (brainBaseUrl(product) === null) return 0;
+    let done = 0;
+    try {
+        const store = openNs(tenantId, product);
+        for (const t of store.listBrainForgetsDue(new Date(now).toISOString(), FORGET_RETRY_BATCH)) {
+            if (!(await confirmForget(store, { tenantId, product }, t.document_id, t.tries))) break;
+            done += 1;
+        }
+    } catch (err) {
+        log(`${tenantId}/${product}: Brain forget retry failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
+    }
+    return done;
+}
+
+/** The tick's Brain step: first what forgotten threads left behind, then the threads still to index. Never throws. */
+export async function catchUpBrain(tenantId: string, product: Product): Promise<void> {
+    await retryBrainForgets(tenantId, product);
+    await catchUpEmailBrainIndex(tenantId, product);
+}
+
+/** Persist a full Gmail thread (text + HTML bodies) into the ns store — only its inbox messages (inboxMessagesOf). */
 export function upsertThreadDetail(
     h: InboxWriteHandle,
     detail: gmail.InboxThreadDetail,
     ctx?: { tenantId: string; product: Product; accessToken?: string },
 ): void {
-    const msgs = detail.messages;
+    const msgs = inboxMessagesOf(detail);
+    if (msgs.length === 0) {
+        // Its Brain document goes too, ctx or not: the store's own namespace is the thread's.
+        forgetInboxThread(h, detail.thread_id, ctx ?? { tenantId: h.tenantId, product: h.product });
+        return;
+    }
+    // A stored message that has left (moved to Spam or Trash after it was stored): write the thread again without it. Clearing
+    // the rows clears the Brain mark too, so the catch-up re-indexes the thread and that message's text leaves the Brain.
+    const keep = new Set(msgs.map((m) => m.message_id));
+    if (h.listThreadMessagesLite(detail.thread_id).some((m) => !keep.has(m.message_id))) h.deleteInboxThread(detail.thread_id);
+    const inbox = { ...detail, messages: msgs };
     const last = msgs.at(-1);
-    const drawingHint = ctx?.product === "factory" ? scanThreadForDrawings(detail) : null;
+    const drawingHint = ctx?.product === "factory" ? scanThreadForDrawings(inbox) : null;
+    // The newest kept message's labels: the thread's newest message may be the spam one that was left out.
+    const threadLabels = last?.label_ids ?? detail.label_ids;
     const labels =
         ctx?.product === "factory"
-            ? mergeDrawingLabel(detail.label_ids, drawingHint !== null)
-            : detail.label_ids;
+            ? mergeDrawingLabel(threadLabels, drawingHint !== null)
+            : threadLabels;
     h.upsertInboxThread({
         thread_id: detail.thread_id,
         account_id: ACCOUNT_ID,
-        subject: detail.subject || msgs[0]?.subject || "(no subject)",
+        subject: msgs[0]?.subject || detail.subject || "(no subject)",
         snippet: (last?.body_text ?? "").slice(0, 200),
         participants: toJson([...new Set(msgs.map((m) => m.from).filter(Boolean))]),
         labels: toJson(labels),
-        unread: detail.unread ? 1 : 0,
+        unread: msgs.some((m) => m.label_ids?.includes("UNREAD")) ? 1 : 0,
         message_count: msgs.length,
         last_message_at: last?.date ?? new Date(0).toISOString(),
     });
@@ -126,6 +245,8 @@ export function upsertThreadDetail(
             attachments: JSON.stringify(m.attachments ?? []),
             // ...and the headers that say whether a machine sent it ('{}' for a person's mail: known, nothing found).
             headers: JSON.stringify(m.signals ?? {}),
+            // The message's own labels: SENT is what says the owner wrote it (correspondents.ts), not the From line.
+            labels: toJson(m.label_ids ?? []),
         });
     }
     // Fire-and-forget: this thread is now pending for the Brain (its newest message moved), and the catch-up
@@ -137,7 +258,7 @@ export function upsertThreadDetail(
         // Attachments only when the caller holds a token (the sync poller does): each one is a
         // Gmail API call, and this thread is already inside the poller's capped full-fetch set.
         if (ctx.accessToken) {
-            void ingestGmailAttachments(ctx.tenantId, ctx.product, ctx.accessToken, detail);
+            void ingestGmailAttachments(ctx.tenantId, ctx.product, ctx.accessToken, inbox);
         }
     }
 }
@@ -157,6 +278,7 @@ export async function syncInboxOnce(
                 history_id?: string;
                 pending_thread_ids?: string[];
                 backfill?: BackfillState;
+                left_mail_sweep?: LeftMailSweepState;
             };
         } catch {
             return {};
@@ -230,9 +352,11 @@ export async function syncInboxOnce(
             detail = await withRateLimitRetry(() => gmail.getThread(token, tid));
         } catch (err) {
             // A thread deleted for good is still named by the history; it has nothing to sync, and it must not stop
-            // every other thread (and the cursor) behind it.
+            // every other thread (and the cursor) behind it. What the store holds of it goes (Gmail empties Spam and Trash
+            // after 30 days): it is out of the inbox and the Brain, as an archived thread is.
             if ((err as { status?: number }).status === 404) {
-                log(`${tenantId}/${product}: thread ${tid} is gone (404) — skipped`);
+                forgetInboxThread(h, tid, { tenantId, product });
+                log(`${tenantId}/${product}: thread ${tid} is gone (404) — forgotten`);
                 processed += 1;
                 continue;
             }
@@ -262,6 +386,9 @@ export async function syncInboxOnce(
             // The older-mail walk lives in the same JSON: dropping it here would restart it every tick. After a gap that
             // lost the cursor (or overflowed the queue) it IS restarted, on purpose.
             ...(state.backfill && !restartBackfill ? { backfill: state.backfill } : {}),
+            // The one-time pass over mail stored before Spam, Trash and archived threads were kept out (sweepLeftMailOnce): kept
+            // whatever happened to the cursor, or it would start again every tick.
+            ...(state.left_mail_sweep ? { left_mail_sweep: state.left_mail_sweep } : {}),
             synced_at: new Date().toISOString(),
         }),
     });
@@ -307,7 +434,10 @@ export async function backfillInboxOnce(
                     upsertThreadDetail(h, detail, { tenantId, product, accessToken: token });
                     return "stored";
                 } catch (err) {
-                    if ((err as { status?: number }).status === 404) return "gone";
+                    if ((err as { status?: number }).status === 404) {
+                        forgetInboxThread(h, id, { tenantId, product }); // deleted for good: nothing of it stays
+                        return "gone";
+                    }
                     throw err;
                 }
             },
@@ -379,6 +509,134 @@ export async function backfillSignalsOnce(
     if (done > 0) forgetClassifications(`${tenantId}:${product}`);
     if (firstError && done === 0) throw firstError;
     return `headers +${done}${firstError ? ` · stopped: ${firstError.message.slice(0, 200)}` : ""}`;
+}
+
+/** How far the one-time pass over mail stored before Spam, Trash and archived threads were kept out has got (sync_state). */
+interface LeftMailSweepState {
+    /** The last thread looked at: the pass walks the stored threads in thread-id order. */
+    after?: string;
+    done?: boolean;
+}
+
+/** Stored threads the left-mail pass looks at per tick (sweepLeftMailOnce). Most need no Gmail call. */
+const LEFT_MAIL_SCAN = 200;
+
+/**
+ * Pure: what a stored Gmail thread's messages' stored labels (each message's `labels` JSON) say, by inboxMessagesOf's rule:
+ * "keep" (all of it is the inbox's), "forget" (none of it is), or "fetch" when only Gmail can tell — a message stored before
+ * message labels were kept ('[]', which is also how a message with no label at all is stored, so it is never read either way),
+ * or a thread only some of which has left, whose rest is written again from Gmail's answer.
+ */
+export function storedThreadVerdict(messageLabels: readonly string[]): "keep" | "forget" | "fetch" {
+    const msgs: Array<{ label_ids: string[] }> = [];
+    for (const raw of messageLabels) {
+        let labels: unknown;
+        try {
+            labels = JSON.parse(raw);
+        } catch {
+            return "fetch";
+        }
+        if (!Array.isArray(labels) || labels.length === 0 || !labels.every((l) => typeof l === "string")) return "fetch";
+        msgs.push({ label_ids: labels });
+    }
+    // Nothing stored of it to judge (a summary row the older-mail walk fills in).
+    if (msgs.length === 0) return "keep";
+    const kept = inboxMessagesOf({ messages: msgs }).length;
+    return kept === msgs.length ? "keep" : kept === 0 ? "forget" : "fetch";
+}
+
+/**
+ * Mail stored before Spam, Trash and archived threads were kept out of the store (inboxMessagesOf): a one-time pass per Gmail
+ * mailbox over the stored threads whose labels say they may have left the inbox, so they leave the Inbox and the Brain as a
+ * thread that changes today does. Decided from the stored labels where they are known, with no Gmail call; otherwise the thread
+ * is read again (a full fetch, at most `perTick` a tick — SHINRAI_LEFT_MAIL_SWEEP_PER_TICK, default 50, 0 turns the pass off —
+ * paced) and stored by the same rule, and one Gmail no longer has is forgotten. Where it got to, and that it is done, live in the
+ * account's sync_state (`left_mail_sweep`). Waits for the first sync, as the older-mail walk does. Returns the log fragment
+ * ("" when there is nothing to do). Never throws: a refusal ends this tick's share, and the next tick starts again at that thread.
+ */
+export async function sweepLeftMailOnce(
+    tenantId: string,
+    product: Product,
+    opts?: { token?: string; perTick?: number; pauseMs?: number; budgetMs?: number },
+): Promise<string> {
+    const envPerTick = Number(process.env.SHINRAI_LEFT_MAIL_SWEEP_PER_TICK);
+    const perTick =
+        opts?.perTick ??
+        (process.env.SHINRAI_LEFT_MAIL_SWEEP_PER_TICK !== undefined && Number.isFinite(envPerTick) && envPerTick >= 0
+            ? Math.floor(envPerTick)
+            : 50);
+    if (perTick <= 0) return "";
+    const ns = { tenantId, product };
+    try {
+        const h = openMirrorStore(tenantId, product);
+        const readState = (): Record<string, unknown> | null => {
+            try {
+                return JSON.parse(h.getEmailAccount(ACCOUNT_ID)?.sync_state || "{}") as Record<string, unknown>;
+            } catch {
+                return null;
+            }
+        };
+        const state = readState();
+        // The first sync (and its cursor) comes first: this pass must never race it for the same threads.
+        if (state === null || !state.history_id) return "";
+        const sweep = (state.left_mail_sweep ?? {}) as LeftMailSweepState;
+        if (sweep.done) return "";
+        let after = typeof sweep.after === "string" ? sweep.after : "";
+        const ids = h.listThreadsMaybeOutsideInbox(after, LEFT_MAIL_SCAN);
+        let complete = ids.length < LEFT_MAIL_SCAN;
+        const pauseMs = opts?.pauseMs ?? 200;
+        const budgetMs = opts?.budgetMs ?? 60_000;
+        const started = Date.now();
+        let token = opts?.token;
+        let looked = 0;
+        let fetched = 0;
+        let forgotten = 0;
+        let stopped: Error | null = null;
+        for (const id of ids) {
+            const verdict = storedThreadVerdict(h.listThreadMessagesLite(id).map((m) => m.labels));
+            if (verdict === "fetch") {
+                if (fetched >= perTick || Date.now() - started > budgetMs) {
+                    complete = false;
+                    break;
+                }
+                if (fetched > 0 && pauseMs > 0) await new Promise<void>((r) => setTimeout(r, pauseMs));
+                try {
+                    const t = token ?? (await getGoogleAccessToken(tenantId, product)).accessToken;
+                    token = t;
+                    const detail = await withRateLimitRetry(() => gmail.getThread(t, id));
+                    // No token for attachments: what this thread carried was ingested when it was first stored.
+                    upsertThreadDetail(h, detail, ns);
+                    if (h.getInboxThread(id) === null) forgotten += 1;
+                } catch (err) {
+                    if ((err as { status?: number }).status !== 404) {
+                        stopped = err as Error;
+                        complete = false;
+                        break;
+                    }
+                    forgetInboxThread(h, id, ns); // deleted for good: nothing of it stays
+                    forgotten += 1;
+                }
+                fetched += 1;
+            } else if (verdict === "forget") {
+                forgetInboxThread(h, id, ns);
+                forgotten += 1;
+            }
+            after = id;
+            looked += 1;
+        }
+        // Re-read the row: the delta sync of this same tick rewrote sync_state, and only `left_mail_sweep` is ours to change.
+        const latest = readState() ?? {};
+        h.upsertEmailAccount({
+            account_id: ACCOUNT_ID,
+            address: h.getEmailAccount(ACCOUNT_ID)?.address ?? "",
+            provider: "google",
+            sync_state: JSON.stringify({ ...latest, left_mail_sweep: complete ? { after, done: true } : { after } }),
+        });
+        if (looked === 0 && stopped === null) return "";
+        return `left mail ${forgotten} out of ${looked} looked at${complete ? " (done)" : ""}${stopped ? ` · stopped: ${(stopped.message ?? "").slice(0, 200)}` : ""}`;
+    } catch (err) {
+        return `left-mail pass paused: ${(err as Error).message?.slice(0, 160)}`;
+    }
 }
 
 /** One calendar sync cycle (windowed snapshot — Google is the source of truth). */
@@ -516,6 +774,62 @@ export async function warmMailbox(tenantId: string, product: Product): Promise<v
     }
 }
 
+/** Runs a model call when one of the few model slots is free (startSyncLoop's limiter). */
+export type ModelTurn = <T>(fn: () => Promise<T>) => Promise<T>;
+
+/**
+ * What one poller tick does for one Gmail mailbox (startSyncLoop). Built here rather than inline so a test runs exactly what the
+ * poller runs: its Brain step must retry the deletes the Brain did not confirm (catchUpBrain), not only index what is pending.
+ */
+export function gmailMailboxSteps(tenantId: string, product: Product, modelTurn: ModelTurn): MailboxTickSteps {
+    return {
+        sync: async () => {
+            const [r, cal] = await Promise.all([syncInboxOnce(tenantId, product), syncCalendarOnce(tenantId, product)]);
+            return `inbox ${r.mode} ${r.threads_synced} threads · calendar ${cal} events`;
+        },
+        backfill: async () => {
+            const parts = [await backfillInboxOnce(tenantId, product)];
+            try {
+                parts.push(await backfillSignalsOnce(tenantId, product));
+            } catch (err) {
+                parts.push(`headers paused: ${(err as Error).message?.slice(0, 160)}`);
+            }
+            // Mail stored before Spam, Trash and archived threads were kept out leaves the Inbox and the Brain (once; never throws).
+            parts.push(await sweepLeftMailOnce(tenantId, product));
+            // Google Meet's own transcripts of meetings that ended (paced inside: ~every 10 minutes).
+            if (product === "corporate") {
+                try {
+                    const { meetTranscriptWriter } = await import("../../routes/meetings.ts");
+                    await importMeetTranscripts(tenantId, product, meetTranscriptWriter(tenantId, product));
+                } catch (err) {
+                    parts.push(`meet import skipped: ${(err as Error).message?.slice(0, 120)}`);
+                }
+            }
+            return parts.filter(Boolean).join(" · ");
+        },
+        triage: () => modelTurn(() => triageAndOpine(tenantId, product)),
+        // Whether or not this tick synced: threads an earlier Brain outage left unindexed get another try, and so do the deletes the
+        // Brain did not confirm for threads the inbox forgot.
+        catchUp: () => catchUpBrain(tenantId, product),
+        draft: () => modelTurn(() => autoDraftReplies(tenantId, product)),
+        log,
+    };
+}
+
+/** What one poller tick does for one on-prem IMAP mailbox (separate vault): the same, without the calendar and the older-mail walk. */
+export function imapMailboxSteps(tenantId: string, product: Product, modelTurn: ModelTurn): MailboxTickSteps {
+    return {
+        sync: async () => {
+            const r = await syncImapInboxOnce(tenantId, product);
+            return `imap ${r.mode} ${r.messages_synced} messages`;
+        },
+        triage: () => modelTurn(() => triageAndOpine(tenantId, product)),
+        catchUp: () => catchUpBrain(tenantId, product),
+        draft: () => modelTurn(() => autoDraftReplies(tenantId, product)),
+        log,
+    };
+}
+
 let loopStarted = false;
 
 /** Boot-time poller: every connected Google namespace, jittered, fail-soft. */
@@ -551,66 +865,21 @@ export function startSyncLoop(): void {
             await runBounded(listAllGoogleAccountNamespaces(), n, async (ns) => {
                 const label = `${ns.tenant_id}/${ns.product}`;
                 await guarded(`google:${label}`, () =>
-                    runMailboxTick(
-                        label,
-                        {
-                            sync: async () => {
-                                const [r, cal] = await Promise.all([
-                                    syncInboxOnce(ns.tenant_id, ns.product),
-                                    syncCalendarOnce(ns.tenant_id, ns.product),
-                                ]);
-                                return `inbox ${r.mode} ${r.threads_synced} threads · calendar ${cal} events`;
-                            },
-                            backfill: async () => {
-                                const parts = [await backfillInboxOnce(ns.tenant_id, ns.product)];
-                                try {
-                                    parts.push(await backfillSignalsOnce(ns.tenant_id, ns.product));
-                                } catch (err) {
-                                    parts.push(`headers paused: ${(err as Error).message?.slice(0, 160)}`);
-                                }
-                                // Google Meet's own transcripts of meetings that ended (paced inside: ~every 10 minutes).
-                                if (ns.product === "corporate") {
-                                    try {
-                                        const { meetTranscriptWriter } = await import("../../routes/meetings.ts");
-                                        await importMeetTranscripts(ns.tenant_id, ns.product, meetTranscriptWriter(ns.tenant_id, ns.product));
-                                    } catch (err) {
-                                        parts.push(`meet import skipped: ${(err as Error).message?.slice(0, 120)}`);
-                                    }
-                                }
-                                return parts.filter(Boolean).join(" · ");
-                            },
-                            triage: () => modelTurn(() => triageAndOpine(ns.tenant_id, ns.product)),
-                            // Whether or not this tick synced: threads an earlier Brain outage left unindexed get another try.
-                            catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
-                            draft: () => modelTurn(() => autoDraftReplies(ns.tenant_id, ns.product)),
-                            log,
-                        },
-                        {
-                            triage: triageOn(),
-                            failurePrefix: "sync failed",
-                            isNotConnected: (err) => err instanceof GoogleNotConnectedError,
-                        },
-                    ),
+                    runMailboxTick(label, gmailMailboxSteps(ns.tenant_id, ns.product, modelTurn), {
+                        triage: triageOn(),
+                        failurePrefix: "sync failed",
+                        isNotConnected: (err) => err instanceof GoogleNotConnectedError,
+                    }),
                 );
             });
             // On-prem IMAP namespaces (separate vault); fail-soft + triage like Gmail.
             await runBounded(listAllImapAccountNamespaces(), n, async (ns) => {
                 const label = `${ns.tenant_id}/${ns.product}`;
                 await guarded(`imap:${label}`, () =>
-                    runMailboxTick(
-                        label,
-                        {
-                            sync: async () => {
-                                const r = await syncImapInboxOnce(ns.tenant_id, ns.product);
-                                return `imap ${r.mode} ${r.messages_synced} messages`;
-                            },
-                            triage: () => modelTurn(() => triageAndOpine(ns.tenant_id, ns.product)),
-                            catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
-                            draft: () => modelTurn(() => autoDraftReplies(ns.tenant_id, ns.product)),
-                            log,
-                        },
-                        { triage: triageOn(), failurePrefix: "imap sync failed" },
-                    ),
+                    runMailboxTick(label, imapMailboxSteps(ns.tenant_id, ns.product, modelTurn), {
+                        triage: triageOn(),
+                        failurePrefix: "imap sync failed",
+                    }),
                 );
             });
         } catch (err) {

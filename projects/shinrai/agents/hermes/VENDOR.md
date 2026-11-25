@@ -132,6 +132,10 @@ security property may depend on hermes internals.
     `SHINRAI_SESSIONDB_EPHEMERAL=1` (mk-home writes this under `SHINRAI_LOCAL_FIRST=1`) and no
     other runs are active, close SessionDB and unlink `$HERMES_HOME/state.db` (+ WAL/SHM).
     Multi-turn recall then depends only on Core-supplied `conversation_history` (catalog SoR).
+    2026-11-08 (runtimes on the shared GPU server, Core `SHINRAI_RUNTIME_STATELESS=1`): the same idle
+    ephemeral purge also unlinks the regular files in `$HERMES_HOME/sessions/` — `request_dump_*.json`
+    holds a whole failed request — never through a symlinked dir
+    (`shinrai/tests/test_stateless_purge.py`). mk-home writes the flag when `SHINRAI_SESSIONDB_EPHEMERAL=1`.
 11g. (2026-08-04 B6 ActionIntent wedge) Mint tools may emit unsigned `__shinrai_action_intent__`
     when `SHINRAI_MOAT_UNSIGNED_INTENT=1` (`shinrai/tools/_mint.py` — no `MOAT_SECRET` read).
     `api_server` tool.result pushes `action_intent` (parallel to `approval_draft`). Core first-signs

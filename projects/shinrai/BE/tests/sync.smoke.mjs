@@ -33,6 +33,8 @@ const thread = (id, body) => ({
             id: `${id}-m1`,
             threadId: id,
             internalDate: "1781200000000",
+            // An inbox message, as Gmail labels it: a thread with no INBOX message left is not the inbox's (sync.ts inboxMessagesOf).
+            labelIds: ["INBOX"],
             payload: {
                 headers: [
                     { name: "From", value: "sato@example.co.jp" },

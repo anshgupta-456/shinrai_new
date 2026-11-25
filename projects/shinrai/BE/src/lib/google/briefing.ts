@@ -22,7 +22,7 @@ import type { Product } from "../product.ts";
 import type { EmailAiCacheRow } from "../../types/shinraiDb.d.ts";
 import { parseUiLocale, type UiLocale } from "./triage.ts";
 import { mailboxAddress } from "./mailbox.ts";
-import { classifyInbox } from "./smartCache.ts";
+import { classifyInboxAsync, WHOLE_INBOX } from "./smartCache.ts";
 import {
     countBuckets,
     type FollowUp,
@@ -124,21 +124,21 @@ export interface BuildBriefingOpts {
  * with no synced mail returns a valid, empty briefing rather than an error, so
  * the FE renders "nothing needs you" instead of a broken card.
  */
-export function buildBriefing(
+export async function buildBriefing(
     tenantId: string,
     product: Product,
     opts: BuildBriefingOpts = {},
-): Briefing {
+): Promise<Briefing> {
     const locale = parseUiLocale(opts.locale);
     const nowIso = opts.nowIso ?? new Date().toISOString();
     // The whole synced inbox by default (the sidebar counts must agree with the list); a caller may ask for fewer.
-    const limit = Math.min(Math.max(Number(opts.limit) || 5000, 1), 5000);
+    const limit = Math.min(Math.max(Number(opts.limit) || WHOLE_INBOX, 1), WHOLE_INBOX);
 
     const h = openNs(tenantId, product);
     const myAddress = mailboxAddress(h);
     const threads = h.listInboxThreads(limit);
     // The same classification (and cache) as the list and the header counts.
-    const view = classifyInbox(h, {
+    const view = await classifyInboxAsync(h, {
         ns: `${tenantId}:${product}`,
         threads,
         myAddress,

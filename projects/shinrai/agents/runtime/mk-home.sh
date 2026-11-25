@@ -260,10 +260,12 @@ chmod 600 "$SOUL_TMP"
 atomic_replace_home_file "$CONFIG_TMP" config.yaml
 atomic_replace_home_file "$SOUL_TMP" SOUL.md
 
-# Curated product-agent skills (define-goal, create-plan, …): copied per-home so
-# the vendored hermes `skills` toolset (skills_list/skill_view) discovers them.
+# Curated product-agent skills (define-goal, create-plan, …): copied per-home.
 # Per-home → namespace-isolated by construction (Edu⟂Corp safe). On-prem, license-
-# clean, no egress. See shinrai/skills/README.md.
+# clean, no egress. Inert today: the home offers no `skills` toolset (it bundles
+# skill_manage, which writes what every later session obeys — see the template's
+# platform_toolsets), so hermes neither lists nor loads them; they wait for a
+# read-only skills path. See shinrai/skills/README.md.
 if [[ -d "$SHINRAI_DIR/skills" ]]; then
   [[ ! -L "$HOME_DIR/skills" ]] || die "runtime skills path must not be a symlink"
   if [[ -e "$HOME_DIR/skills" && ! -d "$HOME_DIR/skills" ]]; then
@@ -272,6 +274,25 @@ if [[ -d "$SHINRAI_DIR/skills" ]]; then
   rm -rf -- "$HOME_DIR/skills"
   mkdir -p "$HOME_DIR/skills"
   cp -R "$SHINRAI_DIR/skills/." "$HOME_DIR/skills/"
+fi
+
+# Built-in memory is off (the template pins memory_enabled / user_profile_enabled
+# false), but a home provisioned before that still holds what the memory tool
+# wrote there, which any turn that had read an outsider's mail could have filled.
+# hermes would read MEMORY.md / USER.md back into every session's system prompt
+# the day memory is switched on again, so they go — with the skills/ guards:
+# never through a symlink, and only regular files inside the home.
+MEMORIES_DIR="$HOME_DIR/memories"
+if [[ -e "$MEMORIES_DIR" || -L "$MEMORIES_DIR" ]]; then
+  [[ ! -L "$MEMORIES_DIR" ]] || die "runtime memories path must not be a symlink"
+  [[ -d "$MEMORIES_DIR" ]] || die "runtime memories path must be a directory"
+  for memory_file in "$MEMORIES_DIR/MEMORY.md" "$MEMORIES_DIR/USER.md"; do
+    [[ ! -L "$memory_file" ]] || die "runtime memory file must not be a symlink: $memory_file"
+    if [[ -e "$memory_file" && ! -f "$memory_file" ]]; then
+      die "runtime memory file must be a regular file: $memory_file"
+    fi
+    rm -f -- "$memory_file"
+  done
 fi
 
 # .env is loaded into the process env by hermes (override=true). Default bind is
@@ -305,7 +326,8 @@ if [[ -n "${SHINRAI_MOAT_UNSIGNED_INTENT:-}" ]] || [[ "${SHINRAI_LOCAL_FIRST:-}"
   # B6 local-first: Hermes emits unsigned ActionIntent; Core holds SHINRAI_MOAT_SECRET.
   # Do NOT write MOAT_SECRET into the runtime home even if fd 4 provided it.
   echo "SHINRAI_MOAT_UNSIGNED_INTENT=1" >> "$ENV_TMP"
-  if [[ "${SHINRAI_LOCAL_FIRST:-}" == "1" ]] || [[ "${SHINRAI_LOCAL_FIRST:-}" == "true" ]]; then
+  # Also asked for directly (2026-11-08): a runtime on a shared server keeps nothing between runs; Core sends the history.
+  if [[ "${SHINRAI_LOCAL_FIRST:-}" == "1" ]] || [[ "${SHINRAI_LOCAL_FIRST:-}" == "true" ]] || [[ "${SHINRAI_SESSIONDB_EPHEMERAL:-}" == "1" ]]; then
     # B4/P3: after history-supplied turns, unlink state.db so multi-turn recall
     # cannot depend on Hermes SessionDB (Core catalog is SoR).
     echo "SHINRAI_SESSIONDB_EPHEMERAL=1" >> "$ENV_TMP"

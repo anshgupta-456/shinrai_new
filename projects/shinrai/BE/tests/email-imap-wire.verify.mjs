@@ -37,6 +37,7 @@ if (!hoodiecrow) {
 const { ImapFlow } = requireHere("imapflow");
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"; // the test server's bundled certificate is self-signed
+process.env.SHINRAI_MAIL_ALLOW_LOOPBACK = "1"; // the test server is on 127.0.0.1, which the sync's host check refuses otherwise
 const dir = mkdtempSync(join(tmpdir(), "shinrai-imap-wire-"));
 process.env.SHINRAI_DB_PATH = join(dir, "wire.db");
 process.env.SHINRAI_MOAT_SECRET = "imap-wire-moat-secret-0123456789abcdef";
@@ -67,12 +68,14 @@ const USER = "testuser";
 const PASSWORD = "testpass";
 const OWNER = "you@example.co.jp";
 const at = (n) => `Sat, 03 Oct 2026 ${String(9 + Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}:00 +0000`;
-const head = ({ from, subject, n, id }) => [
+const head = ({ from, subject, n, id, inReplyTo }) => [
     `From: ${from}`,
     `To: ${OWNER}`,
     `Subject: ${subject}`,
     `Date: ${at(n)}`,
     `Message-ID: <${id}@example.com>`,
+    // A reply names the message it answers: that, not its subject, threads it (imapClient.ts referencedMessageIds).
+    ...(inReplyTo ? [`In-Reply-To: <${inReplyTo}@example.com>`, `References: <${inReplyTo}@example.com>`] : []),
     "MIME-Version: 1.0",
 ];
 const plain = (o, text) => [...head(o), "Content-Type: text/plain; charset=utf-8", "", text].join(CRLF);
@@ -101,7 +104,7 @@ const htmlWithDoc = (o, html) =>
 
 const FIRST = [
     plain({ from: "Ops <ops@example.com>", subject: "Wire check one", n: 1, id: "w1" }, "WIRE-ONE: the first message."),
-    plain({ from: "Boss <boss@example.com>", subject: "Re: Wire check one", n: 2, id: "w2" }, "WIRE-TWO: a reply in the same thread."),
+    plain({ from: "Boss <boss@example.com>", subject: "Re: Wire check one", n: 2, id: "w2", inReplyTo: "w1" }, "WIRE-TWO: a reply in the same thread."),
     japanese({ from: "Tanaka <tanaka@example.co.jp>", subject: "見積依頼：ポンプ部品", n: 3, id: "w3" }, "WIRE-JA: 田中です。ポンプ部品120個の見積をお願いします。"),
     htmlWithDoc({ from: "Sales <sales@example.com>", subject: "HTML with a document", n: 4, id: "w4" }, "<html><body><p>WIRE-HTML <b>bold</b> body</p></body></html>"),
 ];
@@ -179,12 +182,13 @@ for (const secure of [true, false]) {
         assert.ok(Date.now() - t0 < 10_000, "must fail fast");
     });
 
-    await check("bootstrap reads every message, threads by subject, decodes Japanese and HTML-with-attachment", async () => {
+    await check("bootstrap reads every message, threads by reference, decodes Japanese and HTML-with-attachment", async () => {
         const r = await syncImapInboxOnce(TENANT, "corporate");
         assert.equal(r.mode, "bootstrap");
         assert.equal(r.messages_synced, 4);
         const threads = store().listInboxThreads(500);
-        const one = threads.find((t) => t.thread_id === "imap-subj:wire check one");
+        // A new conversation is a thread of its own, under its first message's id; the reply names it (In-Reply-To).
+        const one = threads.find((t) => t.thread_id === "imap-msg:<w1@example.com>");
         assert.ok(one, `thread ids: ${threads.map((t) => t.thread_id).join(" | ")}`);
         const ja = threads.find((t) => t.subject === "見積依頼：ポンプ部品");
         assert.ok(ja, "the RFC 2047 Japanese subject must decode");
@@ -212,7 +216,7 @@ for (const secure of [true, false]) {
         assert.equal(r.mode, "delta");
         assert.equal(r.messages_synced, 1);
         assert.equal(state().last_uid, 5);
-        assert.ok(store().listInboxThreads(500).some((t) => t.thread_id === "imap-subj:wire check two"));
+        assert.ok(store().listInboxThreads(500).some((t) => t.thread_id === "imap-msg:<w5@example.com>"));
         assert.equal((await syncImapInboxOnce(TENANT, "corporate")).messages_synced, 0, "and not again on the next tick");
     });
 
@@ -230,7 +234,7 @@ for (const secure of [true, false]) {
         assert.equal(r.messages_synced, 1, "UID 1 is below the old high-water mark and must still be read");
         assert.equal(state().uid_validity, 12);
         assert.equal(state().last_uid, 1);
-        assert.ok(store().listInboxThreads(500).some((t) => t.thread_id === "imap-subj:after the reset"));
+        assert.ok(store().listInboxThreads(500).some((t) => t.thread_id === "imap-msg:<w6@example.com>"));
     });
 
     await stopServer();

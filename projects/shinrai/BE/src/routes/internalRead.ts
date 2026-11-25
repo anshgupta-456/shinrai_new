@@ -19,9 +19,12 @@
 import { timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
+import { mailProvenanceLabel } from "../lib/brainClient.ts";
 import { documentText, search } from "../lib/gbrainClient.ts";
 import { openMirrorStore } from "../lib/localFirst/index.ts";
 import type { Product } from "../lib/product.ts";
+import { projectReadSet, resolveReadScope, type ProjectReadSet } from "../lib/projects/readScope.ts";
+import { coreProjectsDb } from "../lib/projects/store.ts";
 
 const BODY_CAP = 4000;
 
@@ -37,6 +40,8 @@ function keysEqual(a: string, b: string): boolean {
     if (ba.length !== bb.length) return false;
     return timingSafeEqual(ba, bb);
 }
+
+const SAFE_TENANT_ID = /^[a-z0-9._:-]{1,128}$/i;
 
 function requireServiceNs(req: Request, res: Response, next: NextFunction): void {
     res.setHeader("Cache-Control", "no-store");
@@ -59,7 +64,8 @@ function requireServiceNs(req: Request, res: Response, next: NextFunction): void
     }
     const tenant = req.header("x-shinrai-tenant") ?? "";
     const product = req.header("x-shinrai-product") ?? "";
-    if (!tenant || (product !== "corporate" && product !== "education" && product !== "factory")) {
+    // The tenant names a folder and a database: only the characters real tenant ids use (the same rule as the blob store).
+    if (!SAFE_TENANT_ID.test(tenant) || tenant.includes("..") || (product !== "corporate" && product !== "education" && product !== "factory")) {
         res.status(422).json({ error: "tenant/product headers required" });
         return;
     }
@@ -72,6 +78,37 @@ function handleOf(res: Response) {
     return openMirrorStore(tenant, product);
 }
 
+/**
+ * A project page's turn: the runtime sends Core's read scope back with every read (lib/projects/readScope.ts), and every
+ * route below answers from that project's items only. A scope Core did not issue, that expired, or that belongs to
+ * another namespace is REFUSED (403) — never read as "no scope", which would widen the read to the whole mailbox.
+ * No header: an ordinary turn, unchanged.
+ */
+function applyReadScope(req: Request, res: Response, next: NextFunction): void {
+    const raw = req.header("x-shinrai-read-scope");
+    if (raw === undefined || raw === "") {
+        next();
+        return;
+    }
+    const ns = res.locals.ns as { tenant: string; product: Product };
+    const found = resolveReadScope(raw, ns);
+    if (!found.ok) {
+        res.status(403).json({ error: "read_scope_refused", reason: found.reason });
+        return;
+    }
+    try {
+        res.locals.scope = projectReadSet(coreProjectsDb(), ns, found.projectId);
+    } catch {
+        res.status(503).json({ error: "read_scope_unavailable" });
+        return;
+    }
+    next();
+}
+
+function scopeOf(res: Response): ProjectReadSet | null {
+    return (res.locals.scope as ProjectReadSet | undefined) ?? null;
+}
+
 function cap(s: string): string {
     return s.length > BODY_CAP ? `${s.slice(0, BODY_CAP)}…[truncated]` : s;
 }
@@ -79,16 +116,29 @@ function cap(s: string): string {
 export function internalReadRouter(): Router {
     const router = Router();
     router.use(requireServiceNs);
+    router.use(applyReadScope);
 
     router.get("/inbox/threads", (req, res) => {
         const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
+        const scope = scopeOf(res);
+        if (scope) {
+            const h = handleOf(res);
+            const rows = [...scope.threads]
+                .map((id) => h.getInboxThread(id))
+                .filter((t): t is NonNullable<typeof t> => t !== null)
+                .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at))
+                .slice(0, limit);
+            res.json({ threads: rows });
+            return;
+        }
         const rows = handleOf(res).listInboxThreads(limit);
         res.json({ threads: rows });
     });
 
     router.get("/inbox/threads/:id/messages", (req, res) => {
         const h = handleOf(res);
-        const thread = h.getInboxThread(req.params.id);
+        const scope = scopeOf(res);
+        const thread = scope && !scope.threads.has(req.params.id) ? null : h.getInboxThread(req.params.id);
         if (thread === null) {
             res.status(404).json({ error: "not_found" });
             return;
@@ -107,8 +157,13 @@ export function internalReadRouter(): Router {
             return;
         }
         const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 25);
+        const scope = scopeOf(res);
+        // Scoped: search wider, then keep the project's threads (the store's own limit would otherwise be spent on
+        // matches outside the project).
         const messages = handleOf(res)
-            .searchInboxMessages(q, limit)
+            .searchInboxMessages(q, scope ? 250 : limit)
+            .filter((m) => !scope || scope.threads.has(m.thread_id))
+            .slice(0, limit)
             .map((m) => ({ ...m, body_text: cap(m.body_text) }));
         res.json({ messages });
     });
@@ -120,7 +175,15 @@ export function internalReadRouter(): Router {
             res.status(422).json({ error: "from/to required (ISO-8601)" });
             return;
         }
-        res.json({ events: handleOf(res).listCalendarEvents(from, to) });
+        const scope = scopeOf(res);
+        const events = handleOf(res).listCalendarEvents(from, to);
+        if (scope && req.query.busy === "1") {
+            // Free-slot finding (calendar_propose) in a project chat: a slot is only free if NO meeting holds it, so it
+            // gets every event — as busy times only, nothing about the meetings outside the project.
+            res.json({ events: events.map((e) => ({ starts_at: e.starts_at, ends_at: e.ends_at })) });
+            return;
+        }
+        res.json({ events: scope ? events.filter((e) => scope.meetings.has(e.event_id)) : events });
     });
 
     // ── Documents (E0.1) ──────────────────────────────────────────────────
@@ -143,8 +206,10 @@ export function internalReadRouter(): Router {
         // so limiting first and filtering after would return an empty page
         // whenever the newest `limit` matches happen to be a different kind —
         // "no submissions" when there are plenty. Over-fetch, then narrow.
-        const rows =
-            q.length > 0 ? h.searchFiles(q, kind.length > 0 ? 200 : limit) : h.listFiles();
+        const scope = scopeOf(res);
+        const rows = (q.length > 0 ? h.searchFiles(q, kind.length > 0 || scope ? 200 : limit) : h.listFiles()).filter(
+            (f) => !scope || scope.files.has(f.file_id),
+        );
         const files = (kind.length > 0 ? rows.filter((f) => f.kind === kind) : rows)
             .slice(0, limit)
             .map((f) => ({
@@ -160,7 +225,8 @@ export function internalReadRouter(): Router {
 
     router.get("/files/:id/text", async (req, res) => {
         const h = handleOf(res);
-        const row = h.getFile(req.params.id);
+        const scope = scopeOf(res);
+        const row = scope && !scope.files.has(req.params.id) ? null : h.getFile(req.params.id);
         if (row === null) {
             res.status(404).json({ error: "not_found" });
             return;
@@ -210,10 +276,19 @@ export function internalReadRouter(): Router {
         const topK = Math.min(Math.max(Number(req.query.top_k) || 8, 1), 25);
         const documentId = String(req.query.document_id ?? "").trim();
         const { tenant, product } = res.locals.ns as { tenant: string; product: Product };
-        if (documentId.length > 0 && handleOf(res).getFile(documentId) === null) {
+        const scope = scopeOf(res);
+        if (scope && documentId.length > 0 && !scope.docIds.includes(documentId)) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        if (!scope && documentId.length > 0 && handleOf(res).getFile(documentId) === null) {
             // Same 404-as-separation rule as /files/:id/text — a scope id the
             // namespace does not own is never forwarded to GBrain.
             res.status(404).json({ error: "not_found" });
+            return;
+        }
+        if (scope && scope.docIds.length === 0) {
+            res.json({ results: [] }); // a project with nothing in the Brain: nothing to find
             return;
         }
         let results;
@@ -221,7 +296,7 @@ export function internalReadRouter(): Router {
             results = await search(tenant, product, q, {
                 topK,
                 warnTag: "internal-read",
-                ...(documentId.length > 0 ? { documentId } : {}),
+                ...(documentId.length > 0 ? { documentId } : scope ? { documentIds: scope.docIds } : {}),
             });
         } catch {
             res.status(502).json({ error: "brain_search_unavailable" });
@@ -232,6 +307,9 @@ export function internalReadRouter(): Router {
                 chunk_id: r.chunk_id,
                 document_id: r.document_id,
                 title: r.title,
+                // Synced mail and its attachments are what their senders wrote, and an attachment's title can be the one
+                // its own text declares: "email from …" / "email attachment … from …", "" for the company's own documents.
+                provenance_label: mailProvenanceLabel(tenant, product, r),
                 page_start: r.page_start,
                 page_end: r.page_end,
                 section_path: r.section_path ?? null,

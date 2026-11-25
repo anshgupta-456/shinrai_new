@@ -4,7 +4,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { openCredentialStore } from "../lib/localFirst/index.ts";
-import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
+import { principalOf, productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import type { Product } from "../lib/product.ts";
 import {
     GOOGLE_SCOPES,
@@ -14,11 +14,14 @@ import {
 } from "../lib/google/config.ts";
 import {
     buildGoogleAuthUrl,
+    claimOAuthNonce,
     exchangeCode,
     fetchGoogleEmail,
     newOAuthNonce,
     sanitizeReturnTo,
     signOAuthState,
+    stashPendingGoogleLink,
+    takePendingGoogleLink,
     verifyOAuthState,
 } from "../lib/google/oauth.ts";
 import { encryptSecret } from "../lib/google/tokenStore.ts";
@@ -89,6 +92,7 @@ export function oauthRouter(): Router {
             tenant_id: ctx.h.tenantId,
             product: ctx.product,
             nonce: newOAuthNonce(),
+            principal: principalOf(res),
             ...(returnTo ? { return_to: returnTo } : {}),
         });
         const url = buildGoogleAuthUrl(state);
@@ -122,6 +126,10 @@ export function oauthRouter(): Router {
             refuse("/corporate/settings", "invalid_state");
             return;
         }
+        if (!claimOAuthNonce(state)) {
+            refuse("/corporate/settings", "state_already_used");
+            return;
+        }
         const product = state.product as Product;
         if (product !== "corporate" && product !== "education" && product !== "factory") {
             res.redirect(
@@ -131,6 +139,11 @@ export function oauthRouter(): Router {
         }
         const settingsPath = `/${product}/settings`;
         const successPath = sanitizeReturnTo(state.return_to) ?? settingsPath;
+        // A state from before sign-ins were bound to a person (or a forged-shape one) cannot be finished by anyone.
+        if (typeof state.principal !== "string" || state.principal.length === 0) {
+            refuse(successPath, "invalid_state");
+            return;
+        }
         try {
             const tokens = await exchangeCode(code);
             if (!tokens.refresh_token) {
@@ -138,26 +151,59 @@ export function oauthRouter(): Router {
                 return;
             }
             const email = await fetchGoogleEmail(tokens.access_token);
-            const h = openCredentialStore(state.tenant_id, product);
-            h.upsertGoogleAccount({
+            // Not stored yet: the browser that came back finishes it, signed in as the person who started it
+            // (POST /agent/oauth/google/complete). See PendingGoogleLink for why.
+            const pending = stashPendingGoogleLink({
+                tenant_id: state.tenant_id,
+                product,
+                principal: state.principal,
                 email,
                 encrypted_refresh: encryptSecret(tokens.refresh_token),
                 scopes: tokens.scope ?? GOOGLE_SCOPES,
+                return_to: successPath,
             });
-            forgetGoogleLogin(state.tenant_id, product); // a reconnect clears a cached token and a "reconnect needed" verdict
             // eslint-disable-next-line no-console
-            console.log(
-                `[oauth] google connected for ${state.tenant_id}/${product}: ${email} (permissions: ${(tokens.scope ?? GOOGLE_SCOPES)
-                    .split(" ")
-                    .map((s) => s.replace("https://www.googleapis.com/auth/", ""))
-                    .join(", ")})`,
-            );
-            res.redirect(`${feOrigin()}${successPath}?oauth=ok`);
+            console.log(`[oauth] google sign-in returned for ${state.tenant_id}/${product}: ${email}; waiting for the app to finish it`);
+            res.redirect(`${feOrigin()}/${product}/oauth/google/complete?code=${encodeURIComponent(pending)}`);
         } catch (e) {
             // eslint-disable-next-line no-console
             console.error("[oauth] callback failed:", e);
             res.redirect(`${feOrigin()}${successPath}?oauth=error&reason=exchange_failed`);
         }
+    });
+
+    // POST /agent/oauth/google/complete { code } — the returning browser finishes the sign-in. It lands only when the person
+    // signed in here is the one who clicked Connect, in the same workspace and product; anyone else's attempt discards it.
+    router.post("/oauth/google/complete", requireAuth, (req, res) => {
+        const ctx = handleFor(req, res);
+        if (!ctx) return;
+        const pending = takePendingGoogleLink((req.body as { code?: unknown } | undefined)?.code);
+        if (!pending) {
+            res.status(410).json({ error: "link_expired", return_to: `/${ctx.product}/settings` });
+            return;
+        }
+        if (pending.tenant_id !== tenantOf(res) || pending.product !== ctx.product || pending.principal !== principalOf(res)) {
+            // eslint-disable-next-line no-console
+            console.warn(
+                `[oauth] a Google sign-in started by another account was finished from ${tenantOf(res)}/${ctx.product}; discarded`,
+            );
+            res.status(403).json({ error: "link_not_yours", return_to: `/${ctx.product}/settings` });
+            return;
+        }
+        ctx.h.upsertGoogleAccount({
+            email: pending.email,
+            encrypted_refresh: pending.encrypted_refresh,
+            scopes: pending.scopes,
+        });
+        forgetGoogleLogin(pending.tenant_id, ctx.product); // a reconnect clears a cached token and a "reconnect needed" verdict
+        // eslint-disable-next-line no-console
+        console.log(
+            `[oauth] google connected for ${pending.tenant_id}/${ctx.product}: ${pending.email} (permissions: ${pending.scopes
+                .split(" ")
+                .map((s) => s.replace("https://www.googleapis.com/auth/", ""))
+                .join(", ")})`,
+        );
+        res.json({ ok: true, email: pending.email, return_to: pending.return_to });
     });
 
     // DELETE /agent/oauth/google — disconnect.

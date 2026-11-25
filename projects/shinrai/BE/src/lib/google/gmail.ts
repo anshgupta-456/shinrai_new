@@ -84,6 +84,19 @@ export interface InboxMessage {
     /** Rich HTML body when the original message provided a text/html part (preferred for display). */
     body_html?: string;
     attachments?: InboxAttachment[];
+    /**
+     * This message's own Gmail labels (INBOX, SENT, SPAM, TRASH ...). Labels belong to messages, not threads: one thread can hold
+     * an inbox message and a spam one. Gmail leaves the field out for a message with no label at all, so that reads as [].
+     */
+    label_ids?: string[];
+}
+
+/** Labels that mean a message has left the mailbox: what Gmail put in Spam, and what was thrown away. */
+const LEFT_MAILBOX_LABELS = new Set(["SPAM", "TRASH"]);
+
+/** True for a message in Spam or Trash: not stored, indexed or ingested, and never what an inbox thread is summed up by. */
+export function inSpamOrTrash(m: Pick<InboxMessage, "label_ids">): boolean {
+    return (m.label_ids ?? []).some((l) => LEFT_MAILBOX_LABELS.has(l));
 }
 
 export interface InboxThreadDetail {
@@ -222,6 +235,7 @@ function mapMessage(msg: GmailMessage): InboxMessage {
         signals: signalsFromHeaders(headers),
         ...(bodyHtml ? { body_html: bodyHtml } : {}),
         ...(attachments.length > 0 ? { attachments } : {}),
+        label_ids: msg.labelIds ?? [],
     };
 }
 
@@ -252,16 +266,19 @@ export async function listThreads(
     const out: InboxThreadSummary[] = [];
     for (const t of threads.slice(0, maxResults)) {
         const detail = await getThreadMeta(accessToken, t.id);
-        const last = detail.messages.at(-1);
+        // Outside the Trash a thread is summed up by its messages outside Spam and Trash: a stranger's reply that Gmail put in
+        // Spam must not stand for the thread with its sender, snippet and unread mark (the first sync stores this summary).
+        const shown = folder === "trash" ? detail.messages : detail.messages.filter((m) => !inSpamOrTrash(m));
+        const last = shown.at(-1);
         if (!last) continue;
         out.push({
             thread_id: detail.thread_id,
-            subject: last.subject || detail.messages[0]?.subject || "(no subject)",
+            subject: last.subject || shown[0]?.subject || "(no subject)",
             from: last.from,
             snippet: last.body_text.slice(0, 120),
             date: last.date,
-            unread: detail.unread,
-            label_ids: detail.label_ids,
+            unread: shown.some((m) => m.label_ids?.includes("UNREAD")),
+            label_ids: last === detail.messages.at(-1) ? detail.label_ids : (last.label_ids ?? []),
         });
     }
     return out;

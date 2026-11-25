@@ -19,6 +19,7 @@ import { filesRouter } from "./routes/files.ts";
 import { gradebookRouter } from "./routes/gradebook.ts";
 import { rosterRouter } from "./routes/roster.ts";
 import { inboxRouter } from "./routes/inbox.ts";
+import { composeIntentRouter } from "./routes/composeIntent.ts";
 import { actionsRouter } from "./routes/actions.ts";
 import { brainRouter } from "./routes/brain.ts";
 import { connectorsRouter } from "./routes/connectors.ts";
@@ -26,6 +27,8 @@ import { ingestRouter } from "./routes/ingest.ts";
 import { internalReadRouter } from "./routes/internalRead.ts";
 import { hooksRouter } from "./routes/hooks.ts";
 import { meetingsRouter } from "./routes/meetings.ts";
+import { meetRecorderRouter } from "./routes/meetRecorder.ts";
+import { projectsRouter } from "./routes/projects.ts";
 import { transcribeRouter } from "./routes/transcribe.ts";
 import { omnisearchRouter } from "./routes/omnisearch.ts";
 import { oauthRouter } from "./routes/oauth.ts";
@@ -59,6 +62,7 @@ import { platformValidationRouter } from "./routes/platformValidation.ts";
 import { isExtensionSdkEnabled } from "./lib/extensionSdk/flag.ts";
 import { extensionSdkRouter } from "./routes/extensionSdk.ts";
 import { clientErrorOf } from "./lib/bodyErrors.ts";
+import { apiRateLimiter, securityHeaders } from "./middleware/security.ts";
 import { createRequire } from "node:module";
 
 // Dev accepts both localhost + 127.0.0.1 spellings; production sets CORS_ORIGIN.
@@ -94,7 +98,41 @@ function cors(allowedOrigins: string[]) {
     };
 }
 
+/**
+ * Is this request from this machine itself? Loopback peer AND no proxy header: a tunnel (cloudflared) on this host also connects
+ * from loopback, but it adds cf-* / x-forwarded-for headers, which a local script never does.
+ */
+export function isLocalHealthCaller(req: Pick<Request, "socket" | "headers">): boolean {
+    const peer = req.socket?.remoteAddress ?? "";
+    const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+    if (!loopback) return false;
+    for (const h of ["cf-connecting-ip", "cf-ray", "x-forwarded-for", "x-real-ip", "forwarded"]) if (req.headers[h] !== undefined) return false;
+    return true;
+}
+
 /** Build the Express app (no listen — caller bootstraps). */
+/**
+ * The agent runtime's read channel ALONE (SHINRAI_INTERNAL_READ_PORT, server.ts). When the runtimes run on another machine
+ * (2026-11-08: the shared GPU server) they reach Core through a reverse tunnel, and a reverse tunnel's port is open to every
+ * account on that machine's loopback. Pointing it here instead of at Core's main port means the only thing behind it is the
+ * service-key-gated /internal/read — not the login, the chats or anything else. Same router, same checks, as on the main port.
+ */
+export function buildInternalReadApp(): express.Express {
+    const app = express();
+    app.disable("x-powered-by");
+    app.disable("etag");
+    app.use("/internal/read", internalReadRouter());
+    app.use((_req: Request, res: Response) => {
+        res.status(404).json({ error: "not_found" });
+    });
+    app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+        // eslint-disable-next-line no-console
+        console.error("[shinrai-be] internal read listener error:", err);
+        if (!res.headersSent) res.status(500).json({ error: "internal_error" });
+    });
+    return app;
+}
+
 export function buildApp(): express.Express {
     const app = express();
     const corsOrigins = process.env.CORS_ORIGIN
@@ -103,7 +141,9 @@ export function buildApp(): express.Express {
 
     app.disable("x-powered-by");
     app.disable("etag"); // never ETag tenant-private reads (304 would leak stale ns data)
+    app.use(securityHeaders);
     app.use(cors(corsOrigins));
+    app.use(apiRateLimiter);
     app.use((_req: Request, res: Response, next: NextFunction) => {
         res.setHeader("Cache-Control", "no-store");
         next();
@@ -117,8 +157,14 @@ export function buildApp(): express.Express {
     app.use(express.json({ limit: "1mb" }));
 
     // health — unauthenticated liveness (+ Spark plane + product sidecar probes).
-    app.get("/health", async (_req, res) => {
+    app.get("/health", async (req, res) => {
         res.setHeader("Cache-Control", "no-store");
+        // The detail below names internal services, their addresses and error text: only for a caller on this machine (the start-up
+        // scripts, the operator). Anyone reaching the API from outside — directly or through the tunnel — gets just "it is up".
+        if (!isLocalHealthCaller(req)) {
+            res.json({ service: "shinrai-core-be", status: "ok" });
+            return;
+        }
         const [spark, sidecars] = await Promise.all([sparkHealthReport(), productSidecarHealth()]);
         res.json({
             service: "shinrai-core-be",
@@ -141,6 +187,9 @@ export function buildApp(): express.Express {
     app.use("/agent", oauthRouter());
     app.use("/agent", imapRouter());
     app.use("/agent", inboxRouter());
+    // The compose form's own mint (POST /agent/inbox/compose-intent): Core signs exactly what was typed; it waits for
+    // the human seal like any draft.
+    app.use("/agent", composeIntentRouter());
     app.use("/agent", brainRouter());
     // Programme D — Brain Intelligence (presentation/orchestration over GBrain).
     if (isBrainIntelligenceEnabled()) {
@@ -164,6 +213,10 @@ export function buildApp(): express.Express {
     app.use("/agent", actionsRouter());
     app.use("/agent", ingestRouter());
     app.use("/agent", meetingsRouter());
+    // The Meet-recorder browser extension (its own recorder-only token; every other route refuses that token).
+    app.use("/agent", meetRecorderRouter());
+    // Projects: one folder per project across mail, files, meetings and chats (Corporate only; docs/PROJECTS-PLAN.md).
+    app.use("/agent", projectsRouter());
     // Programme B — Meeting Intelligence (presentation/orchestration over Meetings Runtime).
     if (isMeetingIntelligenceEnabled()) {
         app.use("/agent", meetingIntelligenceRouter());

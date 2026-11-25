@@ -46,24 +46,97 @@ const RL_WINDOW_MS = 60_000;
 const RL_MAX = 10;
 const rlHits = new Map<string, { count: number; resetAt: number }>();
 
-function rateLimited(req: Request, res: Response): boolean {
-    // Behind cloudflared → core-fe → core-be, so the socket peer is the internal
-    // proxy for everyone. Prefer the real client IP the tunnel forwards.
-    const cf = req.header("cf-connecting-ip");
-    const fwd = req.header("x-forwarded-for")?.split(",")[0]?.trim();
-    const ip = (cf || fwd || req.ip || req.socket.remoteAddress || "unknown").toString();
-    const now = Date.now();
-    const rec = rlHits.get(ip);
+/**
+ * Login attempts per minute from one TCP peer, whatever headers it sends: SHINRAI_LOGIN_SOCKET_LIMIT, default 60. Read when used.
+ * The per-client limit above keys on `cf-connecting-ip` / `x-forwarded-for`, which a direct caller can set to anything — a fresh fake
+ * address per attempt made the 10-a-minute limit meaningless. The TCP peer cannot be faked, so it gets its own, higher ceiling
+ * (behind a proxy every client shares the proxy's address, hence higher than 10).
+ */
+export function loginSocketLimit(env: NodeJS.ProcessEnv = process.env): number {
+    const n = Math.floor(Number(env.SHINRAI_LOGIN_SOCKET_LIMIT));
+    return Number.isFinite(n) && n > 0 ? n : 60;
+}
+
+function hitWindow(key: string, max: number, now: number): { over: boolean; retryAfterS: number } {
+    const rec = rlHits.get(key);
     if (!rec || now > rec.resetAt) {
-        rlHits.set(ip, { count: 1, resetAt: now + RL_WINDOW_MS });
+        rlHits.set(key, { count: 1, resetAt: now + RL_WINDOW_MS });
         if (rlHits.size > 10_000) {
             for (const [k, v] of rlHits) if (now > v.resetAt) rlHits.delete(k);
         }
-        return false;
+        return { over: false, retryAfterS: 0 };
     }
     rec.count += 1;
-    if (rec.count > RL_MAX) {
-        res.setHeader("Retry-After", String(Math.ceil((rec.resetAt - now) / 1000)));
+    return rec.count > max ? { over: true, retryAfterS: Math.ceil((rec.resetAt - now) / 1000) } : { over: false, retryAfterS: 0 };
+}
+
+/** Test seam: forget every counted attempt. */
+export function resetLoginRateLimits(): void {
+    rlHits.clear();
+    failedByAccount.clear();
+    knownAddresses.clear();
+}
+
+/**
+ * Failed logins per ACCOUNT: SHINRAI_LOGIN_ACCOUNT_FAILURES in SHINRAI_LOGIN_ACCOUNT_WINDOW_S, default 10 in 900 s. The limits above
+ * key on the client, so a spray from many addresses at one mailbox is not slowed by them. Only FAILURES count and a success clears
+ * the count, so a person with the right password is not locked out by their own typing, only by someone else's guessing.
+ */
+const failedByAccount = new Map<string, { count: number; resetAt: number }>();
+
+export function accountFailureLimit(env: NodeJS.ProcessEnv = process.env): { max: number; windowMs: number } {
+    const max = Math.floor(Number(env.SHINRAI_LOGIN_ACCOUNT_FAILURES));
+    const win = Math.floor(Number(env.SHINRAI_LOGIN_ACCOUNT_WINDOW_S));
+    return { max: Number.isFinite(max) && max > 0 ? max : 10, windowMs: (Number.isFinite(win) && win > 0 ? win : 900) * 1000 };
+}
+
+/** Seconds left on this account's lockout; 0 when it is not locked. */
+function accountLockedFor(email: string, now: number): number {
+    const rec = failedByAccount.get(email);
+    if (!rec || now > rec.resetAt) return 0;
+    return rec.count >= accountFailureLimit().max ? Math.ceil((rec.resetAt - now) / 1000) : 0;
+}
+
+function noteAccountFailure(email: string, now: number): void {
+    const rec = failedByAccount.get(email);
+    if (!rec || now > rec.resetAt) {
+        failedByAccount.set(email, { count: 1, resetAt: now + accountFailureLimit().windowMs });
+        if (failedByAccount.size > 10_000) {
+            for (const [k, v] of failedByAccount) if (now > v.resetAt) failedByAccount.delete(k);
+        }
+    } else {
+        rec.count += 1;
+    }
+}
+
+function clientIpOf(req: Request): string {
+    const cf = req.header("cf-connecting-ip");
+    const fwd = req.header("x-forwarded-for")?.split(",")[0]?.trim();
+    return (cf || fwd || req.ip || req.socket.remoteAddress || "unknown").toString();
+}
+
+/**
+ * Addresses an account has signed in from successfully (the last few). A locked account still lets these through to the password
+ * check, so someone who only knows an email cannot lock the owner out of their usual place; a guesser from anywhere else stays locked.
+ */
+const knownAddresses = new Map<string, string[]>();
+const KNOWN_ADDRESSES_MAX = 5;
+
+function noteKnownAddress(email: string, ip: string): void {
+    const list = (knownAddresses.get(email) ?? []).filter((a) => a !== ip);
+    list.push(ip);
+    knownAddresses.set(email, list.slice(-KNOWN_ADDRESSES_MAX));
+    if (knownAddresses.size > 10_000) knownAddresses.delete(knownAddresses.keys().next().value as string);
+}
+
+function rateLimited(req: Request, res: Response): boolean {
+    const ip = clientIpOf(req);
+    const peer = `socket:${req.socket.remoteAddress ?? "unknown"}`;
+    const now = Date.now();
+    const byClient = hitWindow(ip, RL_MAX, now);
+    const byPeer = hitWindow(peer, loginSocketLimit(), now);
+    if (byClient.over || byPeer.over) {
+        res.setHeader("Retry-After", String(Math.max(byClient.retryAfterS, byPeer.retryAfterS)));
         res.status(429).json({ error: "rate_limited", message: "too many attempts, try again shortly" });
         return true;
     }
@@ -190,20 +263,36 @@ export function authRouter(): Router {
             if (respondProductError(res, e)) return;
             throw e;
         }
-        const email = (body.email || "").trim().toLowerCase();
-        const password = body.password || "";
+        // A non-string email/password (an object, an array) must be a plain 400, never a thrown 500.
+        const email = (typeof body.email === "string" ? body.email : "").trim().toLowerCase();
+        const password = typeof body.password === "string" ? body.password : "";
         if (!email || !password) {
             res.status(400).json({ error: "bad_request", message: "email and password required" });
+            return;
+        }
+        // bcrypt reads at most 72 bytes; an enormous "password" is only a way to burn CPU.
+        if (email.length > 254 || password.length > 1024) {
+            res.status(400).json({ error: "bad_request", message: "email or password too long" });
+            return;
+        }
+        const now = Date.now();
+        const lockedFor = accountLockedFor(email, now);
+        if (lockedFor > 0 && !(knownAddresses.get(email) ?? []).includes(clientIpOf(req))) {
+            res.setHeader("Retry-After", String(lockedFor));
+            res.status(429).json({ error: "rate_limited", message: "too many failed attempts, try again later" });
             return;
         }
         const db = getDb();
         const user = db.verifyUserPassword(email, password);
         if (!user) {
+            noteAccountFailure(email, now);
             // Generic — never distinguish unknown user from wrong password from retired.
             res.status(401).json({ error: "invalid_credentials" });
             return;
         }
 
+        failedByAccount.delete(email);
+        noteKnownAddress(email, clientIpOf(req));
         const membership = db.listUserMemberships(user.user_id).find((m) => m.product === product);
         if (!membership) {
             res.status(403).json({ error: "no_membership" });

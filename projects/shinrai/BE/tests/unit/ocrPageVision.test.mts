@@ -60,6 +60,21 @@ test("selectRetrievedScanPages: every retrieved page of a top-ranked scan counts
     );
 });
 
+test("selectRetrievedScanPages: the search rank orders the pages when the citations are not numbered by rank", () => {
+    // A short top document is grounded whole (brainClient.ts): its parts are [1]–[k] in reading order, so citation
+    // number and rank differ. The page that ranked best comes first; a scan ranked second keeps its pages; the
+    // labels keep the citation numbers the model sees.
+    const hits = [
+        { ...scan("A", 5, 3), rank: 1 },
+        { ...scan("B", 2, 6), rank: 2 },
+        { ...scan("A", 1, 1), rank: 3 },
+    ];
+    assert.deepEqual(selectRetrievedScanPages(hits, { cap: 2 }), [
+        { document_id: "A", page: 5, ref: 3 },
+        { document_id: "B", page: 2, ref: 6 },
+    ]);
+});
+
 test("selectRetrievedScanPages: the page cap holds", () => {
     const hits = [scan("A", 1, 1), scan("A", 2, 2), scan("B", 1, 3), scan("A", 3, 4)];
     assert.equal(selectRetrievedScanPages(hits, { cap: 3 }).length, 3);

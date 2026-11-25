@@ -29,8 +29,9 @@ const OFFICE_PDF_TIMEOUT_MS = 240_000;
 function sidecarUrl(): string {
     return (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
 }
-import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
+import { MEETING_AUDIO_EXT_SET, PLAYBACK_CACHE_EXT } from "../lib/audioFormats.ts";
 import { ensurePlaybackMp3 } from "../lib/audioPlayback.ts";
+import { rememberDeletedMeetTranscript } from "../lib/google/meetTranscripts.ts";
 import { deleteDocument, documentText } from "../lib/gbrainClient.ts";
 import {
     isLocalFirst,
@@ -182,7 +183,9 @@ export function filesRouter(): Router {
         }
         const tenant = tenantOf(res);
         try {
-            const { ext } = await ensurePlaybackMp3(tenant, row.product, row.file_id, sourceExt);
+            // A recording deleted while its copy is being made gets none: its row says whether it still exists.
+            const stillWanted = () => h.getFile(row.file_id) !== null;
+            const { ext } = await ensurePlaybackMp3(tenant, row.product, row.file_id, sourceExt, stillWanted);
             const info = blobInfo(tenant, row.product, row.file_id, ext);
             if (!info) {
                 res.status(404).json({ error: "not_found" });
@@ -732,9 +735,45 @@ export function filesRouter(): Router {
             if (!isLocalFirst()) {
                 const ext = blobExtOf(row);
                 if (ext !== null) deleteBlob(tenantOf(res), row.product, row.file_id, ext);
+                // So does the MP3 made to play an audio format the browser cannot (lib/audioPlayback.ts).
+                if (ext !== null && ext !== PLAYBACK_CACHE_EXT && MEETING_AUDIO_EXT_SET.has(ext)) {
+                    deleteBlob(tenantOf(res), row.product, row.file_id, PLAYBACK_CACHE_EXT);
+                }
                 // A recording's stored transcript (TranscriptIR) is a blob of its own; it goes with the file.
                 const tx = transcriptBlobOf(row);
                 if (tx !== null) deleteBlob(tenantOf(res), row.product, tx.id, tx.ext);
+            }
+            // A deleted Google Meet transcript stays deleted: the import would bring it back otherwise.
+            rememberDeletedMeetTranscript(tenantOf(res), row.product, row);
+            // ...and the transcript the extension made of that meeting, set aside when Google's arrived, is the meeting's
+            // transcript again (routes/meetings.ts); the meeting would otherwise show none at all.
+            let meet: { source?: unknown; meeting_id?: unknown } = {};
+            try {
+                meet = JSON.parse(row.meta || "{}") as typeof meet;
+            } catch {
+                /* not a transcript of ours */
+            }
+            // A transcript built from live captions is the captions themselves: deleting it deletes them, or the next
+            // caption session of the meeting would build it again with everything the person deleted.
+            if (row.kind === "transcript" && meet.source === "live_captions" && typeof meet.meeting_id === "string") {
+                try {
+                    openNs(tenantOf(res), row.product).deleteTranscriptSegments(meet.meeting_id);
+                } catch (err) {
+                    // eslint-disable-next-line no-console
+                    console.warn(`[files] could not delete the live captions of ${meet.meeting_id}:`, err);
+                }
+            }
+            // Any other transcript of a meeting going (Google's, a recording's) may leave an earlier one to show again: the
+            // extension's that Google's had replaced, or the one built from live captions.
+            if (row.kind === "transcript" && meet.source !== "live_captions" && typeof meet.meeting_id === "string") {
+                const tenant = tenantOf(res);
+                const meetingId = meet.meeting_id;
+                void import("./meetings.ts")
+                    .then((m) => m.restoreExtensionTranscripts(tenant, row.product, meetingId))
+                    .catch((err) => {
+                        // eslint-disable-next-line no-console
+                        console.warn(`[files] could not restore the extension's transcript of ${meetingId}:`, err);
+                    });
             }
             // un-index from GBrain / local index (best-effort)
             deleteDocument(tenantOf(res), row.product, row.file_id);

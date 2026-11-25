@@ -13,11 +13,11 @@
   "overrides": {
     "@shristyverse/shinrai-fe": {
       "next": {
-        "postcss": "8.5.15"
+        "postcss": "8.5.32"
       }
     },
-    "nodemailer": "9.0.1",
-    "postcss": "8.5.15"
+
+    "postcss": "8.5.32"
   },
   "scripts": {
     "test:ingest": "cd ingest && uv run pytest -q",

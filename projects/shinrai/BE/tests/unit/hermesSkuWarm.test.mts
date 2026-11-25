@@ -105,3 +105,59 @@ test("ensureHermesRuntime fails closed when warm returns 503 (no sibling fallbac
         globalThis.fetch = original;
     }
 });
+
+// Live 2026-11-06: 12 of 60 Assistant turns failed with 503 "agent_runtime_unavailable" / "hermes sku warm unreachable".
+// The local runtime was up but busy finishing the previous run, so its /health missed the 2.5 s budget; the turn then
+// went to the warm service (a retired machine's tunnel) and failed. A slow answer is a busy runtime, not a cold one.
+const WARM_ENV = {
+    SHINRAI_HERMES_WARM_URL: "http://127.0.0.1:8899",
+    SHINRAI_SPARK_TOKEN: "tok",
+    SHINRAI_AGENT_RUNTIME_URL_CORPORATE: "http://127.0.0.1:8801",
+};
+const timeout = () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+const refused = () => Promise.reject(new TypeError("fetch failed"));
+
+async function withFetch(handler: (url: string, method: string) => Promise<Response>, fn: () => Promise<void>) {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => handler(String(input), init?.method || "GET")) as typeof fetch;
+    try {
+        await fn();
+    } finally {
+        globalThis.fetch = original;
+    }
+}
+
+test("a runtime whose /health is slow once is looked at again, and the turn goes on without warming", async () => {
+    const calls: string[] = [];
+    let probes = 0;
+    await withFetch(async (url, method) => {
+        calls.push(`${method} ${url}`);
+        if (url.endsWith("/health")) return ++probes === 1 ? timeout() : new Response("ok", { status: 200 });
+        throw new Error("must not warm a busy runtime");
+    }, () => ensureHermesRuntime("corporate", WARM_ENV));
+    assert.deepEqual(calls, ["GET http://127.0.0.1:8801/health", "GET http://127.0.0.1:8801/health"]);
+});
+
+test("a runtime that stays slow is still running: the turn goes on, nothing is warmed", async () => {
+    let warmed = false;
+    await withFetch(async (url) => {
+        if (url.endsWith("/health")) return timeout();
+        warmed = true;
+        return new Response("{}", { status: 200 });
+    }, () => ensureHermesRuntime("corporate", WARM_ENV));
+    assert.equal(warmed, false);
+});
+
+test("when the warm service cannot be reached but the runtime answers, the turn goes on", async () => {
+    let probes = 0;
+    await withFetch(async (url) => {
+        if (url.endsWith("/health")) return ++probes === 1 ? new Response("cold", { status: 503 }) : new Response("ok", { status: 200 });
+        return refused();
+    }, () => ensureHermesRuntime("corporate", WARM_ENV));
+});
+
+test("a runtime that is down and a warm service that cannot be reached still fail closed", async () => {
+    await withFetch(async () => refused(), async () => {
+        await assert.rejects(() => ensureHermesRuntime("corporate", WARM_ENV), (e: unknown) => e instanceof HermesSkuWarmError && /unreachable/.test(e.message));
+    });
+});

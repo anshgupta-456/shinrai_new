@@ -27,6 +27,7 @@ import type { CalendarEventRow, InboxMessageRow } from "../../types/shinraiDb.d.
 import { bareAddress, sameAddress } from "./triage.ts";
 import { medianReplyHours, subjectTokens } from "./inboxHealth.ts";
 import { mailboxAddress } from "./mailbox.ts";
+import { recipientsOf } from "./mailSignals.ts";
 
 /** How far either side of now a calendar event can be and still be "related". */
 const EVENT_WINDOW_MS = 14 * 86_400_000;
@@ -151,7 +152,7 @@ export function buildThreadContext(
     }
     // Recipients count as participants even when they never wrote.
     for (const m of messages) {
-        for (const to of parseJson<string[]>(m.to_addrs, [])) {
+        for (const to of recipientsOf(m.to_addrs)) {
             const addr = bareAddress(to);
             if (!addr || peopleMap.has(addr)) continue;
             peopleMap.set(addr, {
@@ -262,10 +263,10 @@ export function buildThreadContext(
                 msgs.some(
                     (m) =>
                         sameAddress(m.from_addr, counterpart.address) ||
-                        parseJson<string[]>(m.to_addrs, []).some((a) =>
+                        recipientsOf(m.to_addrs).some((a) =>
                             sameAddress(a, counterpart.address),
                         ) ||
-                        parseJson<string[]>(m.cc_addrs, []).some((a) =>
+                        recipientsOf(m.cc_addrs).some((a) =>
                             sameAddress(a, counterpart.address),
                         ),
                 );

@@ -13,7 +13,7 @@ const dir = mkdtempSync(join(tmpdir(), "shinrai-triage-"));
 process.env.SHINRAI_DB_PATH = join(dir, "triage.db");
 process.env.SUPABASE_JWT_SECRET = "a".repeat(48);
 
-// ── fake hermes runtime (task 7 suggestion turns) ────────────────────────────
+// ── fake hermes runtime: task 7's suggestion must never start a run on it ─────
 let runtimeRuns = 0;
 const fakeRuntime = createServer((req, res) => {
     if (req.method === "POST" && req.url === "/v1/runs") {
@@ -112,21 +112,29 @@ async function check(name, fn) {
     }
 }
 
+// task 7 is off unless switched on, and Core signs the suggestion itself: both set for this run.
+process.env.SHINRAI_EXTRACTION_ENABLED = "1";
+process.env.SHINRAI_MOAT_SECRET = "triage-smoke-moat-secret-".padEnd(48, "s");
+delete process.env.SHINRAI_MOAT_MINT_EXTERNAL;
+
 await check("bounded: triages at most `cap` newest messages per cycle", async () => {
     const r = await triageInboxOnce("tenant-tri", "corporate", 4);
     assert.equal(r.triaged, 4);
     assert.equal(prompts.length, 4);
-    // task 7: m-6's VALID candidate drove exactly one suggestion turn;
+    // task 7: m-6's VALID candidate became exactly one suggestion, with no agent turn;
     // m-5's past-dated candidate was rejected by validCandidate
     assert.equal(r.suggested, 1);
-    assert.equal(runtimeRuns, 1);
+    assert.equal(runtimeRuns, 0, "no model with tools reads the mail");
 });
 
-await check("task 7: suggestion lives in dock-calendar with the fence; meta carries the candidate", async () => {
+await check("task 7: one pending calendar draft; an assistant note in dock-calendar; meta carries the candidate", async () => {
+    const drafts = corp.listDrafts("pending");
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0].action_kind, "calendar_create_event");
     const turns = corp.listTurns("dock-calendar");
-    assert.ok(turns.length >= 1);
-    assert.ok(turns[0].content.includes("UNTRUSTED-EMAIL-CONTENT"));
-    assert.ok(turns[0].content.includes("calendar_create_event"));
+    assert.equal(turns.length, 1);
+    assert.equal(turns[0].role, "assistant", "never stored in the user's voice");
+    assert.ok(!turns[0].content.includes("UNTRUSTED-EMAIL-CONTENT"), "the mail is not replayed into the chat");
     const cache = corp.getEmailAiCache("m-6");
     assert.ok(cache.model_meta.includes("打ち合わせ"));
     // the past-dated candidate must NOT be in m-5 meta

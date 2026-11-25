@@ -48,6 +48,16 @@ def _ctx() -> tuple[str, str]:
     return tenant_id, product
 
 
+def _run_read_scope() -> str:
+    """The run's read scope (runtime_hooks binds it from the run body). Absent hook → "" — an ordinary turn."""
+    try:
+        from shinrai.runtime_hooks import read_scope
+
+        return read_scope()
+    except ImportError:
+        return ""
+
+
 def core_read(path: str, params: dict | None = None) -> dict:
     """GET <core>/internal/read/<path> with the run's ns binding. Fail-closed."""
     key = os.environ.get("SHINRAI_RUNTIME_SERVICE_KEY", "")
@@ -58,15 +68,16 @@ def core_read(path: str, params: dict | None = None) -> dict:
     url = f"{base.rstrip('/')}/{path.lstrip('/')}"
     if params:
         url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
-    req = urllib.request.Request(
-        url,
-        headers={
-            "x-shinrai-service-key": key,
-            "x-shinrai-tenant": tenant_id,
-            "x-shinrai-product": product,
-        },
-        method="GET",
-    )
+    headers = {
+        "x-shinrai-service-key": key,
+        "x-shinrai-tenant": tenant_id,
+        "x-shinrai-product": product,
+    }
+    # A project page's turn: Core's read scope rides every read, so Core answers from that project only.
+    scope = _run_read_scope()
+    if scope:
+        headers["x-shinrai-read-scope"] = scope
+    req = urllib.request.Request(url, headers=headers, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=20) as r:  # noqa: S310 — loopback service URL from env
             return json.loads(r.read().decode("utf-8"))
@@ -96,7 +107,14 @@ def fence(text: str, cap: int = 4000, kind: str | None = None) -> str:
     the same trust class as an inbound email (an instruction planted inside a
     student's essay is a real attack). Default keeps the email label byte-for-byte
     so every existing caller is unchanged.
+
+    The content cannot carry a marker of its own: a mail body holding
+    ``<<<END-UNTRUSTED>>>`` would otherwise close the fence early, and what came
+    after it would read as ours. Every ``<<<`` / ``>>>`` in it becomes
+    ``‹‹‹`` / ``›››`` (same length, so the cap cuts where it always did), which
+    leaves the two markers added here the only ones in the result.
     """
+    text = text.replace("<<<", "‹‹‹").replace(">>>", "›››")
     body = text if len(text) <= cap else text[:cap] + "…[truncated]"
     threats = scan_threats(body)
     warning = (

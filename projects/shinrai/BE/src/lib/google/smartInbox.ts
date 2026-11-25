@@ -298,6 +298,20 @@ export function isMachineSender(raw: string): boolean {
 }
 
 /**
+ * Does a thread look like bulk mail (a newsletter, a job alert, a digest, marketing)? The same signals classifyThread's
+ * newsletter rule uses, without the personal-correspondent context it has: Gmail's Promotions / Social / Forums tabs, the
+ * sender's own List-Unsubscribe / List-Id / Precedence headers, or a machine sender with an unsubscribe / mailer footer.
+ * Projects use it so a mailing that merely mentions a project's word is suggested, never filed on words alone.
+ */
+export function looksLikeBulkMail(input: { labels: string[]; lastFrom: string; lastHeaders?: string | null; lastBody: string }): boolean {
+    if (input.labels.some((l) => BULK_GMAIL_CATEGORIES.has(l))) return true;
+    if (isListMail(parseSignals(input.lastHeaders))) return true;
+    const body = input.lastBody || "";
+    if (isMachineSender(input.lastFrom) && UNSUBSCRIBE_MARKER.test(body)) return true;
+    return BULK_FOOTER_MARKER.test(body);
+}
+
+/**
  * How long an unanswered personal mail stays in Needs Reply: SHINRAI_NEEDS_REPLY_DAYS, default 14. Read when used, not
  * when the module loads (a setting read at load time sees the environment before `.env` is in it).
  */
@@ -603,7 +617,8 @@ export function classifyThread(input: ClassifyInput): SmartClassification {
                     .reverse()
                     .map((m) => m.from_addr)
                     .find((f) => f && !sameAddress(f, myAddress)) ??
-                jsonArray(last?.to_addrs)[0] ??
+                // split like toList: an entry stored before recipient lines were split can hold the whole To line
+                toList[0] ??
                 "";
             followUp = {
                 thread_id: thread.thread_id,

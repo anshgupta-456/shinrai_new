@@ -75,6 +75,9 @@ import { ensureWorkspace } from "./workspace.ts";
 /** Open (or reuse) the workspace catalog chat store for (tenant, product). */
 const _storeCache = new Map<string, LocalChatStore>();
 
+/** Forgotten IMAP Message-IDs kept in a workspace, newest first (the same bound as the Core store). */
+const FORGOTTEN_MESSAGES_KEPT = 50_000;
+
 export type LocalChatSearchHit = {
     chat_id: string;
     title: string;
@@ -167,6 +170,11 @@ export class LocalChatStore {
             // rehydrated turn carries no chips rather than pretending to.
             citations: "",
             verifications: "",
+            // ...nor a run-stats column: a rehydrated turn shows no token line and
+            // does not feed the context meter until the next answer.
+            run_stats: "",
+            // ...nor a trajectory column: a rehydrated turn has no Trajectory rows.
+            trajectory: "",
         };
     }
 
@@ -1176,6 +1184,38 @@ export class LocalChatStore {
         this.db.prepare(`DELETE FROM inbox_threads WHERE thread_id = ?`).run(threadId);
     }
 
+    /** The same contract as the Core store (db/shinraiDb.ts): the ids of an IMAP thread the inbox forgot, the newest `keep` kept. */
+    rememberForgottenMessages(messageIds: readonly string[], keep = FORGOTTEN_MESSAGES_KEPT): void {
+        if (messageIds.length === 0) return;
+        const now = new Date().toISOString();
+        // REPLACE, not an update: an id forgotten again is the newest, ties within one millisecond included (rowid breaks them).
+        const put = this.db.prepare(`INSERT OR REPLACE INTO inbox_forgotten_messages (message_id, forgotten_at) VALUES (?, ?)`);
+        this.db.transaction(() => {
+            for (const id of messageIds) put.run(id, now);
+            this.db
+                .prepare(
+                    `DELETE FROM inbox_forgotten_messages WHERE rowid IN
+                         (SELECT rowid FROM inbox_forgotten_messages ORDER BY forgotten_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
+                )
+                .run(Math.max(0, Math.floor(keep)));
+        })();
+    }
+
+    isForgottenMessage(messageId: string): boolean {
+        return this.db.prepare(`SELECT 1 FROM inbox_forgotten_messages WHERE message_id = ?`).get(messageId) !== undefined;
+    }
+
+    /**
+     * One stored message by its id, or null. The IMAP sync asks before it stores: without this read every Message-ID looked new
+     * here, so a second mail under a stored one's id rewrote it and no reply found the message it answers.
+     */
+    getInboxMessage(messageId: string): InboxMessageRow | null {
+        const row = this.db
+            .prepare(`SELECT * FROM inbox_messages WHERE message_id = ?`)
+            .get(messageId) as Omit<InboxMessageRow, "tenant_id" | "product"> | undefined;
+        return row ? { tenant_id: this.tenantId, product: this.product, ...row } : null;
+    }
+
     upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow {
         this.db
             .prepare(
@@ -1243,13 +1283,45 @@ export class LocalChatStore {
         ).map((r) => r.thread_id);
     }
 
-    listRecipientsOfMessagesFrom(address: string): string[] {
+    /** The same contract as the Core store (db/shinraiDb.ts): Gmail threads whose stored labels say they may have left the inbox. */
+    listThreadsMaybeOutsideInbox(afterThreadId: string, limit: number): string[] {
+        return (
+            this.db
+                .prepare(
+                    `SELECT t.thread_id FROM inbox_threads t
+                     WHERE t.account_id = 'google-primary' AND t.thread_id > ?
+                       AND EXISTS (SELECT 1 FROM inbox_messages m WHERE m.thread_id = t.thread_id)
+                       AND (instr(t.labels, '"INBOX"') = 0 OR instr(t.labels, '"SPAM"') > 0 OR instr(t.labels, '"TRASH"') > 0
+                            OR EXISTS (SELECT 1 FROM inbox_messages m
+                                       WHERE m.thread_id = t.thread_id AND (instr(m.labels, '"SPAM"') > 0 OR instr(m.labels, '"TRASH"') > 0)))
+                     ORDER BY t.thread_id LIMIT ?`,
+                )
+                .all(afterThreadId, Math.max(1, Math.floor(limit))) as { thread_id: string }[]
+        ).map((r) => r.thread_id);
+    }
+
+    /**
+     * The same contract as the Core store (db/shinraiDb.ts): only mail the owner SENT counts — a SENT label, or a Gmail thread
+     * ('google-primary') stored before message labels were kept — and only rows whose From line `isOwner` accepts; without it,
+     * none. A From line is the sender's to write: counting any that held the owner's address let a display name make strangers
+     * "people the owner writes to".
+     */
+    listRecipientsOfMessagesFrom(address: string, isOwner: (fromAddr: string) => boolean): string[] {
         const a = address.trim().toLowerCase();
         if (a === "") return [];
         const rows = this.db
-            .prepare(`SELECT to_addrs, cc_addrs FROM inbox_messages WHERE instr(lower(from_addr), ?) > 0`)
-            .all(a) as Array<{ to_addrs: string; cc_addrs: string }>;
-        return rows.flatMap((r) => [r.to_addrs, r.cc_addrs]);
+            .prepare(
+                `SELECT m.from_addr, m.to_addrs, m.cc_addrs FROM inbox_messages m
+                 WHERE instr(lower(m.from_addr), ?) > 0
+                   AND (instr(m.labels, '"SENT"') > 0
+                        OR (m.labels = '[]'
+                            AND EXISTS (SELECT 1 FROM inbox_threads t
+                                        WHERE t.thread_id = m.thread_id AND t.account_id = 'google-primary')
+                            AND NOT EXISTS (SELECT 1 FROM inbox_messages o
+                                            WHERE o.thread_id = m.thread_id AND o.labels <> '[]')))`,
+            )
+            .all(a) as Array<{ from_addr: string; to_addrs: string; cc_addrs: string }>;
+        return rows.filter((r) => isOwner?.(r.from_addr) === true).flatMap((r) => [r.to_addrs, r.cc_addrs]);
     }
 
     listThreadMessages(threadId: string): InboxMessageRow[] {

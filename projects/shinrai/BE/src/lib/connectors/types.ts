@@ -49,6 +49,8 @@ export interface ConnectorStatus {
     /** Granted scope names — display + least-privilege review. Never secrets. */
     permissions: string[];
     capabilities: ConnectorCapability[];
+    /** The account is stored but its login no longer works (revoked or expired): only reconnecting fixes it. */
+    needs_reconnect?: boolean;
     sync: {
         state: SyncState;
         /** ISO timestamp of the last successful read, or null. */

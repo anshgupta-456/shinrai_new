@@ -25,8 +25,10 @@ import { openNs } from "../nsDb.ts";
 import type { Product } from "../product.ts";
 import type { InboxMessageRow } from "../../types/shinraiDb.d.ts";
 import { llmComplete } from "../llm.ts";
-import { CONVERSATION_SUMMARY_SIG, buildMessages } from "../prompts.ts";
+import { CONVERSATION_SUMMARY_SIG, buildMessages, fenceSafe } from "../prompts.ts";
 import { bareAddress, parseUiLocale, sameAddress, type UiLocale } from "./triage.ts";
+import { oneLine } from "../brainClient.ts";
+import { normaliseLineBreaks } from "./emailBrainIndex.ts";
 import { mailboxAddress } from "./mailbox.ts";
 
 /** Per-message body budget. 40 messages × 1200 chars stays inside a 64k context. */
@@ -97,12 +99,32 @@ function firstLine(text: string): string {
         .slice(0, 140);
 }
 
-/** Build the numbered, fenced transcript the model reads. */
+/** A body line that could pass for a message header ("[1] From: …") or the "---" between messages. */
+const TRANSCRIPT_FORGED_LINE = /^[\s\p{Cf}]*(?:\[\d+\]\s*From:|---)/u;
+
+/**
+ * A message body with every line that could pass for a header or a separator quoted ("> "), judged on its NFKC form so
+ * the full-width "［１］ Ｆｒｏｍ：" counts too. Every kind of line break is "\n" first, so none starts a line unseen.
+ */
+function transcriptSafe(text: string): string {
+    return normaliseLineBreaks(text)
+        .split("\n")
+        .map((line) => (TRANSCRIPT_FORGED_LINE.test(line.normalize("NFKC")) ? `> ${line}` : line))
+        .join("\n");
+}
+
+/**
+ * Build the numbered, fenced transcript the model reads. The sender writes From, Sent and the body, so none of them may
+ * start a line of their own: a U+2028 in a quoted local part (mailparser keeps it) or a body line "[1] From: owner@…"
+ * read as a message of the owner's, and the model cites [1] — the owner's real message — for the outsider's words.
+ */
 function renderTranscript(messages: InboxMessageRow[]): string {
     return messages
         .map((m, i) => {
-            const body = (m.body_text || m.snippet || "").replace(/\r/g, "").trim();
-            return `[${i + 1}] From: ${m.from_addr} | Sent: ${m.sent_at}\n${body.slice(0, PER_MESSAGE_CAP)}`;
+            const body = transcriptSafe((m.body_text || m.snippet || "").trim());
+            const from = fenceSafe(oneLine(m.from_addr || "")) || "unknown";
+            const sent = fenceSafe(oneLine(m.sent_at || "")) || "unknown";
+            return `[${i + 1}] From: ${from} | Sent: ${sent}\n${fenceSafe(body.slice(0, PER_MESSAGE_CAP))}`;
         })
         .join("\n\n---\n\n");
 }
@@ -220,9 +242,9 @@ export async function summarizeConversation(
     const msgs = buildMessages(
         CONVERSATION_SUMMARY_SIG,
         {
-            Subject: thread.subject.slice(0, 300),
             MessageCount: String(messages.length),
-            Thread: `${FENCE_OPEN}\n${renderTranscript(messages)}\n${FENCE_CLOSE}`,
+            // The subject is the sender's words too: inside the fence with the messages.
+            Thread: `${FENCE_OPEN}\nSubject: ${fenceSafe(oneLine(thread.subject).slice(0, 300))}\n\n${renderTranscript(messages)}\n${FENCE_CLOSE}`,
         },
         locale,
     );

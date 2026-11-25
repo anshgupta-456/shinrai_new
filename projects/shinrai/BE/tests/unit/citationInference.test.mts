@@ -134,3 +134,43 @@ test("text after a marker is a claim only to the end of its own line: a followin
     assert.equal(verifyCitations("[1] Revenue rose 12% in Q3.", [cite(1, "b")], { numbersByRef: { 1: ["99"] } })[0].status, "partial");
     assert.equal(verifyCitations("[1] Revenue rose 12% in Q3.", [cite(1, "b")], { numbersByRef: { 1: ["12"] } })[0].status, "supported");
 });
+
+// ── measured 2026-11-06 through the full Assistant: 2 of 6 answers without a Sources row were these two defects ──────────────────
+const MAIL = [cite(1, "mail")];
+
+test("a negative fact inside an answer is not a refusal: only the answer's opening decides that", () => {
+    const text = { 1: "I joined Electronic Data Systems (EDS) over 12 years ago and have supported numerous accounts in diverse industries in technical and business roles. Unfortunately I don't have the opportunity to work in the energy industry within EDS." };
+    const answer =
+        "According to her email, Rebecca Quenet joined Electronic Data Systems (EDS) over 12 years ago and has supported numerous accounts in diverse industries. " +
+        "She also mentions that she does not have the opportunity to work in the energy industry within EDS.";
+    assert.deepEqual(inferCitations(answer, MAIL, text).map((v) => [v.ref, v.status]), [[1, "supported"]]);
+});
+
+test("a refusal is still recognised in the opening, including 'no excerpt …' and '… does not exist in …'", () => {
+    const text = { 1: "No one would show a decent bid for a 16-hr preschedule in SERC. Robert Bailey sent the schedule on 07/26/2001." };
+    for (const refusal of [
+        "No excerpt in the provided sources contains a bid price for a 16 hour average in SERC. Source [1] mentions that no one would show a decent bid for a 16-hr preschedule.",
+        "The requested email from Robert Bailey sent on 07/26/2001 does not exist in the provided excerpts. The available excerpts mention the SERC preschedule.",
+        "None of the provided excerpts gives the SERC bid for a 16-hr preschedule.",
+        // a short first segment ("Dr.") is not the whole opening
+        "Dr. Bailey's schedule email does not contain the SERC bid for a 16-hr preschedule.",
+    ]) {
+        assert.deepEqual(inferCitations(refusal, MAIL, text), [], refusal);
+    }
+});
+
+test("'does not exist' as a fact is not a refusal", () => {
+    const text = { 1: "When a resource is told to reduce deliveries to relieve local congestion and a Market Solution does not exist, the net effect for the QSE is zero." };
+    const answer = "When a resource reduces deliveries to relieve local congestion and a Market Solution does not exist, the net effect for the QSE is zero.";
+    assert.deepEqual(inferCitations(answer, MAIL, text).map((v) => v.ref), [1]);
+});
+
+test("a decimal written without its leading zero is the same figure: '.145' in the source supports '0.145' in the answer", () => {
+    const text = { 1: "The fee per Geoff Storey the trader is .145 cents per mm that we owe them for the exchange. This is also known as a spread fee." };
+    const out = inferCitations("The exchange fee, also known as the spread fee, is 0.145 cents per mm.", MAIL, text);
+    assert.deepEqual(out.map((v) => [v.ref, v.status]), [[1, "supported"]]);
+    // and the verifier reads it the same way when the model writes the marker
+    assert.equal(verifyCitations("The spread fee is 0.145 cents per mm [1].", MAIL, { numbersByRef: { 1: ["0.145"] } })[0].status, "supported");
+    // a dot after a letter is not a decimal point: "file.145" is not the figure 0.145
+    assert.deepEqual(inferCitations("Saved as file.145 today.", MAIL, { 1: "The fee is 0.145 per unit." }), []);
+});

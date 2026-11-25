@@ -9,6 +9,8 @@
 import { Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { brainAvailable, listMemory, searchRaw } from "../lib/gbrainClient.ts";
+import { labelSearchSources } from "../lib/brainSourceKind.ts";
+import { openMirrorStore } from "../lib/localFirst/index.ts";
 import {
     isLocalFirst,
     LocalFirstConfigError,
@@ -33,7 +35,7 @@ export function brainRouter(): Router {
         if (isLocalFirst()) {
             try {
                 const body = await localSearch(tenantOf(res), product, query);
-                res.json(body);
+                res.json(labelSearchSources(body, (id) => openMirrorStore(tenantOf(res), product).getFile(id)));
                 return;
             } catch (err) {
                 if (err instanceof LocalFirstConfigError) {
@@ -53,7 +55,7 @@ export function brainRouter(): Router {
         }
         const out = await searchRaw(tenantOf(res), product, query);
         if (out.ok) {
-            res.json(out.body);
+            res.json(labelSearchSources(out.body, (id) => openMirrorStore(tenantOf(res), product).getFile(id)));
             return;
         }
         // reachable non-200 carries the upstream status; an exception does not

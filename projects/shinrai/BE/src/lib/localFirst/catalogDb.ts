@@ -191,6 +191,14 @@ export function ensureCatalogSchema(db: Database.Database): void {
       why TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
+    -- Message-IDs of IMAP threads the inbox forgot (an archive or a trash deletes the rows): a new mail under one is not that
+    -- message, and takes neither its key nor its thread (lib/imap/imapClient.ts leftTraces). Bounded in chats.ts.
+    CREATE TABLE IF NOT EXISTS inbox_forgotten_messages (
+      message_id TEXT PRIMARY KEY,
+      forgotten_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_inbox_forgotten_messages_age
+      ON inbox_forgotten_messages(forgotten_at);
     CREATE TABLE IF NOT EXISTS memory_facts (
       fact_id TEXT PRIMARY KEY,
       content TEXT NOT NULL,

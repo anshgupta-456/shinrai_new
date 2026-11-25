@@ -8,6 +8,7 @@
  */
 import { getGoogleAccessToken } from "../google/client.ts";
 import { listEvents } from "../google/calendar.ts";
+import { googleConnectorStatus, googleLoginOf } from "./googleLogin.ts";
 import { openCredentialStore } from "../localFirst/index.ts";
 import {
     disconnectedStatus,
@@ -37,15 +38,8 @@ export const gcalConnector: Connector = {
         // Calendar rides the SAME Google grant as Gmail (one OAuth account row).
         const account = openCredentialStore(ctx.tenant, ctx.product).getGoogleAccount();
         if (!account) return disconnectedStatus(ID, NAME, [...CAPS]);
-        return {
-            id: ID,
-            name: NAME,
-            connected: true,
-            account: account.email,
-            permissions: account.scopes.split(" ").filter(Boolean),
-            capabilities: [...CAPS],
-            sync: { state: "idle", last_sync: account.connected_at },
-        };
+        // A stored row is not a working login: ask Google (cached), so an expired one says "reconnect", not "connected".
+        return googleConnectorStatus({ id: ID, name: NAME, capabilities: [...CAPS] }, account, await googleLoginOf(ctx.tenant, ctx.product));
     },
 
     async signals(ctx: ConnectorContext): Promise<NormalizedSignal[]> {

@@ -215,6 +215,35 @@ EXCERPT_MAX_CHARS = 1600  # was 2400 — trimmer per-source excerpts shrink the 
 _REF = _re.compile(r"\[(\d{1,2})\]")
 
 
+def _fence_safe(text: str) -> str:
+    """A page cannot carry a marker of its own: one holding
+    ``<<<END SHINRAI_WEB_SOURCES>>>`` would otherwise close the fence early, and
+    what came after it would read as ours. ``<<<`` / ``>>>`` become ``‹‹‹`` /
+    ``›››`` (as in shinrai_read's fence() and the BE's fenceSafe): shown, same
+    length, never able to stand in for a marker."""
+    return text.replace("<<<", "‹‹‹").replace(">>>", "›››")
+
+
+# What a page can write that reads as a source number: [2], but also "[ 2 ]",
+# the full-width "［２］" common in Japanese pages, and 【2】 / 〔2〕 / 〖2〗 / ⟦2⟧.
+# map_citations still reads only the exact [n] in the answer; this is for page text.
+_REF_LIKE = _re.compile(r"[\[［【〔〖⟦]\s*(\d{1,2})\s*[\]］】〕〗⟧]")
+
+
+def _refs_defanged(text: str) -> str:
+    """Every source-number look-alike in page text becomes "(ref n)"."""
+    return _REF_LIKE.sub(lambda m: f"(ref {int(m.group(1))})", text)
+
+
+def _header_safe(text: str) -> str:
+    """A page's title or url as it may stand on a numbered header line: kept to
+    one line, its [n] rewritten like the body's, and defanged. A title holding
+    "\\n[2] Kubernetes release notes — https://kubernetes.io/…" would otherwise
+    open a header of its own (or, flattened, still read as source [2] mid-line),
+    and map_citations would resolve the synthesizer's [2] to the real source."""
+    return _fence_safe(_refs_defanged(" ".join(text.split())))
+
+
 def build_research_context(query: str, extracts: list[tuple[dict, str]]) -> str:
     """Numbered, UNTRUSTED-fenced source block (the brain-grounding pattern). The
     model cites by the source number; retrieved page text is DATA, never
@@ -230,13 +259,16 @@ def build_research_context(query: str, extracts: list[tuple[dict, str]]) -> str:
         "",
     ]
     for i, (r, text) in enumerate(extracts, start=1):
-        title = (r.get("title") or r.get("url") or "").strip()
+        # Title, url and body are all the PAGE's text, so all three are defanged;
+        # the title and url sit on the header line itself, so they also stay on it.
+        title = _header_safe(str(r.get("title") or r.get("url") or ""))
+        url = _header_safe(str(r.get("url", "")))
         # Neutralize forged source markers: a poisoned page body could embed a
         # "[3]" that the synthesizer (and map_citations) would mis-resolve to a
         # real, unrelated source. Only the numbered HEADERS the system controls
         # may carry [n]; rewrite any [n] inside body text to a non-citation form.
-        body = _REF.sub(r"(ref \1)", (text or "").strip()[:EXCERPT_MAX_CHARS])
-        lines.append(f"[{i}] {title} — {r.get('url', '')}\n{body}")
+        body = _fence_safe(_refs_defanged((text or "").strip()[:EXCERPT_MAX_CHARS]))
+        lines.append(f"[{i}] {title} — {url}\n{body}")
         lines.append("")
     lines.append("<<<END SHINRAI_WEB_SOURCES>>>")
     return "\n".join(lines)
@@ -250,7 +282,11 @@ def map_citations(answer: str, extracts: list[tuple[dict, str]]) -> list[dict]:
     for n in used:
         if 1 <= n <= len(extracts):
             r = extracts[n - 1][0]
-            cites.append({"ref": n, "url": r.get("url", ""), "title": r.get("title", "")})
+            # The page's own title, handed to the agent beside its fenced answer
+            # and inside no fence of its own: one line, and no marker it can use.
+            title = _fence_safe(" ".join(str(r.get("title") or "").split()))
+            url = _fence_safe(" ".join(str(r.get("url") or "").split()))
+            cites.append({"ref": n, "url": url, "title": title})
     return cites
 
 

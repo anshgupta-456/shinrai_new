@@ -33,6 +33,10 @@ const NAMED_ENTITIES: Record<string, string> = {
     rsquo: "’",
     ldquo: "“",
     rdquo: "”",
+    // Invisible joiners and the soft hyphen: preheader filler in marketing mail (a grapheme joiner and &zwnj;, hundreds of times).
+    zwnj: "",
+    zwj: "",
+    shy: "",
 };
 
 /** One pass, so `&amp;lt;` becomes the text `&lt;` and is not decoded a second time. */
@@ -52,6 +56,8 @@ export function htmlToPlainText(html: string): string {
     let s = html;
     // Comments first (Outlook's conditional `<!--[if mso]> … <![endif]-->` is one), then blocks that hold no text.
     s = s.replace(/<!--[\s\S]*?-->/g, " ");
+    // The document type declaration (`<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 …">`) is not a tag the rule below reads.
+    s = s.replace(/<!doctype\b[^>]*>/gi, " ");
     s = s.replace(/<(script|style|head|title|noscript|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
     // Structure becomes whitespace: line breaks for blocks, a space between table cells.
     s = s.replace(/<(br|hr)\b[^>]*>/gi, "\n");
@@ -60,6 +66,8 @@ export function htmlToPlainText(html: string): string {
     // Every other tag is dropped WITHOUT inserting a space, so `inter<b>national</b>` stays one word.
     s = s.replace(/<\/?[a-z][^>]*>/gi, "");
     s = decodeEntities(s);
+    // Invisible filler characters carry no text (a grapheme joiner, zero-width spaces and joiners, the BOM, soft hyphens).
+    s = s.replace(/[\u034F\u200B-\u200D\u2060\uFEFF\u00AD]+/gu, "");
     return s
         .replace(/[ \t 　]+/g, " ")
         .replace(/ *\n */g, "\n")

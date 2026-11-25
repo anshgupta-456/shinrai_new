@@ -18,6 +18,7 @@ import { openCredentialStore } from "../lib/localFirst/index.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { buildImapAccountConfig, ImapConfigError } from "../lib/imap/imapConfig.ts";
 import { assertMailHostAllowed } from "../lib/imap/mailHostGuard.ts";
+import { classifyMailConnectError, MAIL_CONNECT_MESSAGE } from "../lib/imap/connectError.ts";
 import { testImapConnection, syncImapInboxOnce } from "../lib/imap/imapClient.ts";
 import { encryptSecret } from "../lib/google/tokenStore.ts";
 import { hasCredentialEncryption } from "../lib/cryptoKeys.ts";
@@ -81,11 +82,11 @@ export function imapRouter(): Router {
         try {
             await testImapConnection(config);
         } catch (e) {
-            res.status(400).json({
-                error: "connect_failed",
-                message: "could not connect to the IMAP server with these settings",
-                detail: (e as Error).message?.slice(0, 200),
-            });
+            // A reason, not the error's own text: that named which internal hosts and ports answer (connectError.ts).
+            const reason = classifyMailConnectError(e);
+            // eslint-disable-next-line no-console
+            console.warn(`[imap] connect test failed for ${tenantOf(res)}/${ctx.product}: ${reason}: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+            res.status(400).json({ error: "connect_failed", reason, message: MAIL_CONNECT_MESSAGE[reason] });
             return;
         }
 
@@ -126,7 +127,10 @@ export function imapRouter(): Router {
             const r = await syncImapInboxOnce(tenantOf(res), ctx.product);
             res.json({ ok: true, ...r });
         } catch (e) {
-            res.status(502).json({ error: "sync_failed", message: (e as Error).message?.slice(0, 200) });
+            const reason = classifyMailConnectError(e);
+            // eslint-disable-next-line no-console
+            console.warn(`[imap] manual sync failed for ${tenantOf(res)}/${ctx.product}: ${reason}: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+            res.status(502).json({ error: "sync_failed", reason, message: MAIL_CONNECT_MESSAGE[reason] });
         }
     });
 

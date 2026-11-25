@@ -147,7 +147,7 @@ test("an ended meeting's transcript is imported onto its calendar event — spea
     const s = stored[0]!;
     assert.equal(s.meetingId, "ev-weekly");
     assert.equal(s.title, "Weekly sync");
-    assert.deepEqual(s.segments.map((x) => x.speaker), ["佐藤 太郎", "Guest Mei", "Speaker 1"]);
+    assert.deepEqual(s.segments.map((x) => x.speaker), ["佐藤 太郎", "Guest Mei (guest)", "Speaker 1"]);
     assert.equal(s.segments[0]!.start, 10);
     assert.equal(s.segments.length, 3, "the second page of entries was read");
     assert.equal(s.source.transcript, "conferenceRecords/c1/transcripts/t1");

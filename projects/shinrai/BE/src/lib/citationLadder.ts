@@ -42,7 +42,9 @@ export function refsInMarker(marker: string): number[] {
     }
     return refs;
 }
-const NUM_RE = /(?<![A-Za-z0-9.])[-+]?\d{1,12}(?:,\d{3})*(?:\.\d+)?/g;
+// A decimal written without its leading zero (".145 cents", "$.08") is a figure too: measured 2026-11-06, an e-mail's ".145" never
+// matched the answer's "0.145", so the answer got no source. A dot after a letter or digit ("v.2", "file.145") is not one.
+const NUM_RE = /(?<![A-Za-z0-9.])(?:[-+]?\d{1,12}(?:,\d{3})*(?:\.\d+)?|\.\d+)/g;
 const YEAR_RE = /^(?:19|20)\d{2}$/;
 
 /** Extract unique 1-based citation refs from the assistant answer. */
@@ -170,7 +172,29 @@ const MAX_INFERRED = 4;
 const URL_OR_EMAIL_RE = /https?:\/\/[^\s)\]>,;]+|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gi;
 const WORD_RE = /[A-Za-z][A-Za-z'’-]{4,}/g;
 const REFUSAL_RE =
-    /\b(?:cannot|can't|can not|couldn't|could not|unable to|not able to)\s+(?:find|locate|see|determine|answer)\b|\bno (?:information|mention|record|data|results?|relevant)\b|\bnot (?:found|mentioned|provided|available)\b|\bdo(?:es)? not (?:contain|include|mention|provide|list|specify|have)\b|\bdon't (?:contain|include|mention|have)\b/i;
+    /\b(?:cannot|can't|can not|couldn't|could not|unable to|not able to)\s+(?:find|locate|see|determine|answer)\b|\bno (?:information|mention|record|data|results?|relevant)\b|\bnot (?:found|mentioned|provided|available)\b|\bdo(?:es)? not (?:contain|include|mention|provide|list|specify|have)\b|\bdon't (?:contain|include|mention|have)\b|\bno excerpts?\b|\bnone of the (?:retrieved|provided|available)\b|\bdo(?:es)? not exist in\b|\bis not (?:present|included) in\b/i;
+const OPENING_BOUNDARY_RE = /[.!?]["'”’)]?\s|\n/g;
+const MIN_OPENING_CHARS = 25;
+
+/**
+ * A refusal says so at once ("I cannot find…", "The excerpts do not contain…", "No excerpt… contains…"), so only the answer's opening
+ * sentence decides it. Searching the whole answer took a negative FACT for a refusal — "she does not have the opportunity to work in
+ * energy" — and that answer lost every source. Measured 2026-11-06 on 88 answers to questions the corpus cannot answer and 704 answers
+ * judged correct: the opening catches all 80 genuine refusals (the other 8 answered from a copy or a sibling e-mail) and mistakes 3
+ * correct answers for one; the whole-answer test missed 3 refusals and mistook 8.
+ */
+function isRefusal(answer: string): boolean {
+    const text = answer.trim();
+    let end = text.length;
+    for (const m of text.matchAll(OPENING_BOUNDARY_RE)) {
+        const cut = (m.index ?? 0) + m[0].length;
+        if (cut >= MIN_OPENING_CHARS) {
+            end = cut;
+            break;
+        }
+    }
+    return REFUSAL_RE.test(text.slice(0, end));
+}
 const STOP = new Set(
     "about above after again against based because before being below between brochure could document documents excerpt excerpts following from here information into other provided shown since should their there these they this those through under until using which while would your answer according page pages source sources details related includes include included overall specifically".split(" "),
 );
@@ -188,12 +212,73 @@ function distinctiveWords(text: string): Set<string> {
     return out;
 }
 
+// ── stale numbers: a marker that names no source of THIS turn ──────────────────────────────────────────────────────────────────────
+// In a conversation the model sees its earlier answers, and it reuses their numbers: live 2026-11-06 a follow-up quoted the right
+// passage word for word and cited it "[12]" — the number that passage had one turn earlier — while this turn's sources ran [1]–[10] and
+// the passage was [3]. The verifier calls such a marker unsupported, and the user gets a chip that leads nowhere. Repair decides from the
+// text, exactly as inferCitations does: the claim next to the stale number is matched against this turn's passages; the number becomes
+// the passage(s) holding the claim, or is removed when none does. A number that names a real source is never touched.
+
+export interface CitationRepair {
+    content: string;
+    /** One entry per marker that named a source this turn does not have: its numbers before and after. */
+    changes: { from: number[]; to: number[] }[];
+}
+
+const MAX_REPLACEMENTS = 2;
+const SENTENCE_END_RE = /[.!?]["'”’)]?\s+/g;
+
+/** The claim a marker stands for: the sentence it ends (on its own line); `after` is the text it introduces, up to the next marker. */
+function claimAround(answer: string, start: number, end: number): { before: string; after: string } {
+    const lineStart = answer.lastIndexOf("\n", start - 1) + 1;
+    const line = answer.slice(lineStart, start);
+    const sentences = line.split(SENTENCE_END_RE).filter((s) => s.replace(/[\s*_>"'“”]/g, "").length > 0);
+    const before = sentences.length ? sentences[sentences.length - 1]! : "";
+    const rest = answer.slice(end, end + 1200);
+    const next = rest.search(REF_RE);
+    const upToNext = next >= 0 ? rest.slice(0, next) : rest;
+    const paragraphs = upToNext.split(/\n\s*\n/);
+    return { before, after: paragraphs.slice(0, 2).join("\n\n") };
+}
+
+export function repairCitationMarkers(
+    answer: string,
+    citations: AnswerCitation[],
+    textByRef: Record<number, string> | undefined,
+): CitationRepair {
+    if (!answer || citations.length === 0) return { content: answer, changes: [] };
+    const known = new Set(citations.map((c) => c.ref));
+    const changes: CitationRepair["changes"] = [];
+    let out = "";
+    let last = 0;
+    for (const m of answer.matchAll(REF_RE)) {
+        const refs = refsInMarker(m[0]);
+        if (refs.length === 0 || refs.every((r) => known.has(r))) continue;
+        const start = m.index ?? 0;
+        const end = start + m[0].length;
+        // The numbers inside markers are not claims: "[12]" must not make a passage holding "12" a source.
+        const { before, after } = claimAround(answer, start, end);
+        const supporting = (window: string) =>
+            textByRef ? inferCitations(window.replace(REF_RE, " "), citations, textByRef).map((v) => v.ref) : [];
+        let found = supporting(before);
+        if (found.length === 0) found = supporting(`${before} ${after}`);
+        const next = [...new Set([...refs.filter((r) => known.has(r)), ...found.slice(0, MAX_REPLACEMENTS)])];
+        changes.push({ from: refs, to: next });
+        let cut = start;
+        if (next.length === 0) while (cut > last && (answer[cut - 1] === " " || answer[cut - 1] === "\t")) cut--;
+        out += answer.slice(last, cut) + (next.length ? `[${next.join(", ")}]` : "");
+        last = end;
+    }
+    if (changes.length === 0) return { content: answer, changes };
+    return { content: out + answer.slice(last), changes };
+}
+
 export function inferCitations(
     answer: string,
     citations: AnswerCitation[],
     textByRef: Record<number, string> | undefined,
 ): CitationVerificationEvent[] {
-    if (!textByRef || citations.length === 0 || !answer.trim() || REFUSAL_RE.test(answer)) return [];
+    if (!textByRef || citations.length === 0 || !answer.trim() || isRefusal(answer)) return [];
     const urls = [...new Set([...answer.matchAll(URL_OR_EMAIL_RE)].map((m) => normUrl(m[0])))];
     const answerNoUrls = answer.replace(URL_OR_EMAIL_RE, " ");
     const numbers = [...new Set(extractNumbers(answerNoUrls))];

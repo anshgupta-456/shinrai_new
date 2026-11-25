@@ -23,6 +23,7 @@ for (const k of ["SHINRAI_EMAIL_INGEST", "SHINRAI_FACTORY_BRAIN_URL"]) delete pr
 let down = false;
 let delayMs = 0;
 const indexed = []; // every POST /index the fake ACCEPTED
+const deleted = []; // every POST /documents/delete's document id
 let attempts = 0;
 const brain = createServer(async (req, res) => {
     const chunks = [];
@@ -38,6 +39,12 @@ const brain = createServer(async (req, res) => {
         indexed.push(body);
         res.writeHead(200, { "content-type": "application/json" });
         return res.end(JSON.stringify({ ok: true, chunks_indexed: body.chunks.length }));
+    }
+    if (req.method === "POST" && req.url === "/documents/delete") {
+        // GBrain answers 200 whether or not it held the document; the catch-up marks a thread with no text only then.
+        deleted.push(JSON.parse(Buffer.concat(chunks).toString("utf8")).document_id);
+        res.writeHead(down ? 503 : 200, { "content-type": "application/json" });
+        return res.end(JSON.stringify(down ? { error: "down" } : { removed: 0 }));
     }
     res.writeHead(404).end();
 });
@@ -124,6 +131,7 @@ await check("a thread with no text is marked and never blocks the queue", async 
     const r = await catchUpEmailBrainIndex(C, "corporate", { batch: 1 });
     assert.deepEqual(r, { indexed: 0, brain_down: false }, "the empty (newest) thread took the one slot");
     assert.equal(docsFor("c-empty").length, 0, "nothing to index, nothing sent");
+    assert.ok(deleted.includes("email-thread-c-empty"), "an earlier version with text is taken out, confirmed");
     const r2 = await catchUpEmailBrainIndex(C, "corporate", { batch: 1 });
     assert.deepEqual(r2, { indexed: 1, brain_down: false }, "and the next run moves past it");
 });

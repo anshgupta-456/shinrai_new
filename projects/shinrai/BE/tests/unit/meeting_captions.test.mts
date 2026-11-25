@@ -8,14 +8,25 @@
  *   - only final text is eligible to become transcript/context;
  *   - an ASR outage degrades captions and the loop keeps running (§44);
  *   - stopping the loop never strands an open partial;
- *   - every frame emitted passes the fail-closed wire guard.
+ *   - every frame emitted passes the fail-closed wire guard;
+ *   - a final caption is stored in this test's own database, never the developer's.
  */
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import { assertShinraiEvent, type ShinraiEvent } from "../../../events/protocol.ts";
 import { ingestChunk, resetAudioSessionsForTests, type AudioSessionKey } from "../../src/lib/meetingAudioSession.ts";
 import { startCaptionLoop } from "../../src/lib/meetingCaptions.ts";
+import { getDb } from "../../src/db/shinraiDb.ts";
+import { openNs } from "../../src/lib/nsDb.ts";
+
+// A final caption is stored as live transcript: into this test's own database, never the developer's .dev-data one
+// (the store opens on first use, after this runs). Every run used to add its finals to that one.
+const dir = mkdtempSync(join(tmpdir(), "shinrai-captions-"));
+process.env.SHINRAI_DB_PATH = join(dir, "c.db");
 
 const KEY: AudioSessionKey = {
     tenant: "tenant-corp-0001",
@@ -128,6 +139,70 @@ test("stopping finalizes the open segment exactly once", async () => {
         partialId,
         "the final must close the SAME segment the partials built",
     );
+    delete process.env.SHINRAI_CAPTION_TICK_MS;
+});
+
+test("stopping transcribes the audio that arrived after the last tick, and the final carries it", async () => {
+    // The last words of a meeting arrive after the last tick. stop() used to mark the loop stopped BEFORE its
+    // "final drain", and tick() returns at once when stopped, so they were never transcribed: the final held
+    // the text of the previous tick.
+    resetAudioSessionsForTests();
+    process.env.SHINRAI_CAPTION_TICK_MS = "5000";
+    const em = recorder();
+    await withAsr(["hello world", "hello world and goodbye"], async () => {
+        feed();
+        const loop = startCaptionLoop({ key: KEY, emitter: em as never });
+        await tick(80); // the first tick has captioned "hello world"; the next one is 5 s away
+        feed(); // "…and goodbye", spoken just before the meeting ends
+        await loop.stop();
+    });
+    const finals = em.frames.filter((f) => f.type === "caption_final");
+    assert.equal(finals.length, 1, "exactly one final");
+    assert.equal((finals[0] as { text: string }).text, "hello world and goodbye", "the final must include the last words");
+    delete process.env.SHINRAI_CAPTION_TICK_MS;
+});
+
+test("stopping while a tick is still transcribing waits for it, so nothing lands after the final", async () => {
+    // A final drain run BESIDE an unfinished tick races it: the older answer comes back after the final and
+    // opens a stray caption that is never closed.
+    resetAudioSessionsForTests();
+    process.env.SHINRAI_CAPTION_TICK_MS = "5000";
+    const em = recorder();
+    const real = globalThis.fetch;
+    let calls = 0;
+    process.env.SHINRAI_ASR_URL = "http://asr.test:8211";
+    delete process.env.SHINRAI_SPARK_URL;
+    delete process.env.SHINRAI_ASR_ENGINE;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+        if (String(input).includes("/vad")) {
+            return new Response(
+                JSON.stringify({ has_speech: true, duration_s: 1, speech_s: 1, speech_ratio: 1, trailing_silence_s: 0.1, segments: [] }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+        }
+        const n = calls++;
+        const text = n === 0 ? "hello world" : "hello world and goodbye";
+        if (n === 0) await tick(150); // the first transcription is still running when stop() is called
+        return new Response(JSON.stringify({ language: "en", model: "test", text, segments: [{ start: 0, end: 1 + n, text }] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+        });
+    }) as typeof fetch;
+    try {
+        feed();
+        const loop = startCaptionLoop({ key: KEY, emitter: em as never });
+        await tick(30); // inside the first transcription
+        feed();
+        await loop.stop();
+        await tick(250); // long enough for a raced answer to land, if one were still out
+    } finally {
+        globalThis.fetch = real;
+    }
+    const caps = em.frames.filter((f) => f.type === "caption_partial" || f.type === "caption_final");
+    const finals = caps.filter((f) => f.type === "caption_final");
+    assert.equal(finals.length, 1, "exactly one final");
+    assert.equal((finals[0] as { text: string }).text, "hello world and goodbye");
+    assert.equal(caps[caps.length - 1].type, "caption_final", "no caption may arrive after the final");
     delete process.env.SHINRAI_CAPTION_TICK_MS;
 });
 
@@ -329,4 +404,26 @@ test("sourceSpeaker is the caption identity for this client's microphone", async
     assert.equal(partial?.speaker, "Akaksha");
     assert.equal(final?.speaker, "Akaksha");
     delete process.env.SHINRAI_CAPTION_TICK_MS;
+});
+
+test("a final caption is stored in this test's own database, never the developer's", async () => {
+    resetAudioSessionsForTests();
+    process.env.SHINRAI_CAPTION_TICK_MS = "40";
+    const em = recorder();
+    await withAsr(["stored in the test database"], async () => {
+        const loop = startCaptionLoop({ key: KEY, emitter: em as never });
+        feed();
+        await tick(80);
+        await loop.stop();
+    });
+    assert.ok(em.frames.some((f) => f.type === "caption_final"), "a final was made");
+    assert.ok(existsSync(join(dir, "c.db")), "the store opened this test's database");
+    const stored = openNs(KEY.tenant, "corporate").listTranscriptSegments(KEY.meetingId);
+    assert.ok(stored.some((s) => s.text === "stored in the test database"), "and the final is in it");
+    delete process.env.SHINRAI_CAPTION_TICK_MS;
+});
+
+test.after(() => {
+    getDb().close();
+    rmSync(dir, { recursive: true, force: true });
 });
