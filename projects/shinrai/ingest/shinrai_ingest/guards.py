@@ -27,6 +27,9 @@ MAX_PAGES = 5000
 MAX_DPI = 300.0
 # ~50 MPix/page: a 2000x2000pt MediaBox at dpi 300 (≈69 MPix) is rejected.
 PIXEL_BUDGET_PER_PAGE = 50_000_000
+# All frames of ONE image file together (a multi-page TIFF is decoded whole before it is read): 400 MPix ≈ 1.2 GB as RGB.
+# A real 100-page fax at 200 dpi is ~380 MPix; a few-MB file declaring thousands of 50 MPix frames is refused.
+MAX_IMAGE_TOTAL_PIXELS = 400_000_000
 
 VALID_PRODUCTS = frozenset({"corporate", "education", "factory"})
 MAX_TENANT_LEN = 256

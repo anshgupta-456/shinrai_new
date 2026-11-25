@@ -33,6 +33,39 @@ import numpy as np
 
 from shinrai_gbrain.embedding_registry import active_embedding_model
 
+# Dense search reads vectors this many rows at a time (2,048 x 1024 float32 = 8 MB). Measured 2026-11-08: reading a whole
+# namespace at once (17,722 vectors, the operator's mailbox) took ~145 MB per search, more when searches overlapped, and the
+# process kept the high-water mark — 611 MB on a laptop with 1 GB free.
+DENSE_BATCH_ROWS = 2048
+
+
+def top_k_by_dot(fetch_batch, query: np.ndarray, limit: int) -> list[tuple[int, float]]:
+    """The ``limit`` best (rowid, dot) pairs over rows ``(rowid, float32 bytes)`` read batch by batch from ``fetch_batch()``
+    (an empty batch ends the read). Best first; ties keep the order the rows were read in — the same answer a full sort gives,
+    without ever holding more than one batch plus the current best ``limit`` rows."""
+    q = query.astype(np.float32)
+    best_ids = np.empty(0, dtype=np.int64)
+    best_sims = np.empty(0, dtype=np.float32)
+    best_pos = np.empty(0, dtype=np.int64)
+    seen = 0
+    while True:
+        rows = fetch_batch()
+        if not rows:
+            break
+        ids = np.fromiter((r[0] for r in rows), dtype=np.int64, count=len(rows))
+        sims = np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows]) @ q
+        pos = np.arange(seen, seen + len(rows), dtype=np.int64)
+        seen += len(rows)
+        if limit <= 0:
+            continue
+        ids = np.concatenate([best_ids, ids])
+        sims = np.concatenate([best_sims, sims.astype(np.float32)])
+        pos = np.concatenate([best_pos, pos])
+        keep = np.lexsort((pos, -sims))[:limit]  # best score first, then read order
+        best_ids, best_sims, best_pos = ids[keep], sims[keep], pos[keep]
+    return [(int(i), float(s)) for i, s in zip(best_ids, best_sims)]
+
+
 GRAPH_ENV = "SHINRAI_GBRAIN_GRAPH"
 DATA_ENV = "SHINRAI_GBRAIN_DATA"
 DEFAULT_DATA_DIR = "./.dev-data/gbrain"
@@ -42,8 +75,10 @@ DEFAULT_DATA_DIR = "./.dev-data/gbrain"
 # writer in THIS process holding the same connection pattern.
 _ns_locks: dict[str, threading.Lock] = {}
 _ns_locks_guard = threading.Lock()
-# Stage 6.2: IN (...) cap so a malformed document_ids list cannot balloon a query.
-_DOC_IDS_MAX = 16
+# Stage 6.2: IN (...) cap so a malformed document_ids list cannot balloon a query. 200 (was 16) since /search takes
+# a caller's list (a Corporate project's documents); /search refuses a longer list rather than letting this trim it.
+_DOC_IDS_MAX = 200
+MAX_SEARCH_DOC_IDS = _DOC_IDS_MAX
 
 
 class NsIntegrityError(Exception):
@@ -616,14 +651,8 @@ class NsStore:
             params.extend([char_range[0], char_range[1]])
         sql = "SELECT id, emb FROM chunks WHERE " + " AND ".join(clauses)
         with self._lock:
-            rows = self._conn.execute(sql, params).fetchall()
-        if not rows:
-            return []
-        ids_arr = np.array([r[0] for r in rows], dtype=np.int64)
-        mat = np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])
-        sims = mat @ query_vec.astype(np.float32)
-        order = np.argsort(-sims)[:limit]
-        return [(int(ids_arr[i]), float(sims[i])) for i in order]
+            cur = self._conn.execute(sql, params)
+            return top_k_by_dot(lambda: cur.fetchmany(DENSE_BATCH_ROWS), query_vec, limit)
 
     def fetch_chunks(self, rowids: list[int]) -> dict[int, ChunkRow]:
         if not rowids:
@@ -755,9 +784,20 @@ class NsStore:
         Because those spans are out of reading order, the view is ordered by
         PAGE first; chunks of one page keep source order, and a document whose
         chunks all say page 1 (docx, text) is ordered by span exactly as before."""
+        return [text for _, text in self._spine(document_id)]
+
+    def document_spine_rows(self, document_id: str) -> list[ChunkRow]:
+        """The chunks of ``chunks_for_document``, as rows (same selection, same order): a short document handed to
+        grounding whole, each chunk still citable on its own."""
+        ids = [rid for rid, _ in self._spine(document_id)]
+        rows = self.fetch_chunks(ids)
+        return [rows[rid] for rid in ids if rid in rows]
+
+    def _spine(self, document_id: str) -> list[tuple[int, str]]:
+        """(row id, shown text) of a document's reading-order spine; see ``chunks_for_document``."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT COALESCE(NULLIF(trim(primary_content), ''), content),"
+                "SELECT id, COALESCE(NULLIF(trim(primary_content), ''), content),"
                 "       page_start, page_end,"
                 "       COALESCE(json_extract(meta, '$.source_lane'), '') = 'qwen9b'"
                 " FROM chunks WHERE document_id = ?"
@@ -765,16 +805,16 @@ class NsStore:
                 " ORDER BY page_start, char_start, chunk_index",
                 (document_id,),
             ).fetchall()
-        vision_pages = {r[1] for r in rows if r[3]}
-        out: list[str] = []
-        for text, p0, p1, is_vision in rows:
+        vision_pages = {r[2] for r in rows if r[4]}
+        out: list[tuple[int, str]] = []
+        for rid, text, p0, p1, is_vision in rows:
             if not text:
                 continue
             # Hidden only when EVERY page the chunk covers was re-read: a chunk running into a page the vision model
             # never read carries that page's only text.
             if not is_vision and vision_pages and all(p in vision_pages for p in range(p0, max(p1, p0) + 1)):
                 continue
-            out.append(text)
+            out.append((int(rid), text))
         return out
 
     def table_row_chunks(self, document_id: str, table_id: int) -> list[ChunkRow]:
@@ -892,16 +932,10 @@ class NsStore:
 
     def mem_dense_top(self, query_vec: np.ndarray, limit: int) -> list[tuple[int, float]]:
         with self._lock:
-            rows = self._conn.execute(
+            cur = self._conn.execute(
                 "SELECT id, emb FROM mem_facts WHERE emb IS NOT NULL AND invalidated_at IS NULL"
-            ).fetchall()
-        if not rows:
-            return []
-        ids = np.array([r[0] for r in rows], dtype=np.int64)
-        mat = np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])
-        sims = mat @ query_vec.astype(np.float32)
-        order = np.argsort(-sims)[:limit]
-        return [(int(ids[i]), float(sims[i])) for i in order]
+            )
+            return top_k_by_dot(lambda: cur.fetchmany(DENSE_BATCH_ROWS), query_vec, limit)
 
     def mem_fetch(self, rowids: list[int]) -> dict[int, MemFactRow]:
         if not rowids:

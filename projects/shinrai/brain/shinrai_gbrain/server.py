@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import time
 
 import numpy as np
 from fastapi import FastAPI, Request
@@ -22,7 +23,13 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from shinrai_gbrain import __version__
-from shinrai_gbrain.backends import EmbedClient, EmbedUnavailable, RerankClient
+from shinrai_gbrain.backends import (
+    EmbedClient,
+    EmbedUnavailable,
+    RerankClient,
+    search_embed_timeout_s,
+    search_rerank_timeout_s,
+)
 from shinrai_gbrain.embedding_registry import registry_payload
 from shinrai_gbrain.fusion import rrf_fuse
 from shinrai_gbrain.guards import (
@@ -38,6 +45,7 @@ from shinrai_gbrain.guards import (
     require_query,
 )
 from shinrai_gbrain.nsstore import (
+    MAX_SEARCH_DOC_IDS,
     ChunkRow,
     NsIntegrityError,
     NsStore,
@@ -83,7 +91,6 @@ RERANK_POOL = _pool_env("SHINRAI_GBRAIN_RERANK_POOL", 50, 5, 200)
 # cannot consume every top_k slot.
 PER_DOC_CAP = _pool_env("SHINRAI_GBRAIN_PER_DOC_CAP", 3, 0, 50)
 _NEAR_DUP_JACCARD = 0.85
-_OVERLAP_PREFIX_MIN = 40
 MAX_DOCUMENT_TEXT_CHARS = 200000  # /document/text cap (extracted-text preview path)
 _VISION_PLACEHOLDER = re.compile(r"\[Non-Text\]", re.IGNORECASE)
 
@@ -534,6 +541,23 @@ NEIGHBOUR_RADIUS = 2
 MAX_NEIGHBOUR_ROWS = 8
 
 
+def _require_doc_ids(raw: object, doc_filter: str | None) -> list[str] | None:
+    """``document_ids`` on /search: absent → None (no restriction); else 1..MAX_SEARCH_DOC_IDS valid ids, deduplicated
+    in order. Refused (422) when combined with ``document_id``, empty, too long or holding an invalid id: a list the
+    store would trim (``_DOC_IDS_MAX``) must never reach it silently."""
+    if raw is None:
+        return None
+    if doc_filter is not None:
+        raise GuardRejection(422, "document_id and document_ids cannot be combined", "document_id と document_ids は同時に指定できません")
+    if not isinstance(raw, list) or not raw or len(raw) > MAX_SEARCH_DOC_IDS:
+        raise GuardRejection(
+            422,
+            f"document_ids must be a list of 1..{MAX_SEARCH_DOC_IDS} ids",
+            f"document_ids は 1〜{MAX_SEARCH_DOC_IDS} 件のリストです",
+        )
+    return list(dict.fromkeys(require_doc_id(d) for d in raw))
+
+
 def _require_section_scope(section_id: object, doc_filter: str | None) -> str | None:
     """Opt-in section scope. Section ids are document-local, so scoping needs a
     ``document_id``; a bare section_id is a 422 (fail-closed, not a silent
@@ -581,6 +605,36 @@ def _configured_min_score() -> float | None:
         return None
 
 
+def _limited(client, timeout_s: float):
+    """The backend with a search's shorter wait (backends.SEARCH_*); a test double without the knob is used as it is."""
+    limit = getattr(client, "with_timeout", None)
+    return limit(timeout_s) if callable(limit) else client
+
+
+SLOW_SEARCH_LOG_ENV = "SHINRAI_GBRAIN_SLOW_SEARCH_LOG_S"
+
+
+def _log_if_slow(what: str, started: float, embed_s: float, embed_ok: bool, rerank_s: float, rerank_ok: bool | None) -> None:
+    """One line for a slow search, saying which step took the time — a busy box and a slow store look alike from outside."""
+    try:
+        threshold = float(os.environ.get(SLOW_SEARCH_LOG_ENV) or 5.0)
+    except ValueError:
+        threshold = 5.0
+    total = time.monotonic() - started
+    if total < threshold:
+        return
+    rerank = "not run" if rerank_ok is None else f"{rerank_s:.1f} s{'' if rerank_ok else ' (gave up)'}"
+    logger.warning(
+        "slow %s %.1f s: embed %.1f s%s, rerank %s, the rest %.1f s",
+        what,
+        total,
+        embed_s,
+        "" if embed_ok else " (gave up)",
+        rerank,
+        max(0.0, total - embed_s - rerank_s),
+    )
+
+
 def _token_jaccard(a: str, b: str) -> float:
     sa, sb = set(a.split()), set(b.split())
     if not sa or not sb:
@@ -603,18 +657,26 @@ def _shingle_jaccard(a: str, b: str, n: int = 8) -> float:
     return len(ga & gb) / len(ga | gb)
 
 
-def _is_overlap_neighbor(kept: str, candidate: str) -> bool:
-    """True when ``candidate`` is the chunker's overlap-padded successor of ``kept``.
+def _own_text(chunk) -> str:
+    """The text a chunk adds: what the grounding layer shows the model and cites.
 
-    Chunker contract: ``content = previous_tail + '\\n\\n' + own_text``.
+    Chunker contract: ``content = previous_tail + '\\n\\n' + own_text`` and the char span covers ``own_text`` only. The
+    clean span (``primary_content``) wins when stored; otherwise the overlap prefix is cut off the way the BE does it
+    (brainClient.ts ownText), and anything that does not fit the contract is compared whole.
     """
-    prefix = candidate.split("\n\n", 1)[0]
-    return len(prefix) >= _OVERLAP_PREFIX_MIN and kept.endswith(prefix)
+    primary = (getattr(chunk, "primary_content", None) or "").strip()
+    if primary:
+        return primary
+    content = chunk.content or ""
+    span = (getattr(chunk, "char_end", 0) or 0) - (getattr(chunk, "char_start", 0) or 0)
+    if 0 < span < len(content):
+        cut = len(content) - span
+        if cut >= 2 and content[cut - 2 : cut] == "\n\n":
+            return content[cut:]
+    return content
 
 
 def _is_near_duplicate(kept: str, candidate: str) -> bool:
-    if _is_overlap_neighbor(kept, candidate) or _is_overlap_neighbor(candidate, kept):
-        return True
     return (
         _token_jaccard(kept, candidate) >= _NEAR_DUP_JACCARD
         or _shingle_jaccard(kept, candidate) >= _NEAR_DUP_JACCARD
@@ -624,15 +686,19 @@ def _is_near_duplicate(kept: str, candidate: str) -> bool:
 def _dedup_candidates(
     ordered: list[tuple[int, float]], chunks: dict
 ) -> list[tuple[int, float]]:
-    """Keep the highest-ranked of exact, overlap-neighbor, and near-dup chunks
-    *within one document*. Identical OCR under two file_ids (re-ingest leftover)
-    must both survive — otherwise the live id is hidden and hit@5 is a miss.
+    """Keep the highest-ranked of exact and near-duplicate chunks *within one document*, judged on each chunk's OWN
+    text. Identical OCR under two file_ids (re-ingest leftover) must both survive — otherwise the live id is hidden
+    and hit@5 is a miss.
+
+    A chunk that merely begins with its neighbour's tail is NOT a duplicate (2026-11-06). That rule ran before the
+    reranker, so once a chunk was kept both of its neighbours were gone, whatever they said: on EnronQA it removed
+    the answer passage in 17 of 46 wrong answers, often the passage the reranker would have ranked first.
     """
     kept: list[tuple[int, float]] = []
     seen_exact: set[tuple[str, str]] = set()
-    kept_rows: list[tuple[str, str]] = []  # (document_id, body)
+    kept_rows: list[tuple[str, str]] = []  # (document_id, own text)
     for rid, score in ordered:
-        body = chunks[rid].content
+        body = _own_text(chunks[rid])
         doc = chunks[rid].document_id
         norm = " ".join(body.split())
         if (doc, norm) in seen_exact:
@@ -661,6 +727,65 @@ def _cap_per_document(
         counts[doc] = n + 1
         kept.append((rid, score))
     return kept
+
+
+def _result_row(c, score: float | None) -> dict:
+    """One chunk in /search's result shape (ranked results and the whole document alike)."""
+    return {
+        "chunk_id": c.chunk_id,
+        "document_id": c.document_id,
+        "title": c.title,
+        "chunk_index": c.chunk_index,
+        "content": c.content,
+        "char_start": c.char_start,
+        "char_end": c.char_end,
+        "page_start": c.page_start,
+        "page_end": c.page_end,
+        "evidence_type": c.evidence_type,
+        "table_index": c.table_index,
+        "bbox": c.bbox,
+        # ADDITIVE (Stage 4): the chunk's heading section — the
+        # deterministic scoping trail for grounding + citations.
+        "section_id": c.section_id,
+        "section_path": c.section_path,
+        "source_kind": c.source_kind,
+        "primary_content": c.primary_content,
+        "identity": c.identity,
+        "meta": c.meta,
+        "score": score,
+    }
+
+
+# The most chunks a whole document may hand back, whatever their size. Grounding numbers each part [1]–[k] and puts
+# up to top_k ranked excerpts after them, and citation parsing (BE citationLadder, FE citedRefs) reads refs 1..99:
+# 64 + 8 stays well inside. A short document cut into more chunks than this is served by ranked excerpts.
+MAX_WHOLE_DOCUMENT_CHUNKS = 64
+
+
+def _optional_whole_document_chars(v: object) -> int:
+    """Body ``whole_document_chars``: absent/null/0 → off. A non-negative integer only (bool is not one)."""
+    if v is None:
+        return 0
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise GuardRejection(422, "whole_document_chars must be a non-negative integer",
+                             "whole_document_chars は 0 以上の整数です")
+    return min(v, MAX_DOCUMENT_TEXT_CHARS)
+
+
+def _whole_document(store, document_id: str, limit: int) -> dict | None:
+    """The top document in reading order, every chunk a citable row, when the text it shows fits ``limit`` chars.
+
+    Same chunks as the Files preview (``NsStore.document_spine_rows``: no table-row projections, the vision reading
+    of a re-read page instead of its OCR). Measured on each chunk's own text — what grounding shows — so the
+    chunker's overlap is not counted twice. None when the document is longer: ranked excerpts serve it as before.
+    """
+    rows = store.document_spine_rows(document_id)
+    if not rows or len(rows) > MAX_WHOLE_DOCUMENT_CHUNKS:
+        return None
+    chars = sum(len(_own_text(c)) for c in rows)
+    if chars > limit:
+        return None
+    return {"document_id": document_id, "chars": chars, "chunks": [_result_row(c, None) for c in rows]}
 
 
 def _section_expansion(store, results: list[dict]) -> list[dict]:
@@ -999,6 +1124,9 @@ def build_app(
         top_k = clamp_top_k(body.get("top_k"))
         doc_filter = body.get("document_id")
         doc_filter = require_doc_id(doc_filter) if doc_filter is not None else None
+        # A set of documents (a Corporate project's mail, files and transcripts): 1..MAX_SEARCH_DOC_IDS ids. A longer
+        # list is refused, never trimmed — a silently shortened list would search part of the project and say nothing.
+        doc_ids = _require_doc_ids(body.get("document_ids"), doc_filter)
         # Stage 5 knobs. expand_parents stays opt-in. min_score: body value
         # wins; omitted → env floor (default OFF).
         section_scope = _require_section_scope(body.get("section_id"), doc_filter)
@@ -1006,9 +1134,11 @@ def build_app(
         if min_score is None:
             min_score = _configured_min_score()
         expand_parents = body.get("expand_parents") is True
+        whole_document_chars = _optional_whole_document_chars(body.get("whole_document_chars"))
         suppress_dupes = body.get("suppress_duplicates") is not False  # default ON
 
         def work() -> dict:
+            started = time.monotonic()
             store = NsStore(tenant_id, product, base_dir=data_dir)
             try:
                 # Section scope → the section's NESTED char span (covers its
@@ -1022,11 +1152,13 @@ def build_app(
 
                 dense_used = True
                 qvec = None
+                t = time.monotonic()
                 try:
-                    qvec = embed.embed([query])[0]
+                    qvec = _limited(embed, search_embed_timeout_s()).embed([query])[0]
                 except EmbedUnavailable as exc:
                     dense_used = False
                     logger.warning("search degrade: dense lane skipped (embed down): %s", exc)
+                embed_s = time.monotonic() - t
 
                 def _candidates(document_ids: list[str] | None = None):
                     dense_ids: list[int] = []
@@ -1056,10 +1188,10 @@ def build_app(
                     ord_ = [(rid, score) for rid, score in fused if rid in ch]
                     return ord_, ch
 
-                ordered, chunks = _candidates()
+                ordered, chunks = _candidates(doc_ids)
                 # Stage 6.2: optional document-then-chunk pass. Default OFF.
-                # Explicit document_id already scopes the query — skip.
-                if doc_first_enabled() and doc_filter is None and ordered:
+                # Explicit document_id / document_ids already scope the query — skip.
+                if doc_first_enabled() and doc_filter is None and doc_ids is None and ordered:
                     picked = select_top_documents(ordered, chunks, query, doc_first_n())
                     if picked:
                         ordered2, chunks2 = _candidates(picked)
@@ -1072,13 +1204,16 @@ def build_app(
                     ordered = _dedup_candidates(ordered, chunks)
 
                 rerank_used = False
+                rerank_s = 0.0
                 final: list[tuple[int, float]] = ordered[:top_k]
                 if ordered:
-                    rr = rerank.rerank(
+                    t = time.monotonic()
+                    rr = _limited(rerank, search_rerank_timeout_s()).rerank(
                         query,
                         [_retrieval_text(chunks[rid].title, chunks[rid]) for rid, _ in ordered],
                         top_k,
                     )
+                    rerank_s = time.monotonic() - t
                     if rr is not None:
                         final = [(ordered[i][0], score) for i, score in rr]
                         rerank_used = True
@@ -1093,34 +1228,7 @@ def build_app(
                 if min_score is not None:
                     final = [(rid, score) for rid, score in final if score >= min_score]
 
-                results = []
-                for rid, score in final:
-                    c = chunks[rid]
-                    results.append(
-                        {
-                            "chunk_id": c.chunk_id,
-                            "document_id": c.document_id,
-                            "title": c.title,
-                            "chunk_index": c.chunk_index,
-                            "content": c.content,
-                            "char_start": c.char_start,
-                            "char_end": c.char_end,
-                            "page_start": c.page_start,
-                            "page_end": c.page_end,
-                            "evidence_type": c.evidence_type,
-                            "table_index": c.table_index,
-                            "bbox": c.bbox,
-                            # ADDITIVE (Stage 4): the chunk's heading section — the
-                            # deterministic scoping trail for grounding + citations.
-                            "section_id": c.section_id,
-                            "section_path": c.section_path,
-                            "source_kind": c.source_kind,
-                            "primary_content": c.primary_content,
-                            "identity": c.identity,
-                            "meta": c.meta,
-                            "score": score,
-                        }
-                    )
+                results = [_result_row(chunks[rid], score) for rid, score in final]
 
                 # evidence_types filter (additive for memory v2 + team facts).
                 # If caller passes evidence_types: ["memory"] we return only those.
@@ -1142,10 +1250,15 @@ def build_app(
                 }
                 if expand_parents:
                     resp["sections"] = _section_expansion(store, results)
+                if whole_document_chars and results:
+                    whole = _whole_document(store, results[0]["document_id"], whole_document_chars)
+                    if whole is not None:
+                        resp["whole_document"] = whole
                 if _table_neighbours_enabled(body) and results:
                     neighbours = _table_neighbour_expansion(store, results)
                     if neighbours:
                         resp["table_neighbours"] = neighbours
+                _log_if_slow("search", started, embed_s, dense_used, rerank_s, rerank_used if ordered else None)
                 return resp
             finally:
                 store.close()
@@ -1198,28 +1311,35 @@ def build_app(
         top_k = clamp_top_k(body.get("top_k"))
 
         def work() -> dict:
+            started = time.monotonic()
             store = NsStore(tenant_id, product, base_dir=data_dir)
             try:
                 dense_used = True
                 dense_ids: list[int] = []
+                t = time.monotonic()
                 try:
-                    qvec = embed.embed([query])[0]
+                    qvec = _limited(embed, search_embed_timeout_s()).embed([query])[0]
                     dense_ids = [rid for rid, _ in store.mem_dense_top(qvec, CANDIDATE_POOL)]
                 except EmbedUnavailable as exc:
                     dense_used = False
                     logger.warning("recall degrade: dense lane skipped (embed down): %s", exc)
+                embed_s = time.monotonic() - t
                 bm25_ids = [rid for rid, _ in store.mem_bm25_top(fts_match_query(query), CANDIDATE_POOL)]
                 fused = rrf_fuse(dense_ids, bm25_ids, RERANK_POOL)
                 facts = store.mem_fetch([rid for rid, _ in fused])
 
                 ordered = [(rid, score) for rid, score in fused if rid in facts]
                 rerank_used = False
+                rerank_s = 0.0
                 final = ordered[:top_k]
                 if ordered:
-                    rr = rerank.rerank(query, [facts[rid].content for rid, _ in ordered], top_k)
+                    t = time.monotonic()
+                    rr = _limited(rerank, search_rerank_timeout_s()).rerank(query, [facts[rid].content for rid, _ in ordered], top_k)
+                    rerank_s = time.monotonic() - t
                     if rr is not None:
                         final = [(ordered[i][0], score) for i, score in rr]
                         rerank_used = True
+                _log_if_slow("memory recall", started, embed_s, dense_used, rerank_s, rerank_used if ordered else None)
 
                 results = []
                 for rid, score in final:

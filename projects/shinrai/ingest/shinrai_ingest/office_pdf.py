@@ -61,6 +61,29 @@ def soffice_binary() -> str | None:
     return found
 
 
+# Settings for the throwaway profile. The documents converted here arrive from outside (mail attachments): LibreOffice must never
+# update links, fetch linked images or run macros while opening one, or a document could make this host call any URL it names
+# (an internal service, a metadata address, a tracking server). UpdateDocMode 0 = never update links; MacroSecurityLevel 3 = run
+# no macros; DisableMacrosExecution is the hard switch; BlockUntrustedRefererLinks stops fetches for linked graphics.
+NO_FETCH_SETTINGS = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UpdateDocMode" oor:op="fuse"><value>0</value></prop></item>
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item>
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>1</value></prop></item>
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="ODFRecalcMode" oor:op="fuse"><value>1</value></prop></item>
+</oor:items>
+"""
+
+
+def _write_no_fetch_profile(profile: Path) -> None:
+    """Seed the per-call profile with NO_FETCH_SETTINGS (LibreOffice reads user/registrymodifications.xcu at start)."""
+    user = profile / "user"
+    user.mkdir(parents=True, exist_ok=True)
+    (user / "registrymodifications.xcu").write_text(NO_FETCH_SETTINGS, encoding="utf-8")
+
+
 def is_convertible(filename: str) -> bool:
     return Path(filename).suffix.lower() in CONVERTIBLE_EXTENSIONS
 
@@ -85,6 +108,7 @@ def convert_to_pdf(
         # A private profile per call: LibreOffice serialises on a shared one, and
         # a stale lock from a crashed run makes every later run hang.
         profile = workdir / "profile"
+        _write_no_fetch_profile(profile)
         outdir = workdir / "out"
         outdir.mkdir()
         # The stem is ours, not the caller's: soffice derives the output name

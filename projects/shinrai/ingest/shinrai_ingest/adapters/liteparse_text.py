@@ -49,6 +49,7 @@ import pypdfium2.raw as pdfium_raw
 
 from shinrai_ingest.guards import (
     GuardRejection,
+    MAX_IMAGE_TOTAL_PIXELS,
     MAX_PAGES,
     PIXEL_BUDGET_PER_PAGE,
     check_page_count,
@@ -97,6 +98,21 @@ OCR_WORKERS = _env_positive_int("SHINRAI_INGEST_OCR_WORKERS", 1)
 # (the CPU fallback takes minutes a page) from turning one upload into an hour; 0 pages switches the rescue off.
 OCR_RESCUE_MAX_PAGES = int(os.environ.get("SHINRAI_INGEST_OCR_RESCUE_PAGES", "12") or 0)
 OCR_RESCUE_BUDGET_S = float(os.environ.get("SHINRAI_INGEST_OCR_RESCUE_BUDGET_S", "240") or 0)
+# A LONG PDF whose own text layer covers nearly every page is read WITHOUT page OCR. Measured 2026-11-08 on a 1,373-page textbook:
+# with OCR on, LiteParse spent ~2 s on every born-digital page (20 pages: 40 s and 9 OCR requests, none kept; OCR off: 0.2 s), so the
+# book needed hours and Core's 20-minute budget cut all twelve attempts. Text in its pictures is still read by the picture pass and
+# its nearly empty pages by the rescue (both bounded and both OCR). Short documents are read exactly as before.
+TEXT_LAYER_MIN_PAGES = _env_positive_int("SHINRAI_INGEST_TEXT_LAYER_PAGES", 200)
+TEXT_LAYER_PAGE_CHARS = 200
+TEXT_LAYER_COVERAGE = 0.95
+
+
+def text_layer_covers(native_pages: list[str]) -> bool:
+    """True when a PDF is long and its own text layer holds a page's worth of text on nearly every page."""
+    if len(native_pages) < TEXT_LAYER_MIN_PAGES:
+        return False
+    rich = sum(1 for text in native_pages if len((text or "").strip()) >= TEXT_LAYER_PAGE_CHARS)
+    return rich >= TEXT_LAYER_COVERAGE * len(native_pages)
 
 _TEXT_EXTENSIONS = frozenset(
     {"txt", "md", "json", "yaml", "yml", "xml", "log", "ini", "conf", "toml"}
@@ -270,6 +286,33 @@ def _squash_with_index(line: str) -> tuple[str, list[int]]:
     return "".join(chars), where
 
 
+def _page_size(doc: "pdfium.PdfDocument", i: int) -> tuple[float, float]:
+    """Page i's size, the page closed again at once.
+
+    A page left for the garbage collector can be finalized while doc.close() walks the document's set of open pages, and
+    pypdfium2 then raises "Set changed size during iteration": the document fails at random. Closed here, it is not in
+    that set any more when the document closes.
+    """
+    page = doc[i]
+    try:
+        return page.get_size()
+    finally:
+        page.close()
+
+
+def _page_text(doc: "pdfium.PdfDocument", i: int) -> str:
+    """Page i's own text, its text page and page closed again at once (see _page_size)."""
+    page = doc[i]
+    try:
+        textpage = page.get_textpage()
+        try:
+            return textpage.get_text_range() or ""
+        finally:
+            textpage.close()
+    finally:
+        page.close()
+
+
 def _pdf_native_page_texts(data: bytes) -> list[str]:
     """The PDF's own text, page by page, as pdfium reads it (whole lines, whatever the page rotation). [] if it cannot be opened."""
     try:
@@ -277,7 +320,7 @@ def _pdf_native_page_texts(data: bytes) -> list[str]:
     except Exception:  # noqa: BLE001
         return []
     try:
-        return [doc[i].get_textpage().get_text_range() or "" for i in range(len(doc))]
+        return [_page_text(doc, i) for i in range(len(doc))]
     except Exception:  # noqa: BLE001
         return []
     finally:
@@ -375,7 +418,8 @@ class LiteParseTextParser:
         self.dpi = dpi
         self.max_pages = max_pages
 
-    def _engine(self, dpi: float | None = None) -> LiteParse:
+    def _engine(self, dpi: float | None = None, page_ocr: bool = True) -> LiteParse:
+        """page_ocr=False: this read uses the PDF's own text only, even with an OCR server configured (text_layer_covers)."""
         render_dpi = dpi if dpi is not None else self.dpi
         kwargs: dict = {
             "quiet": True,
@@ -384,7 +428,7 @@ class LiteParseTextParser:
             # furigana/ruby drops cleanly (B6) — re-evaluated at the WS eval
             "preserve_very_small_text": False,
         }
-        if self.ocr_server_url:
+        if self.ocr_server_url and page_ocr:
             kwargs["ocr_enabled"] = True
             kwargs["ocr_server_url"] = self.ocr_server_url
             kwargs["num_workers"] = OCR_WORKERS
@@ -424,9 +468,19 @@ class LiteParseTextParser:
         n_frames = int(getattr(pil, "n_frames", 1) or 1) if (pil.format or "").upper() == "TIFF" else 1
         check_page_count(n_frames)
         frames = []
+        # Every frame is held decoded until the PDF is built, so the frames TOGETHER need a ceiling, not only each one: a few-MB
+        # TIFF can declare thousands of large, highly compressible frames and ask for hundreds of GB.
+        total_px = 0
         for i in range(n_frames):
             pil.seek(i)
             check_pixel_budget(pil.width, pil.height, 72.0)
+            total_px += pil.width * pil.height
+            if total_px > MAX_IMAGE_TOTAL_PIXELS:
+                raise GuardRejection(
+                    413,
+                    "image exceeds the total pixel budget across its frames",
+                    "画像の全フレーム合計がピクセル上限を超えています",
+                )
             frames.append(pil.convert("RGB"))
 
         pdf = pdfium.PdfDocument.new()
@@ -630,14 +684,18 @@ class LiteParseTextParser:
         # that the file-size cap cannot see. Reject oversized pages BEFORE the
         # native render. (Non-PDF inputs are bounded by the upload + page caps.)
         render_dpi = self.dpi
-        if ext == "pdf" or (not ext and data[:5] == b"%PDF-"):
+        is_pdf = ext == "pdf" or (not ext and data[:5] == b"%PDF-")
+        if is_pdf:
             render_dpi = self._guard_pdf_pixels(data)
+        native_pages = _pdf_native_page_texts(data) if is_pdf else []
+        skip_page_ocr = bool(self.ocr_server_url) and text_layer_covers(native_pages)
 
         try:
             with tempfile.TemporaryDirectory(prefix="shinrai-ingest-") as td:
                 path = Path(td) / f"upload{_safe_suffix(filename)}"
                 path.write_bytes(data)
-                result = self._engine(render_dpi).parse(path)
+                engine = self._engine(render_dpi, page_ocr=False) if skip_page_ocr else self._engine(render_dpi)
+                result = engine.parse(path)
         except Exception as exc:  # noqa: BLE001
             if self.ocr_server_url and _ocr_unreachable(exc):
                 return self._parse_without_ocr(data, filename)
@@ -694,7 +752,6 @@ class LiteParseTextParser:
         # A page the pass left almost empty although OCR is on was most likely DROPPED (a timed-out request is not an
         # error to the library): read those pages again, one at a time.
         rescued: dict[int, object] = {}
-        is_pdf = ext == "pdf" or (not ext and data[:5] == b"%PDF-")
         if is_pdf:
             rescued = self._rescue_sparse_pages(data, result, render_dpi)
 
@@ -702,7 +759,8 @@ class LiteParseTextParser:
         # certificate, a poster, a banner, a logo) was never read. Read each picture on its own.
         image_reads: dict[int, list] = {}
         image_report = image_text.PassReport()
-        native_dropped = self._native_text_dropped(data, result, rescued, render_dpi) if is_pdf else {}
+        # Without page OCR the main read IS the text layer: there is no merge that could have dropped a line of it.
+        native_dropped = self._native_text_dropped(data, result, rescued, render_dpi) if is_pdf and not skip_page_ocr else {}
         if is_pdf and self.ocr_server_url:
             image_reads, image_report = self._read_embedded_images(data, result, rescued)
 
@@ -722,7 +780,6 @@ class LiteParseTextParser:
         logo_noise_dropped = 0
         lost_items_restored = 0
         image_pages = _pdf_image_pages(data) if is_pdf else []
-        native_pages = _pdf_native_page_texts(data) if is_pdf else []
         # What the document itself spells in capitals (text_hygiene.fix_capital_il corrects "IClCl" only against that evidence).
         caps_vocab = capital_words([scrub_nul(rescued.get(k, pg).text or "") for k, pg in enumerate(result.pages)]) if self.ocr_server_url else {}
 
@@ -868,6 +925,8 @@ class LiteParseTextParser:
                 ],
                 "dpi": render_dpi,
                 "rescued_pages": [i + 1 for i in sorted(rescued)],
+                # A long born-digital PDF: the main read used its text layer only (text_layer_covers).
+                **({"page_ocr": "skipped_text_layer"} if skip_page_ocr else {}),
                 # The two facts the quality card needs to tell an UNREAD page from a short one (quality.py).
                 "image_pages": image_pages,
                 "ocr_pages": ocr_pages,
@@ -1043,7 +1102,7 @@ class LiteParseTextParser:
         try:
             check_page_count(len(doc))
             for i in range(len(doc)):
-                w, h = doc[i].get_size()
+                w, h = _page_size(doc, i)
                 try:
                     check_pixel_budget(w, h, self.dpi)
                     continue

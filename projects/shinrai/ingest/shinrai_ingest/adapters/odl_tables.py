@@ -90,7 +90,16 @@ def _page_heights(pdf_bytes: bytes) -> dict[int, float]:
     """1-based page → DISPLAYED height in points (rotation applied)."""
     doc = pdfium.PdfDocument(pdf_bytes)
     try:
-        return {i + 1: doc[i].get_size()[1] for i in range(len(doc))}
+        heights: dict[int, float] = {}
+        for i in range(len(doc)):
+            # Closed at once: a page left to the garbage collector can be finalized while doc.close() walks the open
+            # pages, and pypdfium2 then raises "Set changed size during iteration".
+            page = doc[i]
+            try:
+                heights[i + 1] = page.get_size()[1]
+            finally:
+                page.close()
+        return heights
     finally:
         doc.close()
 

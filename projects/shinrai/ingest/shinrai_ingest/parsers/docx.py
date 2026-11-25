@@ -112,7 +112,11 @@ def _note_lines(doc, partname: str, tag: str) -> list[str]:
         for part in doc.part.package.iter_parts():
             if str(part.partname).lower() != partname:
                 continue
-            root = etree.fromstring(part.blob)
+            # Attacker-supplied XML (a mail attachment): no DTD, no entities, no network, whatever the libxml2 default is.
+            root = etree.fromstring(
+                part.blob,
+                parser=etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False),
+            )
             out: list[str] = []
             for note in root.iter(qn(tag)):
                 if note.get(qn("w:type")) in {"separator", "continuationSeparator", "continuationNotice"}:

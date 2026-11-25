@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 
-from shinrai_ingest.chunker import Chunk, _KV
+from shinrai_ingest.chunker import Chunk, _KV, _looks_like_email_header
 from shinrai_ingest.types import TextSegment
 
 _CJK = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
@@ -113,6 +113,8 @@ def extract_chunk_meta(
 
 def _block_type(body: str) -> str:
     lines = [ln for ln in body.splitlines() if ln.strip()]
+    if _looks_like_email_header(body):
+        return "prose"  # a message under its header, not a form line (chunker.py)
     if len(lines) >= 2:
         thr = max(2, (len(lines) + 1) // 2)
         if sum(1 for ln in lines if _LIST.match(ln)) >= thr:

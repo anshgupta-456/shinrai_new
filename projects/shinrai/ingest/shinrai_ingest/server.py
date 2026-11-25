@@ -398,6 +398,8 @@ def build_app(
         filename = upload.filename or "upload.bin"
         data = await upload.read()
         check_upload_size(data)
+        # An office file is a zip: the same bomb guard as /ingest, before anything unpacks it.
+        check_zip_bomb(data)
         preview_kind, blocks = await run_in_threadpool(
             generate_preview, data, filename
         )
@@ -428,6 +430,8 @@ def build_app(
         data = await upload.read()
         check_upload_size(data)
         check_forbidden_extension(filename)
+        # Same bomb guard as /ingest: LibreOffice would otherwise unpack a hostile zip with no limit.
+        check_zip_bomb(data)
         if not is_convertible(filename):
             raise GuardRejection(
                 415,

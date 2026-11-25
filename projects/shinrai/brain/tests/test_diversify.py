@@ -36,12 +36,75 @@ def test_exact_duplicate_across_documents_is_kept():
     assert [rid for rid, _ in kept] == [0, 1]
 
 
-def test_overlap_neighbor_of_kept_chunk_is_dropped():
-    """Chunker contract: content = previous_tail + '\\n\\n' + own_text."""
-    own = "Q2 revenue was 340.1 million USD according to the cash flow statement."
-    later = own[-40:] + "\n\n" + "Operating cash inflow matched the same quarter's guidance."
-    chunks = _chunks(("d", own), ("d", later))
+def _chunk(doc: str, own: str, start: int, prefix: str = "", primary: str | None = None) -> SimpleNamespace:
+    """A chunk as the store returns it. Chunker contract: content = previous_tail + '\\n\\n' + own_text, and the
+    char span covers the OWN text only."""
+    content = f"{prefix}\n\n{own}" if prefix else own
+    return SimpleNamespace(
+        content=content, document_id=doc, char_start=start, char_end=start + len(own), primary_content=primary,
+    )
+
+
+def test_overlap_neighbor_with_its_own_text_is_kept():
+    """The next chunk repeats the previous chunk's last 200 characters and then says something new. It is not a
+    duplicate: dropping it removed the answer (EnronQA, 2026-11-06: the "$66" prize chunk ranked #1 by the reranker
+    and never reached the model, because it began with the tail of a chunk already kept)."""
+    first = "Q2 revenue was 340.1 million USD according to the cash flow statement."
+    second = "Operating cash inflow matched the same quarter's guidance."
+    chunks = {
+        0: _chunk("d", first, 0),
+        1: _chunk("d", second, len(first) + 2, prefix=first[-40:]),
+    }
     kept = _dedup_candidates([(0, 1.0), (1, 0.95)], chunks)
+    assert [rid for rid, _ in kept] == [0, 1]
+
+
+def test_overlap_neighbor_is_kept_when_spans_are_unknown():
+    """A row without usable span data (pre-migration) is compared whole; sharing a tail still makes no duplicate."""
+    first = "Q2 revenue was 340.1 million USD according to the cash flow statement."
+    second = first[-40:] + "\n\n" + "Operating cash inflow matched the same quarter's guidance."
+    chunks = {
+        0: SimpleNamespace(content=first, document_id="d", char_start=0, char_end=0, primary_content=None),
+        1: SimpleNamespace(content=second, document_id="d", char_start=0, char_end=0, primary_content=None),
+    }
+    kept = _dedup_candidates([(0, 1.0), (1, 0.95)], chunks)
+    assert [rid for rid, _ in kept] == [0, 1]
+
+
+def test_previous_chunk_of_a_kept_chunk_is_kept():
+    """The other direction: a chunk whose tail opens a chunk already kept still has text the kept one does not show
+    (the grounding layer cites the OWN span, without the overlap prefix)."""
+    first = "Developers of distributed generation that is 50 MWs or greater must receive certification."
+    second = "Barrier: excessive and unnecessary utility stand-by charges."
+    chunks = {
+        0: _chunk("d", second, len(first) + 2, prefix=first[-60:]),
+        1: _chunk("d", first, 0),
+    }
+    kept = _dedup_candidates([(0, 1.0), (1, 0.9)], chunks)
+    assert [rid for rid, _ in kept] == [0, 1]
+
+
+def test_same_own_text_behind_a_different_overlap_is_dropped():
+    """Duplicates are judged on what is shown: the same paragraph twice in one document (a quoted reply repeating
+    the original) is one excerpt, whatever overlap each copy happens to start with."""
+    para = "Please confirm the delivery schedule for the Moon Palace booking by Friday."
+    chunks = {
+        0: _chunk("d", para, 100, prefix="earlier text of the first message, long enough to differ"),
+        1: _chunk("d", para, 900, prefix="a different tail from the quoted reply further down here"),
+    }
+    kept = _dedup_candidates([(0, 1.0), (1, 0.9)], chunks)
+    assert [rid for rid, _ in kept] == [0]
+
+
+def test_primary_content_is_the_text_compared():
+    """When the store holds the clean cited span, that is the chunk's text for duplicate checks."""
+    para = "Headcount at period end was 6,351 employees across all regions."
+    chunks = {
+        0: _chunk("d", para, 0, primary=para),
+        1: SimpleNamespace(content="unrelated overlap words here\n\n" + para, document_id="d",
+                           char_start=0, char_end=0, primary_content=para),
+    }
+    kept = _dedup_candidates([(0, 1.0), (1, 0.9)], chunks)
     assert [rid for rid, _ in kept] == [0]
 
 

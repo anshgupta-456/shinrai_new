@@ -227,6 +227,8 @@ def _overlap_content(prev: str, cur: str, overlap: int) -> str:
 
 
 _ALIGNED_COL = re.compile(r"\S {2,}\S")
+# Reply-quote markers at the start of a line: "> ", ">>", "> >", each optionally followed by one space or tab.
+_QUOTE_MARK = re.compile(r"^[ \t]*(?:>[ \t]?)+")
 # Same shape as chunk_meta: key ≤40 chars, colon, space, value. Times like
 # ``12:30`` do not match (no space after the colon).
 _KV = re.compile(r"^[^:\n]{1,40}[:：]\s+\S")
@@ -282,12 +284,70 @@ def _looks_like_kv(block: str) -> bool:
     surrounding prose, never hard-split through the value.
     """
     lines = [ln for ln in block.splitlines() if ln.strip()]
-    if not lines:
+    if not lines or _looks_like_email_header(block):
         return False
     n = sum(1 for ln in lines if _kv_line(ln))
     if len(lines) == 1:
         return n == 1
     return n >= max(2, (len(lines) + 1) // 2)
+
+
+# An e-mail header block (From: / Sent: / To: / Subject:) introduces the message under it. W3.2's
+# one-chunk-per-KV-line rule was written for form and invoice lines (合計: 1,234); applied to a header
+# it indexed "Sent: Wednesday, November 14, 2001 3:22 PM" as a 40-character chunk with no sender and no
+# message, so neither could be found from the other (Corporate RAG eval 2026-11-06: 21 of 37 wrong
+# answers; testdata/evals/corporate_rag_result.md). A header block is packed like prose instead.
+# Deliberately narrow: it needs a SENDER line and a SENT/DATE/SUBJECT line — or, the way Lotus Notes writes a
+# forward (the sender on a bare line above), a TO line and a SUBJECT line — and e-mail keys must be most of the
+# block's KV lines. So "Date: / To: / 合計:" on an invoice and "From: / To:" on a shipping form keep the W3.2 behavior.
+_EMAIL_KEYS = (
+    r"from|sender|sent|date|to|cc|bcc|subject|reply-to|recipients|importance|attachments?"
+    r"|差出人|送信者|送信日時|日付|日時|宛先|件名|添付ファイル"
+)
+_EMAIL_LINE = re.compile(rf"^\s*(?:{_EMAIL_KEYS})\s*[:：]\s+\S", re.IGNORECASE)
+_EMAIL_SENDER = re.compile(r"^\s*(?:from|sender|差出人|送信者)\s*[:：]\s+\S", re.IGNORECASE)
+_EMAIL_WHEN_OR_WHAT = re.compile(r"^\s*(?:sent|date|subject|送信日時|日付|日時|件名)\s*[:：]\s+\S", re.IGNORECASE)
+_EMAIL_RECIPIENT = re.compile(r"^\s*(?:to|宛先)\s*[:：]\s+\S", re.IGNORECASE)
+_EMAIL_SUBJECT = re.compile(r"^\s*(?:subject|件名)\s*[:：]\s+\S", re.IGNORECASE)
+# A copy line with nobody on it ("cc:"): part of a header, never a KV line of its own.
+_EMAIL_EMPTY_COPY = re.compile(r"^\s*(?:cc|bcc)\s*[:：]\s*$", re.IGNORECASE)
+
+
+def _looks_like_email_header(block: str) -> bool:
+    kv = [ln for ln in (block or "").splitlines() if ln.strip() and _kv_line(ln)]
+    email = [ln for ln in kv if _EMAIL_LINE.match(ln)]
+    sent_by = any(_EMAIL_SENDER.match(ln) for ln in email) and any(_EMAIL_WHEN_OR_WHAT.match(ln) for ln in email)
+    sent_to = any(_EMAIL_RECIPIENT.match(ln) for ln in email) and any(_EMAIL_SUBJECT.match(ln) for ln in email)
+    # Either pair is two lines at least.
+    return (sent_by or sent_to) and len(email) * 2 > len(kv)
+
+
+def _glue_email_headers(paragraphs: list[_Piece], text: str) -> list[_Piece]:
+    """Header lines exported one per paragraph (.docx, some .eml renderings) become one block, so the
+    header rule sees the whole header instead of one ``From:`` line at a time. The glued piece is the
+    exact source slice, so its span still cites the source."""
+    def header_only(p: _Piece) -> bool:
+        lines = [ln for ln in p.text.splitlines() if ln.strip()]
+        return bool(lines) and all(
+            (_kv_line(ln) and _EMAIL_LINE.match(ln)) or _EMAIL_EMPTY_COPY.match(ln) for ln in lines
+        )
+
+    out: list[_Piece] = []
+    i = 0
+    while i < len(paragraphs):
+        j = i
+        while j < len(paragraphs) and header_only(paragraphs[j]):
+            j += 1
+        if j - i >= 2:
+            a, b = paragraphs[i], paragraphs[j - 1]
+            glued = _Piece(text[a.char_start : b.char_end], a.char_start, b.char_end)
+            if _looks_like_email_header(glued.text):
+                out.append(glued)
+                i = j
+                continue
+        out.append(paragraphs[i])
+        i += 1
+    return out
 
 
 def _keep_atomic(block: str) -> bool:
@@ -375,11 +435,16 @@ def _looks_like_table(block: str) -> bool:
         are included when column starts agree across lines; a digit on a
         majority of those aligned rows blocks ordinary prose.
     """
-    lines = [ln for ln in block.splitlines() if ln.strip()]
+    # A reply quoted with ">" markers is judged on what is quoted: the marker is not a first column. Read as one, every
+    # quoted paragraph opening ">    Dear Ken:" started its "second column" at the same offset, and a quoted e-mail
+    # became one atomic "table" chunk plus a chunk per line (EnronQA, 2026-11-06). A table inside a quote stays a table.
+    lines = [ln for ln in (_QUOTE_MARK.sub("", raw) for raw in block.splitlines()) if ln.strip()]
     if len(lines) < 2:
         return False
     threshold = max(2, (len(lines) + 1) // 2)
-    if sum(1 for ln in lines if "\t" in ln) >= threshold:
+    # Outlook writes its header as "Sent:\tMonday, …": those tabs are not table cells (an e-mail header block is
+    # packed like prose, see _looks_like_email_header), so a header line does not count as a tab-joined row.
+    if sum(1 for ln in lines if "\t" in ln and not _EMAIL_LINE.match(ln)) >= threshold:
         return True
     if sum(1 for ln in lines if ln.count("|") >= 2) >= threshold:
         return True
@@ -527,7 +592,7 @@ def _build_pieces(
     # WHOLE instead of hard-split (never-split-a-table). KV lines are always
     # atomic regardless of keep_whole (W3.2). Default None still hard-splits
     # oversize prose and tables exactly as before.
-    paragraphs = _glue_captions(_expand_kv_paragraphs(_split_paragraphs(text)))
+    paragraphs = _glue_captions(_expand_kv_paragraphs(_glue_email_headers(_split_paragraphs(text), text)))
     out: list[_Piece] = []
     buf: _Piece | None = None
     # A lone number is a page number only when it stands alone. Chart tick labels ("30", "25", ..., "5": one per paragraph) are lone numbers
@@ -543,6 +608,11 @@ def _build_pieces(
                 buf = None
             out.append(p)
             continue
+        if buf and _looks_like_email_header(p.text):
+            # A header introduces the message UNDER it: it starts a chunk, like a heading. Packed greedily it closed
+            # the previous message's chunk and its own message began the next one (Corporate RAG eval 2026-11-06).
+            out.append(buf)
+            buf = None
         if len(p.text) > max_chars:
             if buf:
                 out.append(buf)

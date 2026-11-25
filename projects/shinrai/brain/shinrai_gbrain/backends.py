@@ -21,6 +21,7 @@ endpoints. Failure semantics are the caller's honest-skip contract:
 """
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import time
@@ -41,6 +42,14 @@ RERANK_BACKEND_ENV = "SHINRAI_RERANK_BACKEND"  # openai (default) | spark
 EMBED_BATCH = 32
 EMBED_TIMEOUT_S = 60.0
 RERANK_TIMEOUT_S = 30.0
+# A SEARCH waits far less than indexing: a person is waiting, and Core gives the whole search 30 s
+# (SHINRAI_BRAIN_SEARCH_TIMEOUT_MS). Measured 2026-11-06: under load the reranker used its full 30 s, Core hung up first, and the
+# turn got no excerpts at all — although this server degrades honestly (no dense lane / RRF order) when a step fails. Warm, the box
+# embeds a question in ~50 ms and reranks 50 passages in ~1 s; these limits leave a search at most ~20 s of waiting on the box.
+SEARCH_EMBED_TIMEOUT_ENV = "SHINRAI_GBRAIN_SEARCH_EMBED_TIMEOUT_S"
+SEARCH_RERANK_TIMEOUT_ENV = "SHINRAI_GBRAIN_SEARCH_RERANK_TIMEOUT_S"
+SEARCH_EMBED_TIMEOUT_S = 8.0
+SEARCH_RERANK_TIMEOUT_S = 12.0
 # bge-m3 / llama.cpp embed context is 8K tokens; clip pathological inputs so
 # one oversized table cell can't 500 the whole batch.
 EMBED_MAX_CHARS = 6000
@@ -88,6 +97,28 @@ _SPARK_RETRIEVAL_RETRY_BACKOFF_S = 0.75
 
 class EmbedUnavailable(Exception):
     """The embed backend failed — the caller chooses the honest degrade."""
+
+
+def _seconds_from_env(name: str, default: float, ceiling: float) -> float:
+    """A positive number of seconds from the environment, read when used; never longer than ``ceiling``."""
+    raw = (os.environ.get(name) or "").strip()
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        value = default
+    if not value > 0:  # also rejects NaN
+        value = default
+    return min(value, ceiling)
+
+
+def search_embed_timeout_s() -> float:
+    """How long a search waits for the box to embed its question."""
+    return _seconds_from_env(SEARCH_EMBED_TIMEOUT_ENV, SEARCH_EMBED_TIMEOUT_S, EMBED_TIMEOUT_S)
+
+
+def search_rerank_timeout_s() -> float:
+    """How long a search waits for the reranker."""
+    return _seconds_from_env(SEARCH_RERANK_TIMEOUT_ENV, SEARCH_RERANK_TIMEOUT_S, RERANK_TIMEOUT_S)
 
 
 def _embed_backend() -> str:
@@ -146,13 +177,23 @@ def _spark_post_json(
     json: dict,
     headers: dict[str, str],
     what: str,
+    deadline: float | None = None,
 ) -> httpx.Response:
-    """POST with short retries on Spark admission/timeouts; last error re-raised."""
+    """POST with short retries on Spark admission/timeouts; last error re-raised.
+
+    With a ``deadline`` (``time.monotonic()``; a search), each attempt waits only for the time left and no retry starts that
+    could not finish in it."""
     attempts = _spark_attempts()
     last: BaseException | None = None
     for i in range(attempts):
         try:
-            res = client.post(url, json=json, headers=headers)
+            if deadline is None:
+                res = client.post(url, json=json, headers=headers)
+            else:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise httpx.TimeoutException(f"spark {what}: search time limit reached")
+                res = client.post(url, json=json, headers=headers, timeout=left)
             res.raise_for_status()
             return res
         except Exception as exc:  # noqa: BLE001
@@ -160,6 +201,8 @@ def _spark_post_json(
             if i + 1 >= attempts or not _is_transient_spark_failure(exc):
                 raise
             delay = min(8.0, _SPARK_RETRIEVAL_RETRY_BACKOFF_S * (2**i))
+            if deadline is not None and time.monotonic() + delay >= deadline:
+                raise
             logger.warning(
                 "spark %s transient failure (attempt %d/%d): %s; retry in %.2fs",
                 what,
@@ -251,10 +294,19 @@ class EmbedClient:
         self.backend = (backend or _embed_backend()).strip().lower()
         if self.backend not in ("openai", "spark"):
             self.backend = "openai"
+        self.timeout_s = EMBED_TIMEOUT_S
+        self._search_limit = False  # True on a with_timeout() copy: the wait is a total, retries included
 
     @property
     def configured(self) -> bool:
         return bool(self.base_url)
+
+    def with_timeout(self, timeout_s: float) -> "EmbedClient":
+        """The same client waiting at most ``timeout_s`` per call (a search); this one keeps indexing's wait."""
+        limited = copy.copy(self)
+        limited.timeout_s = timeout_s
+        limited._search_limit = True
+        return limited
 
     def embed(self, texts: list[str]) -> np.ndarray:
         """L2-normalized float32 matrix, row-aligned with ``texts``. Raises
@@ -305,11 +357,13 @@ class EmbedClient:
         norms[norms == 0.0] = 1.0
         return rows / norms
 
-    def _embed_openai(self, texts: list[str]) -> list[list[float]]:
-        vecs: list[list[float]] = []
+    def _embed_openai(self, texts: list[str]) -> list[np.ndarray]:
+        # Each vector is kept as float32 as soon as it arrives: a list of Python floats is ~33 KB per 1,024 numbers, the
+        # array 4 KB — 165 MB against 20 MB for a 5,000-chunk document on the laptop (tests/test_embed_memory.py).
+        vecs: list[np.ndarray] = []
         try:
             headers = _embed_auth_headers()
-            with httpx.Client(timeout=EMBED_TIMEOUT_S) as client:
+            with httpx.Client(timeout=self.timeout_s) as client:
                 for start in range(0, len(texts), EMBED_BATCH):
                     batch = [t[:EMBED_MAX_CHARS] or " " for t in texts[start : start + EMBED_BATCH]]
                     kwargs: dict = {"json": {"input": batch}}
@@ -323,7 +377,7 @@ class EmbedClient:
                             raise
                         # One text in this batch is over the engine's batch: embed each on its own, halving the ones it refuses.
                         for text in batch:
-                            vecs.append(self._embed_text_adaptive(client, text, headers))
+                            vecs.append(np.asarray(self._embed_text_adaptive(client, text, headers), dtype=np.float32))
                         continue
                     data = res.json().get("data")
                     if not isinstance(data, list) or len(data) != len(batch):
@@ -332,7 +386,7 @@ class EmbedClient:
                         emb = item.get("embedding")
                         if not isinstance(emb, list) or not emb:
                             raise EmbedUnavailable("embed backend returned an empty vector")
-                        vecs.append(emb)
+                        vecs.append(np.asarray(emb, dtype=np.float32))
         except EmbedUnavailable:
             raise
         except Exception as exc:  # noqa: BLE001 — network/json/HTTP, all one fate
@@ -372,8 +426,9 @@ class EmbedClient:
         spark_model = (os.environ.get("SHINRAI_SPARK_EMBED_MODEL") or "").strip() or "embed"
         vecs: list[list[float]] = []
         headers = {"Content-Type": "application/json", **_embed_auth_headers()}
+        deadline = time.monotonic() + self.timeout_s if self._search_limit else None
         try:
-            with httpx.Client(timeout=EMBED_TIMEOUT_S) as client:
+            with httpx.Client(timeout=self.timeout_s) as client:
                 for raw in texts:
                     text = raw[:EMBED_MAX_CHARS] or " "
                     res = _spark_post_json(
@@ -386,6 +441,7 @@ class EmbedClient:
                         },
                         headers=headers,
                         what="embed",
+                        deadline=deadline,
                     )
                     body = res.json()
                     embs = body.get("embeddings")
@@ -415,10 +471,19 @@ class RerankClient:
         self.backend = (backend or _rerank_backend()).strip().lower()
         if self.backend not in ("openai", "spark"):
             self.backend = "openai"
+        self.timeout_s = RERANK_TIMEOUT_S
+        self._search_limit = False
 
     @property
     def configured(self) -> bool:
         return bool(self.base_url)
+
+    def with_timeout(self, timeout_s: float) -> "RerankClient":
+        """The same client waiting at most ``timeout_s`` per call, retries included."""
+        limited = copy.copy(self)
+        limited.timeout_s = timeout_s
+        limited._search_limit = True
+        return limited
 
     def rerank(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float]] | None:
         """[(index, score)] best-first, or None on ANY failure (honest-skip)."""
@@ -430,7 +495,7 @@ class RerankClient:
 
     def _rerank_openai(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float]] | None:
         try:
-            with httpx.Client(timeout=RERANK_TIMEOUT_S) as client:
+            with httpx.Client(timeout=self.timeout_s) as client:
                 res = client.post(
                     f"{self.base_url}/v1/rerank",
                     json={
@@ -454,8 +519,9 @@ class RerankClient:
         """
         spark_model = (os.environ.get("SHINRAI_SPARK_RERANK_MODEL") or "").strip() or "rerank"
         headers = {"Content-Type": "application/json", **_embed_auth_headers()}
+        deadline = time.monotonic() + self.timeout_s if self._search_limit else None
         try:
-            with httpx.Client(timeout=RERANK_TIMEOUT_S) as client:
+            with httpx.Client(timeout=self.timeout_s) as client:
                 res = _spark_post_json(
                     client,
                     f"{self.base_url}/v1/rerank",
@@ -467,6 +533,7 @@ class RerankClient:
                     },
                     headers=headers,
                     what="rerank",
+                    deadline=deadline,
                 )
                 body = res.json()
                 results = body.get("results")
