@@ -7,7 +7,7 @@
 # WHY THIS EXISTS. The documented topology is three steps: STEP 1 starts the AI plane
 # on the H200, STEP 2 tunnels to it, STEP 3 runs Core+FE here. The H200 account has
 # EXPIRED, so STEP 1 has no host. This script is STEP 1+2+3 for the laptop against a
-# reachable GPU box: the heavy models stay remote, every CPU sidecar runs locally, and
+# reachable GPU box: the processing runs remote (models, OCR, parsing, speech-to-text), what holds the data runs here, and
 # Core sees the same loopback ports it always did (:8910 genius · :8220 embed ·
 # :8221 rerank · :8829 ocr), so projects/shinrai/BE/.env needs no per-host rewriting.
 #
@@ -70,6 +70,17 @@ for a in "$@"; do
   esac
 done
 
+# FACTORY RUNS ON THE BOX (default since 2026-10-21): the API, render and compile containers live
+# next to the VLM / ingest / OCR they call (ops/shinrai-factory-on-box.sh deploys them), and this
+# laptop only forwards :8420-8422 to Core. Set SHINRAI_FACTORY_ON_BOX=0 for the old local stack.
+FACTORY_ON_BOX="${SHINRAI_FACTORY_ON_BOX:-1}"
+if [[ "$FACTORY_ON_BOX" == 1 ]]; then
+  DOCKER=0
+  TUNNEL_EXTRA="-L 8420:127.0.0.1:8420 -L 8421:127.0.0.1:8421 -L 8422:127.0.0.1:8422"
+else
+  TUNNEL_EXTRA=""
+fi
+
 # ---- helpers ---------------------------------------------------------------------
 
 # 8 s, not 3: the Factory API's /health walks every job record and probes the genius,
@@ -125,7 +136,7 @@ PLANE="
 8004 fast        remote-tunnel   /v1/models
 8210 gbrain      local           /health
 8209 ingest      local           /health
-8211 asr         local           /health
+8211 asr         remote-tunnel   /health
 8801 hermes-corp local           /health
 8802 hermes-edu  local           /health
 8805 hermes-fact local           /health
@@ -139,6 +150,41 @@ PLANE="
 # see shinrai-box-plane-up.sh) and would wrongly flag a routine bring-up "incomplete" just
 # for being off by default. The tunnel still forwards it when it exists; check it
 # explicitly: curl 127.0.0.1:8003/v1/models
+
+[[ "$FACTORY_ON_BOX" == 1 ]] && PLANE="${PLANE// docker / remote-tunnel }"   # keep the spaces: "fct-compile docker" has one
+# The laptop keeps the DATA (Core's database, GBrain's index) and the box does the PROCESSING (2026-11-08): speech-to-text
+# runs on the box behind the tunnel, and the local parse sidecar only ever served the Factory container, which runs on the
+# box too — so neither starts here unless asked for (SHINRAI_ASR_LOCAL=1 / SHINRAI_INGEST_LOCAL=1, e.g. with no box).
+ASR_LOCAL="${SHINRAI_ASR_LOCAL:-0}"
+INGEST_LOCAL="${SHINRAI_INGEST_LOCAL:-$([[ "$FACTORY_ON_BOX" == 1 ]] && echo 0 || echo 1)}"
+[[ "$ASR_LOCAL" == 1 ]] && PLANE="${PLANE/8211 asr         remote-tunnel/8211 asr         local        }"
+[[ "$INGEST_LOCAL" == 1 ]] || PLANE="$(echo "$PLANE" | grep -v '^8209 ingest')"
+[[ "$ASR_LOCAL" == 1 ]] || TUNNEL_EXTRA="$TUNNEL_EXTRA -L 8211:127.0.0.1:8211"
+# The three Hermes agent runtimes run on the box too (2026-11-08), keeping nothing there (ops/shinrai-box-runtimes.sh): the
+# tunnel brings their ports here, and a REVERSE forward gives them Core's read channel — the /internal/read-only listener
+# (SHINRAI_INTERNAL_READ_PORT=3011), never Core's main port, because the box's loopback is open to its other accounts.
+# Core must send each run its conversation (SHINRAI_RUNTIME_STATELESS=1 in BE/.env). SHINRAI_RUNTIMES_LOCAL=1 keeps them here.
+RUNTIMES_LOCAL="${SHINRAI_RUNTIMES_LOCAL:-0}"
+if [[ "$RUNTIMES_LOCAL" != 1 ]]; then
+  TUNNEL_EXTRA="$TUNNEL_EXTRA -L 8801:127.0.0.1:8801 -L 8802:127.0.0.1:8802 -L 8805:127.0.0.1:8805 -R 127.0.0.1:13011:127.0.0.1:3011"
+  PLANE="$(echo "$PLANE" | sed -E 's/^(880[125] hermes-[a-z]+ +)local      /\1remote-tunnel/')"
+fi
+be_env_val() { grep -E "^$1=" "$ROOT/projects/shinrai/BE/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r\n'; }
+# Corporate on Shinrai Harness (docs/HARNESS-RUNTIME.md). ONE setting decides it — Core's own Corporate runtime URL in BE/.env:
+# when it names :8811, the harness gateway runs on the box (ops/shinrai-box-harness-runtime.sh) beside the Hermes runtime, which
+# stays up for rollback; the tunnel brings :8811 here and the plane counts it. Point the URL back at :8801 to roll back.
+HARNESS_CORP=0
+if [[ "$RUNTIMES_LOCAL" != 1 && "$(be_env_val SHINRAI_AGENT_RUNTIME_URL_CORPORATE)" =~ :8811/?$ ]]; then
+  HARNESS_CORP=1
+  TUNNEL_EXTRA="$TUNNEL_EXTRA -L 8811:127.0.0.1:8811"
+  PLANE="$PLANE
+8811 harness-corp remote-tunnel /health"
+fi
+# What a tunnel loop is recorded with: its forwards AND the revision of the loop script below. A loop reads its script once,
+# so one started before a fix keeps every port answering, every check passes, and the fix never runs. Raise TUNNEL_REV with
+# any change to that script; the next run then replaces the loop. (Built here, after the last forward is added.)
+TUNNEL_REV=2
+TUNNEL_STAMP="rev$TUNNEL_REV $TUNNEL_EXTRA"
 
 status_table() {
   echo
@@ -186,7 +232,14 @@ sys.exit(1 if bad else 0)
 PY
 }
 
-if [[ "$MODE" == status ]]; then status_table; rc=$?; [[ "$DOCKER" == 1 ]] && wiring_check; exit $rc; fi
+if [[ "$MODE" == status ]]; then
+  status_table; rc=$?
+  if [[ "$FACTORY_ON_BOX" == 1 ]]; then
+    SHINRAI_MODEL_HOST="${SHINRAI_MODEL_HOST:-$(cat "$HOME/.shinrai/model-host" 2>/dev/null)}" \
+      bash "$ROOT/ops/shinrai-factory-on-box.sh" --status || rc=1
+  elif [[ "$DOCKER" == 1 ]]; then wiring_check; fi
+  exit $rc
+fi
 
 if [[ "$MODE" == stop ]]; then
   echo "== stopping the laptop plane (everything) =="
@@ -248,14 +301,33 @@ tunnel_loop_alive() {
 # loop; a new loop cannot bind until it is gone.
 free_tunnel_ports() {
   netstat -ano 2>/dev/null | tr -d '\r' \
-    | awk '/127\.0\.0\.1:(8910|8220|8221|8829|8004|8003) .*LISTENING/ {print $NF}' | sort -u |
+    | awk '/127\.0\.0\.1:(8910|8220|8221|8829|8004|8003|8219|8211|8801|8802|8805|8811|8420|8421|8422) .*LISTENING/ {print $NF}' | sort -u |
   while read -r pid; do
     if tasklist //FI "PID eq $pid" //NH 2>/dev/null | grep -qi '^ssh'; then
       taskkill //F //PID "$pid" >/dev/null 2>&1 && echo "  [clear] orphaned tunnel ssh (pid $pid)"
     fi
   done
 }
-if healthy 8910 /v1/models && healthy 8220 && healthy 8221 && healthy 8829; then
+# Runtimes moving to the box: the laptop's own copies still hold :8801/:8802/:8805, and the tunnel cannot bind a port they
+# hold (ExitOnForwardFailure). Stop them BY PORT — only a python listener, never the tunnel's ssh.
+if [[ "$RUNTIMES_LOCAL" != 1 ]]; then
+  netstat -ano 2>/dev/null | tr -d '\r' | awk '/127\.0\.0\.1:(8801|8802|8805) .*LISTENING|0\.0\.0\.0:(8801|8802|8805) .*LISTENING/ {print $NF}' | sort -u |
+  while read -r pid; do
+    if tasklist //FI "PID eq $pid" //NH 2>/dev/null | grep -qi '^python'; then
+      taskkill //F //T //PID "$pid" >/dev/null 2>&1 && echo "  [moved] stopped the laptop's runtime (pid $pid): it runs on the box now"
+    fi
+  done
+fi
+# A loop reads its forwards once, when it starts. One started before a forward was added (the box's :8211, 2026-11-08) keeps
+# every old port answering, so every check above passes, while the new port is never forwarded. So each loop records the
+# forwards it was started with, and a loop whose list differs from this run's is replaced.
+if [[ "$(cat "$PIDS/tunnel.forwards" 2>/dev/null)" != "$TUNNEL_STAMP" ]] && { tunnel_loop_alive || healthy 8910 /v1/models; }; then
+  echo "  [restart] model tunnel: the ports it forwards, or the loop script itself, changed"
+  if tunnel_loop_alive; then kill "$(cat "$PIDS/tunnel.pid")" 2>/dev/null; fi
+  rm -f "$PIDS/tunnel.pid"
+  free_tunnel_ports
+fi
+if [[ "$(cat "$PIDS/tunnel.forwards" 2>/dev/null)" == "$TUNNEL_STAMP" ]] && healthy 8910 /v1/models && healthy 8220 && healthy 8221 && healthy 8829; then
   echo "  [skip] model tunnel already up (:8910 :8220 :8221 :8829)"
 elif tunnel_loop_alive; then
   echo "  [wait] tunnel loop already running (pid $(cat "$PIDS/tunnel.pid")); it reconnects by itself"
@@ -293,21 +365,58 @@ free_ocr_port_for_the_box() {
     fi
   done
 }
+#
+# A VPN THAT VANISHES LEAVES A DEAD SESSION ON THE BOX, AND IT HOLDS THE REVERSE PORT. When FortiClient ends
+# its session the laptop's end of the tunnel is simply gone; the box is told nothing, so its sshd keeps the
+# session and with it the reverse forward's port (127.0.0.1:13011). Every reconnect then fails "remote port
+# forwarding failed for listen port 13011", and ExitOnForwardFailure makes that one port the whole tunnel:
+# the models, the parser, speech-to-text and the runtimes all stay unreachable WITH THE VPN UP. MEASURED
+# 2026-11-17: VPN back 11:49, tunnel refused until 11:53, and only that soon because a probe happened to
+# touch the dead session; untouched, it lasts as long as the box's TCP keepalive (about two hours).
+# So each tunnel session carries a marker process named after this laptop, and before a new session opens,
+# the sessions still carrying that marker are ended. Only this loop starts sessions with this marker, and it
+# runs one at a time, so whatever still carries it is dead. Nobody else's ssh session is ever matched.
+MARK="shinrai-tunnel-$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9_.-')"
+# Succeeds when the box answered (so it doubles as "the box is back"). The marker travels as an argument.
+end_dead_sessions() {
+  ssh -o BatchMode=yes -o ConnectTimeout=5 ${SHINRAI_SSH_OPTS:-} "$SHINRAI_MODEL_HOST" "bash -s -- $MARK" 2>/dev/null <<'DEAD'
+mark="$1"
+[ -n "$mark" ] || exit 0
+# The marker is the session's command, so its parent (or, behind a login shell, a grandparent) is that
+# session's own sshd process. End that, which closes the session and frees its forwards; then the marker.
+for p in $(pgrep -u "$(id -u)" -f "^$mark " 2>/dev/null); do
+  q="$p"
+  for _ in 1 2 3 4; do
+    q="$(ps -o ppid= -p "$q" 2>/dev/null | tr -d ' ')"
+    [ -n "$q" ] && [ "$q" -gt 1 ] || break
+    case "$(ps -o args= -p "$q" 2>/dev/null)" in
+      sshd:*) kill "$q" 2>/dev/null; break ;;
+    esac
+  done
+  kill "$p" 2>/dev/null
+done
+exit 0
+DEAD
+}
 while true; do
-  if ssh -o BatchMode=yes -o ConnectTimeout=5 ${SHINRAI_SSH_OPTS:-} "$SHINRAI_MODEL_HOST" true 2>/dev/null; then
+  if end_dead_sessions; then
     free_ocr_port_for_the_box
   fi
-  ssh -o BatchMode=yes -o ExitOnForwardFailure=yes ${SHINRAI_SSH_OPTS:-} \
-      -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -N \
+  # No -N: the session runs the marker (a sleep that never ends, renamed), so it can be found again. -n: this
+  # loop has no terminal, and ssh must not wait on a stdin it will never get.
+  ssh -n -o BatchMode=yes -o ExitOnForwardFailure=yes ${SHINRAI_SSH_OPTS:-} \
+      -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes \
       -L 8910:127.0.0.1:8009 -L 8220:127.0.0.1:8220 -L 8221:127.0.0.1:8221 -L 8829:127.0.0.1:8829 \
       -L 8004:127.0.0.1:8004 -L 8003:127.0.0.1:8003 -L 8219:127.0.0.1:8209 \
-      "$SHINRAI_MODEL_HOST"
+      ${SHINRAI_TUNNEL_EXTRA:-} \
+      "$SHINRAI_MODEL_HOST" "bash -c 'exec -a \"\$0\" sleep infinity' $MARK"
   echo "[tunnel] dropped $(date -u +%H:%M:%S), reconnecting in 3s" >&2
   sleep 3
 done
 TEOF
-  ( SHINRAI_MODEL_HOST="$SHINRAI_MODEL_HOST" SHINRAI_SSH_OPTS="${SHINRAI_SSH_OPTS:-}" nohup bash "$PIDS/tunnel.sh" \
+  ( SHINRAI_MODEL_HOST="$SHINRAI_MODEL_HOST" SHINRAI_SSH_OPTS="${SHINRAI_SSH_OPTS:-}" SHINRAI_TUNNEL_EXTRA="$TUNNEL_EXTRA" nohup bash "$PIDS/tunnel.sh" \
       >>"$LOGS/tunnel.log" 2>&1 & echo $! >"$PIDS/tunnel.pid" )
+  printf '%s' "$TUNNEL_STAMP" >"$PIDS/tunnel.forwards"
   for _ in $(seq 1 20); do healthy 8910 /v1/models && break; sleep 1; done
   healthy 8910 /v1/models && echo "  [ok] tunnel :8910 :8220 :8221 :8829" \
                           || echo "  [FAIL] tunnel — see $LOGS/tunnel.log" >&2
@@ -323,7 +432,9 @@ if PY="$(venv_py "$ROOT/projects/shinrai/brain")"; then
     "$PY" -m uvicorn shinrai_gbrain.server:app --host 127.0.0.1 --port 8210
 else echo "  [skip] gbrain — no venv under projects/shinrai/brain"; fi
 
-if PY="$(venv_py "$ROOT/projects/shinrai/ingest")"; then
+if [[ "$INGEST_LOCAL" != 1 ]]; then
+  echo "  [skip] ingest :8209 — parsing runs on the box (:8219); SHINRAI_INGEST_LOCAL=1 starts it here"
+elif PY="$(venv_py "$ROOT/projects/shinrai/ingest")"; then
   # SHINRAI_OCR_URL is what makes a SCANNED pdf reach PaddleOCR at all. Without it the
   # parser takes the born-digital path, returns almost no text, and reports success —
   # so it must be passed here, not assumed. Note the trailing /ocr: it is the endpoint,
@@ -353,7 +464,9 @@ if PY="$(venv_py "$ROOT/projects/shinrai/ingest/ocr-server")"; then
     "$PY" -m uvicorn server:app --host 127.0.0.1 --port 8829
 else echo "  [skip] ocr — no venv under ingest/ocr-server"; fi
 
-if PY="$(venv_py "$ROOT/projects/shinrai/asr")"; then
+if [[ "$ASR_LOCAL" != 1 ]]; then
+  echo "  [skip] asr :8211 — speech-to-text runs on the box (tunnel); SHINRAI_ASR_LOCAL=1 starts it here"
+elif PY="$(venv_py "$ROOT/projects/shinrai/asr")"; then
   if [[ -d "$ASR_MODELS/kotoba-whisper-v2.0-faster" ]]; then
     SHINRAI_ASR_MODELS="$ASR_MODELS" SHINRAI_ASR_DEVICE=cpu SHINRAI_ASR_COMPUTE=int8 \
     start_svc asr 8211 "$ROOT/projects/shinrai/asr" -- \
@@ -363,8 +476,29 @@ else echo "  [skip] asr — no venv under projects/shinrai/asr"; fi
 
 # 3. hermes runtimes ----------------------------------------------------------------
 # mk-home reuses the key already in BE/.env, so Core never desyncs from the gateway.
+if [[ "$RUNTIMES_LOCAL" != 1 ]]; then
+  # On the box. Their keys travel on the ssh channel's stdin (never argv, never a file on the box's disk).
+  for k in SHINRAI_RUNTIME_STATELESS SHINRAI_INTERNAL_READ_PORT; do
+    [[ -n "$(be_env_val "$k")" ]] || echo "  [WARN] $k is not set in projects/shinrai/BE/.env — runtimes on the box need it" >&2
+  done
+  { for p in CORPORATE EDUCATION FACTORY; do printf 'RT_KEY_%s=%q\n' "$p" "$(be_env_val "SHINRAI_AGENT_RUNTIME_KEY_$p")"; done
+    printf 'RT_SERVICE_KEY=%q\n' "$(be_env_val SHINRAI_RUNTIME_SERVICE_KEY)"
+    tr -d '\r' <"$ROOT/ops/shinrai-box-runtimes.sh"
+  } | ssh -o BatchMode=yes -o ConnectTimeout=10 ${SHINRAI_SSH_OPTS:-} "${SHINRAI_MODEL_HOST:-$(cat "$HOME/.shinrai/model-host" 2>/dev/null)}" \
+      'bash -s -- up' 2>&1 | sed 's/^/  /'
+fi
+if [[ "$HARNESS_CORP" == 1 ]]; then
+  # Same key Core already holds for Corporate, so switching runtimes is the URL alone. Keys on stdin, as above.
+  { printf 'RT_KEY_CORPORATE=%q\n' "$(be_env_val SHINRAI_AGENT_RUNTIME_KEY_CORPORATE)"
+    printf 'RT_SERVICE_KEY=%q\n' "$(be_env_val SHINRAI_RUNTIME_SERVICE_KEY)"
+    printf 'RT_TIME_ZONE=%q\n' "$(be_env_val SHINRAI_DEFAULT_TZ)"   # empty -> the box's own zone
+    tr -d '\r' <"$ROOT/ops/shinrai-box-harness-runtime.sh"
+  } | ssh -o BatchMode=yes -o ConnectTimeout=10 ${SHINRAI_SSH_OPTS:-} "${SHINRAI_MODEL_HOST:-$(cat "$HOME/.shinrai/model-host" 2>/dev/null)}" \
+      'bash -s -- up' 2>&1 | sed 's/^/  /'
+fi
 TOKEN="$(grep -E '^OPENAI_API_KEY=' "$ROOT/projects/shinrai/BE/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r\n')"
 for product in corporate education factory; do
+  [[ "$RUNTIMES_LOCAL" == 1 ]] || break
   port=8801; [[ "$product" == education ]] && port=8802
   [[ "$product" == factory ]] && port=8805
   if healthy "$port"; then echo "  [skip] hermes-$product already healthy :$port"; continue; fi
@@ -377,7 +511,9 @@ done
 # 4. Core BE ------------------------------------------------------------------------
 if ! healthy 3001; then
   echo "  [start] core-be :3001"
-  ( cd "$ROOT/projects/shinrai/BE" && nohup npx tsx src/server.ts \
+  # ONE node process: `npx tsx` kept two launcher processes alive beside the server (npx ~67 MB, the tsx CLI ~51 MB,
+  # measured 2026-11-08) on a laptop with 1 GB free. `node --import tsx` loads the same TypeScript in the server itself.
+  ( cd "$ROOT/projects/shinrai/BE" && nohup node --import tsx src/server.ts \
       >>"$LOGS/core-be.log" 2>&1 & echo $! >"$PIDS/core-be.pid" )
   for _ in $(seq 1 45); do healthy 3001 && break; sleep 2; done
   healthy 3001 && echo "  [ok] core-be :3001" || echo "  [FAIL] core-be — see $LOGS/core-be.log" >&2
@@ -393,7 +529,10 @@ if [[ "$FE" == 1 ]]; then
   if listening 3137; then echo "  [skip] core-fe already listening :3137"
   else
     fe="$ROOT/projects/shinrai/frontend"
-    if [[ -f "$fe/.next/BUILD_ID" ]]; then cmd=(npx next start -p 3137); else cmd=(npx next dev -p 3137); fi
+    # Next's own launcher, not `npx next`: npx stayed alive beside the server (~66 MB, measured 2026-11-08).
+    next_bin="$(cd "$fe" && node -e "process.stdout.write(require.resolve('next/dist/bin/next'))" 2>/dev/null)"
+    if [[ -n "$next_bin" ]]; then next_cmd=(node "$next_bin"); else next_cmd=(npx next); fi
+    if [[ -f "$fe/.next/BUILD_ID" ]]; then cmd=("${next_cmd[@]}" start -p 3137); else cmd=("${next_cmd[@]}" dev -p 3137); fi
     echo "  [start] core-fe :3137 (${cmd[*]})"
     ( cd "$fe" && nohup "${cmd[@]}" >>"$LOGS/core-fe.log" 2>&1 & echo $! >"$PIDS/core-fe.pid" )
     for _ in $(seq 1 60); do listening 3137 && break; sleep 2; done

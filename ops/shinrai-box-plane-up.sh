@@ -109,6 +109,7 @@ PLANE="
 8829 ocr     /health
 8209 ingest  /health
 8004 fast    /v1/models
+8211 asr     /health
 "
 # geniuscpu :8003 is intentionally NOT in PLANE: it's opt-in (--with-genius-cpu), 18 of 20
 # CPU threads, and would wrongly flag a routine bring-up "incomplete" just for being off.
@@ -133,6 +134,7 @@ if [[ "$MODE" == status ]]; then status_table; exit $?; fi
 
 if [[ "$MODE" == stop ]]; then
   echo "== stopping the SHINRAI model plane (only our five; the box is shared) =="
+  pkill -f "vlm-keepalive.sh" 2>/dev/null   # the loop first, or it starts the server again
   pkill -f "llama-server.*--port 8009" 2>/dev/null && echo "  [stopped] vlm :8009"
   pkill -f "llama-server.*--port 8220" 2>/dev/null && echo "  [stopped] embed :8220"
   pkill -f "llama-server.*--port 8221" 2>/dev/null && echo "  [stopped] rerank :8221"
@@ -141,6 +143,7 @@ if [[ "$MODE" == stop ]]; then
   pkill -f "[r]un_replica.sh 883" 2>/dev/null   # the keep-alive loops first, or they start the replicas again
   pkill -f "uvicorn server:app --host 127.0.0.1 --port 883[0-9]" 2>/dev/null && echo "  [stopped] ocr replicas :8830.."
   pkill -f "uvicorn shinrai_ingest.server:app --host 0.0.0.0 --port 8209" 2>/dev/null && echo "  [stopped] ingest :8209"
+  pkill -f "uvicorn shinrai_asr.server:app --host 127.0.0.1 --port 8211" 2>/dev/null && echo "  [stopped] asr :8211"
   pkill -f "llama-server.*--port 8004" 2>/dev/null && echo "  [stopped] fast :8004"
   pkill -f "llama-server.*--port 8003" 2>/dev/null && echo "  [stopped] geniuscpu :8003"
   exit 0
@@ -152,8 +155,26 @@ for f in "$BIN/llama-server" "$VLM_MODEL" "$VLM_MMPROJ" "$EMBED_MODEL" "$RERANK_
 done
 
 # 1. the VLM on the big card ----------------------------------------------------------
+# The vision model is the one server a drawing cannot be read without, and it has been found gone
+# with no trace (the Factory now refuses jobs without it: vision_guard.py). It runs under a
+# keep-alive loop that starts it again and RECORDS how it ended (exit code / signal) in
+# $LOGS/vlm-exits.log, so the next disappearance says what happened. One loop only.
+VLM_KEEPALIVE="$PIDS/vlm-keepalive.sh"
+cat >"$VLM_KEEPALIVE" <<'KEOF'
+#!/usr/bin/env bash
+while true; do
+  "$@"; rc=$?
+  echo "$(date -u +%FT%TZ) vlm exited rc=$rc signal=$(( rc > 128 ? rc - 128 : 0 ))" >>"$VLM_EXIT_LOG"
+  sleep 5
+done
+KEOF
+export VLM_EXIT_LOG="$LOGS/vlm-exits.log"
+if pgrep -f "vlm-keepalive.sh" >/dev/null && ! up 8009 /v1/models; then
+  echo "  [wait] the vlm keep-alive loop is restarting the server"
+  wait_up vlm 8009 /v1/models 120 3 || true
+fi
 CUDA_VISIBLE_DEVICES="$VLM_GPU" \
-start vlm 8009 /v1/models 120 3 "$HOME" -- "$BIN/llama-server" \
+start vlm 8009 /v1/models 120 3 "$HOME" -- setsid bash "$VLM_KEEPALIVE" "$BIN/llama-server" \
   -m "$VLM_MODEL" --mmproj "$VLM_MMPROJ" --alias qwen35-9b-vision \
   --chat-template-kwargs '{"enable_thinking":false}' \
   -ngl 999 -fa on -c 32768 -np 1 --jinja --reasoning-format deepseek --reasoning-budget 0 \
@@ -163,9 +184,14 @@ start vlm 8009 /v1/models 120 3 "$HOME" -- "$BIN/llama-server" \
 CUDA_VISIBLE_DEVICES="$UTIL_GPU" \
 start embed 8220 /health 60 2 "$BIN" -- "$BIN/llama-server" \
   -m "$EMBED_MODEL" --host 127.0.0.1 --port 8220 --embedding --pooling cls -c 8192 -ngl 99 -a shinrai-embed
+# -b/-ub = -c: a reranker reads query+passage as ONE sequence, and llama.cpp refuses any input longer than
+# its physical batch (default 512) with a 500. GBrain sends passages of up to 4000 chars (~1000 EN tokens,
+# far more in JA), so at 512 every real search lost its rerank (measured 2026-11-04). -fa on keeps the
+# 8192 compute buffer to ~1.1 GB.
 CUDA_VISIBLE_DEVICES="$UTIL_GPU" \
 start rerank 8221 /health 60 2 "$BIN" -- "$BIN/llama-server" \
-  -m "$RERANK_MODEL" --host 127.0.0.1 --port 8221 --reranking --pooling rank -c 8192 -ngl 99 -a shinrai-rerank
+  -m "$RERANK_MODEL" --host 127.0.0.1 --port 8221 --reranking --pooling rank -c 8192 -b 8192 -ub 8192 -fa on \
+  -ngl 99 -a shinrai-rerank
 
 # 2b. fast lane (Gemma 4 E4B), same small card as embed+rerank -------------------------
 # Text-only on purpose: with embed+rerank already resident (and, in practice, whatever else
@@ -223,6 +249,36 @@ if [[ -x "$INGEST_DIR/.venv/bin/python" ]]; then
   SHINRAI_OCR_URL=http://127.0.0.1:8829/ocr SHINRAI_OCR_LANGUAGE=auto HF_HUB_OFFLINE=1 \
   start ingest 8209 /health 60 2 "$INGEST_DIR" -- .venv/bin/python -m uvicorn shinrai_ingest.server:app --host 0.0.0.0 --port 8209
 else echo "  [skip] ingest — no venv under $INGEST_DIR" >&2; fi
+
+# 4a. speech-to-text (meetings, audio files), on the CPU --------------------------------
+# Moved off the laptop 2026-11-08: transcription is inference, and on a 7.5 GB laptop it competed with Core and GBrain
+# for memory. It holds NO data here: the audio arrives with each request, is decoded in a private temp dir (0700) that is
+# emptied whenever the service starts, and only the text goes back — the laptop's Core stores it. Bound to 127.0.0.1;
+# the laptop reaches it through the tunnel on its own :8211, so Core's SHINRAI_ASR_URL does not change.
+# Models: copied from the laptop (kotoba-whisper-v2.0-faster, faster-whisper-large-v3-turbo-ct2, sherpa-diarization).
+# ffmpeg (iPhone .qta voice memos only) is imageio-ffmpeg's static binary from PyPI, linked into $TD/asr-bin.
+ASR_DIR="${SHINRAI_ASR_DIR:-$TD/src/projects/shinrai/asr}"
+ASR_MODELS="${SHINRAI_ASR_MODELS:-$TD/models/asr}"
+if [[ -x "$ASR_DIR/.venv/bin/python" && -d "$ASR_MODELS/kotoba-whisper-v2.0-faster" ]]; then
+  ASR_TMP="$TD/asr-tmp"
+  up 8211 || rm -rf "$ASR_TMP"
+  mkdir -p "$ASR_TMP" && chmod 700 "$ASR_TMP"
+  PATH="$TD/asr-bin:$PATH" TMPDIR="$ASR_TMP" HF_HUB_OFFLINE=1 \
+  SHINRAI_ASR_MODELS="$ASR_MODELS" SHINRAI_ASR_DEVICE=cpu SHINRAI_ASR_COMPUTE=int8 \
+  start asr 8211 /health 120 2 "$ASR_DIR" -- .venv/bin/python -m uvicorn shinrai_asr.server:app --host 127.0.0.1 --port 8211
+else echo "  [skip] asr — no venv under $ASR_DIR or no models under $ASR_MODELS" >&2; fi
+
+# 4b. Unlimited-OCR (page-level document reader for Factory), on the CPU --------------
+# fp32 on the i9 (no bf16): ~13.5 GB RSS, ~50-140 s/page. Weights do not fit either GPU next to
+# the VLM. Bound 0.0.0.0 so the Factory container can reach it as host.docker.internal:9011.
+# The venv is ~/temp_data/uocr-venv (torch CPU + transformers 4.57.1); modeling_unlimitedocr.py
+# in the weights dir is patched to use self.device/self.dtype (original kept as .orig).
+UOCR_DIR="${SHINRAI_UOCR_DIR:-$TD/linear8-src/projects/shinrai/ingest/unlimited-ocr}"
+# OPT-IN (SHINRAI_BOX_UOCR=1): PaddleOCR is the first reader; this is an enrichment that costs
+# 13.5 GB of RAM and 50-140 s per page, so it is not started unless asked for.
+if [[ "${SHINRAI_BOX_UOCR:-0}" == 1 && -x "$TD/uocr-venv/bin/python" && -d "$UOCR_DIR" ]]; then
+  UOCR_DEVICE=cpu UOCR_MODEL_DIR="$TD/models/unlimited-ocr" CUDA_VISIBLE_DEVICES=   start uocr 9011 /health 90 3 "$UOCR_DIR" -- "$TD/uocr-venv/bin/python" -m uvicorn server:app --host 0.0.0.0 --port 9011
+else echo "  [skip] unlimited-ocr (opt-in: SHINRAI_BOX_UOCR=1)"; fi
 
 # 5. the real genius (Gemma 4 26B-A4B QAT), CPU-only, deliberately not on either GPU -----
 # Neither card has 18 GB free (weights 15.8 GiB + mmproj 1.1 GiB) without evicting vlm or

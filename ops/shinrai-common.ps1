@@ -27,6 +27,23 @@
   Keep every string literal in this file ASCII: Windows PowerShell 5.1 reads a BOM-less file as ANSI.
 #>
 
+# One marker per Windows boot, written by the logon bring-up once the plane is up. The task's second logon trigger
+# (five minutes later, shinrai-autostart.ps1) finds it and does nothing; without it, that second run is the retry.
+function Get-ShinraiBootMarker {
+    $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+    Join-Path (Join-Path $env:USERPROFILE ".shinrai\stack") ("boot-done-{0:yyyyMMdd-HHmmss}.marker" -f $boot)
+}
+
+function Set-ShinraiBootDone([string]$Marker) {
+    try {
+        Set-Content -LiteralPath $Marker -Value (Get-Date -Format o) -Encoding ASCII
+        # Markers of earlier boots mean nothing now.
+        Get-ChildItem -LiteralPath (Split-Path $Marker -Parent) -Filter "boot-done-*.marker" -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -ne $Marker } | ForEach-Object { try { [System.IO.File]::Delete($_.FullName) } catch { } }
+    }
+    catch { Write-Host "WARN could not write $Marker : $($_.Exception.Message)" }
+}
+
 function Get-ShinraiGitBash {
     $candidates = New-Object System.Collections.Generic.List[string]
     if ($env:SHINRAI_GIT_BASH) { $candidates.Add($env:SHINRAI_GIT_BASH) }

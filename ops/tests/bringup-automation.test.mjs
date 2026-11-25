@@ -401,6 +401,61 @@ test("a tunnel pid file is trusted only when the process is our tunnel loop", ()
     assert.match(fn, /tunnel\.sh/, "and require it to be our tunnel loop");
 });
 
+test("Corporate moves to the harness runtime on Core's own URL, and Hermes stays up for rollback", () => {
+    // One setting, read where it is used: a second "use the harness" flag would disagree with the URL Core calls.
+    const code = commands(read("ops/shinrai-laptop-plane-up.sh")).join("\n");
+    assert.match(code, /be_env_val SHINRAI_AGENT_RUNTIME_URL_CORPORATE\)" =~ :8811/, "the switch must be Core's Corporate URL itself");
+    assert.match(code, /-L 8811:127\.0\.0\.1:8811/, "the tunnel must bring the gateway here");
+    assert.match(code, /8811 harness-corp remote-tunnel/, "the plane must count it, so a dead gateway reads as incomplete");
+    assert.match(code, /RT_KEY_CORPORATE=%q[^\n]*SHINRAI_AGENT_RUNTIME_KEY_CORPORATE/, "the gateway takes the key Core already holds");
+    assert.match(code, /shinrai-box-harness-runtime\.sh/, "the bring-up must start the gateway on the box");
+    assert.match(code, /shinrai-box-runtimes\.sh/, "Hermes must still start: it is the rollback");
+
+    // Processing on the box, data on the laptop: no home, log or key may land on the box's disk.
+    const box = commands(read("ops/shinrai-box-harness-runtime.sh")).join("\n");
+    assert.match(box, /RT_ROOT="\/run\/user\/\$\(id -u\)\/shinrai-harness"/, "home and log live on tmpfs");
+    // Whether the model reads images is asked of the model server, like its context window: Core attaches the pictures
+    // of scanned pages, and a text-only model sent pictures would fail every such run.
+    assert.match(box, /modalities\.vision===true/, "image support must be read from the model server");
+    assert.match(box, /if \[\[ "\$VISION" != yes \]\]; then\nMAX_IMAGES=0;/, "a model that does not report it runs text-only");
+    assert.match(box, /export SHINRAI_GATEWAY_MAX_IMAGES="\$MAX_IMAGES"/, "and the gateway is told");
+    const launch = box.slice(box.indexOf("setsid nohup node"));
+    assert.ok(!/RT_KEY|RT_SERVICE_KEY|SHINRAI_GATEWAY_API_KEY/.test(launch.split("\n")[0]), "no key on the gateway's command line");
+});
+
+test("the one command starts no harness web app", () => {
+    // For one evening (2026-11-16) the bring-up started the whole harness web app on the box and tunnelled it here.
+    // It was taken out the same night: harness features belong inside the Assistant page, on Core's own runs. The
+    // app has no login and hands its user a shell, on a box whose account can reach Docker — so it must not come
+    // back as a side effect of some other change to this script.
+    const code = commands(read("ops/shinrai-laptop-plane-up.sh")).join("\n");
+    assert.ok(!/harness-web|shinrai-box-harness-web|-L 3080:/.test(code), "the bring-up must not start or forward a harness web app");
+    assert.match(code, /8811 harness-corp remote-tunnel/, "the harness GATEWAY (the Assistant's runtime) is a different thing and stays");
+});
+
+test("the hand-run start file runs THE one command, and never through a pipeline", () => {
+    // SHINRAI-START.cmd is the front door for a person. It must not grow a second idea of what "up" means,
+    // and it must not repeat the 2026-10-04 hang: servers started under a PowerShell pipeline inherit the
+    // pipe, the pipeline never ends, and whoever is waiting waits forever.
+    const cmd = read("SHINRAI-START.cmd");
+    assert.match(cmd, /ops\\shinrai-start\.ps1/, "the .cmd must hand over to the PowerShell front door");
+    const code = psCode(read("ops/shinrai-start.ps1"));
+    assert.match(code, /shinrai-laptop-plane-up\.sh/, "it must run the one command");
+    assert.match(code, /Invoke-ShinraiBash/, "through the launcher that writes to files and waits for the launcher only");
+    assert.ok(!/plane.*\|\s*(ForEach-Object|Out-Host|Tee-Object|Select-String)/i.test(code), "never pipe the bring-up");
+    assert.ok(!/Start-Process[^\n]*-Wait/.test(code), "never Start-Process -Wait it: that waits on the whole tree");
+    for (const mode of ["--status", "--stop", "--no-remote"]) {
+        assert.ok(code.includes(`"${mode}"`), `it should pass ${mode} straight to the one command`);
+    }
+    // 5.1 reads a BOM-less file as ANSI: one non-ASCII character in a string literal breaks the parse.
+    assert.ok(!/[^\x00-\x7F]/.test(read("ops/shinrai-start.ps1")), "ops/shinrai-start.ps1 must stay ASCII");
+
+    // The plane table is parsed by whitespace: a role glued to a name ("fct-compileremote-tunnel") shifts
+    // the health path into the role column.
+    const plane = read("ops/shinrai-laptop-plane-up.sh");
+    assert.match(plane, /PLANE\/\/ docker \/ remote-tunnel \}/, "the docker->tunnel rewrite must keep its spaces");
+});
+
 test("verify asks the one command for the plane and probes what a port scan cannot", () => {
     const code = psCode(read("ops/shinrai-verify.ps1"));
     // One definition of "healthy": the one command's own --status, not a second hand-kept port list.
@@ -424,7 +479,7 @@ test("a reboot brings Corporate back even with Docker down or a laptop that slep
     const plane = read("ops/shinrai-laptop-plane-up.sh");
     // CODE positions, not section labels: moving the block and leaving its comment behind must still fail.
     const planeCode = commands(plane).join("\n");
-    const feStartAt = planeCode.indexOf("cmd=(npx next start -p 3137)");
+    const feStartAt = planeCode.indexOf('cmd=("${next_cmd[@]}" start -p 3137)');
     const composeUpAt = planeCode.indexOf('"${COMPOSE[@]}" up -d');
     assert.ok(feStartAt > -1 && composeUpAt > -1, "both the FE start and the compose call should still exist");
     assert.ok(feStartAt < composeUpAt, "the FE must start BEFORE the Factory docker stack — Docker serves only Factory");
@@ -452,6 +507,33 @@ test("a reboot brings Corporate back even with Docker down or a laptop that slep
         /if \(\$StartDocker\) \{ " -StartDocker" \}/,
         "the task must pass -StartDocker only when installed with it",
     );
+});
+
+test("a logon run killed before it starts is tried again, and a finished one is not repeated", () => {
+    // 2026-11-25: the laptop booted at 10:02; the task started at 10:02:57 and its PowerShell was killed before the
+    // engine started (0xC000013A, no log line). One trigger, no retry: the stack stayed down until 15:05.
+    const install = psCode(read("ops/shinrai-autostart.ps1"));
+    assert.match(install, /\$retry = New-ScheduledTaskTrigger -AtLogOn -User \$env:USERNAME/, "a second logon trigger...");
+    assert.match(install, /\$retry\.Delay = "PT5M"/, "...five minutes later");
+    assert.match(install, /-Trigger @\(\$trigger, \$retry\)/, "both are registered");
+    assert.match(install, /-MultipleInstances IgnoreNew/, "while the first run is still going, the second is dropped");
+
+    const boot = psCode(read("ops/shinrai-boot.ps1"));
+    const checkAt = boot.indexOf("if (-not $Force -and (Test-Path -LiteralPath $bootMarker))");
+    const settleAt = boot.indexOf('Say "waiting ${DelaySeconds}s for the desktop session to settle"');
+    assert.ok(checkAt > -1 && settleAt > -1, "the done-check and the settle step should both exist");
+    assert.ok(checkAt < settleAt, "a run with nothing to do ends before it waits or starts anything");
+    const writeAt = boot.indexOf("if ($planeUp) { Set-ShinraiBootDone $bootMarker }");
+    const loopEndAt = boot.indexOf('if ($planeUp) { Say "plane COMPLETE');
+    assert.ok(writeAt > loopEndAt && loopEndAt > -1, "marked done only once the plane is up");
+
+    const common = psCode(read("ops/shinrai-common.ps1"));
+    assert.match(common, /function Get-ShinraiBootMarker[\s\S]*LastBootUpTime/, "one marker per Windows boot");
+
+    // The documented way to re-run the bring-up by hand must still run it.
+    const runNow = install.slice(install.indexOf("if ($RunNow) {"));
+    const clearAt = runNow.indexOf("Remove-Item -LiteralPath (Get-ShinraiBootMarker)");
+    assert.ok(clearAt > -1 && clearAt < runNow.indexOf("Start-ScheduledTask"), "-RunNow clears this boot's marker first");
 });
 
 test("the installer saves the GPU box and checks Git Bash before registering anything", () => {
@@ -488,4 +570,113 @@ test("the box bring-up takes a lock so two overlapping runs cannot start two kee
 test("the box bring-up runs the OCR replicas with recognition batch 1 (measured: 42% less memory, same text)", () => {
     const script = readFileSync(new URL("../shinrai-box-plane-up.sh", import.meta.url), "utf8");
     assert.match(script, /SHINRAI_OCR_REC_BATCH="\$\{SHINRAI_OCR_REC_BATCH:-1\}"/);
+});
+
+// ── a VPN that vanishes must not leave the tunnel refused ────────────────────────────────────────────────────────
+// 2026-11-17: FortiClient ended its session, which removes the laptop's end of the tunnel and tells the box nothing.
+// The box's sshd kept the dead session and, with it, the reverse forward's port (127.0.0.1:13011). When the VPN
+// returned, every reconnect failed "remote port forwarding failed for listen port 13011" — and with
+// ExitOnForwardFailure that one port is the whole tunnel: models, parser, speech-to-text and the runtimes all stayed
+// unreachable with the VPN up, for four minutes that day and for as long as the box's TCP keepalive (about two
+// hours) when nothing happens to touch the dead session. So every tunnel session carries a marker process named
+// after this laptop, and the loop ends the sessions still carrying it before it opens a new one.
+
+/** The generated tunnel loop: the body of the `TEOF` here-document in the one command. */
+function tunnelLoop() {
+    const src = read("ops/shinrai-laptop-plane-up.sh").replace(/\r\n/g, "\n");
+    const start = src.indexOf("<<'TEOF'\n");
+    const end = src.indexOf("\nTEOF\n", start);
+    assert.ok(start > -1 && end > start, "the tunnel loop here-document should still exist");
+    return src.slice(start + "<<'TEOF'\n".length, end);
+}
+
+/** What the loop runs ON THE BOX to end its dead sessions: the body of the `DEAD` here-document. */
+function deadSessionScript() {
+    const loop = tunnelLoop();
+    const start = loop.indexOf("<<'DEAD'\n");
+    const end = loop.indexOf("\nDEAD\n", start);
+    assert.ok(start > -1 && end > start, "the loop must carry the script that ends its dead sessions on the box");
+    return loop.slice(start + "<<'DEAD'\n".length, end) + "\n";
+}
+
+test("the tunnel loop ends this laptop's dead sessions on the box before every connection", () => {
+    const loop = tunnelLoop();
+    const code = commands(loop).join("\n");
+    // The marker names this laptop, so a session another machine opened on the same account is never touched.
+    assert.match(code, /MARK="shinrai-tunnel-\$\(hostname[^\n]*tr -cd 'A-Za-z0-9_\.-'\)"/, "the marker must be built from this laptop's name, reduced to safe characters");
+    // The tunnel session itself runs the marker; with -N there is no process on the box to find the session by.
+    const tunnel = code.split("\n").find((l) => /ExitOnForwardFailure=yes/.test(l));
+    assert.ok(tunnel, "the tunnel ssh should still exist");
+    assert.match(tunnel, /"\$SHINRAI_MODEL_HOST" "bash -c 'exec -a \\"\\\$0\\" sleep infinity' \$MARK"$/, "the tunnel session must run the marker process");
+    assert.ok(!/\s-N(\s|$)/.test(tunnel), "-N would leave the session with no marker");
+    assert.match(tunnel, /\sssh -n\s|^ssh -n\s/, "the loop has no terminal: ssh must not read its stdin");
+    // Order inside the loop: end the dead sessions first, connect second.
+    const body = code.slice(code.indexOf("while true; do"));
+    assert.ok(body.indexOf("end_dead_sessions") > -1, "the loop must end dead sessions");
+    assert.ok(body.indexOf("end_dead_sessions") < body.indexOf("ExitOnForwardFailure=yes"), "and do it BEFORE it connects");
+    // The marker reaches the box as an argument, never spliced into the script the box runs.
+    assert.match(code, /"bash -s -- \$MARK"/, "the marker must be passed as an argument");
+});
+
+test("a tunnel loop started by an older version of the script is replaced", () => {
+    // A loop reads its script once. Without a revision in the record, a loop that predates a fix keeps every port
+    // answering, every check passes, and the fix never runs.
+    const code = commands(read("ops/shinrai-laptop-plane-up.sh")).join("\n");
+    assert.match(code, /TUNNEL_REV=\d+/, "the loop must have a revision");
+    assert.match(code, /TUNNEL_STAMP="rev\$TUNNEL_REV \$TUNNEL_EXTRA"/, "the record is the revision plus the forwards");
+    const compared = code.match(/cat "\$PIDS\/tunnel\.forwards" 2>\/dev\/null\)" [!=]= "\$TUNNEL_(STAMP|EXTRA)"/g) ?? [];
+    assert.equal(compared.length, 2, "both the restart check and the skip check read the record");
+    for (const c of compared) assert.match(c, /TUNNEL_STAMP/, "and both must compare the revision too");
+    assert.match(code, /printf '%s' "\$TUNNEL_STAMP" >"\$PIDS\/tunnel\.forwards"/, "the record written is the one compared");
+    // The stamp must be built after the last forward is added, or a loop missing the newest forward would match.
+    assert.ok(code.indexOf('TUNNEL_STAMP="rev') > code.lastIndexOf('TUNNEL_EXTRA="$TUNNEL_EXTRA '), "the stamp must come after every forward is added");
+});
+
+// Runs the real script against real processes, so it needs Linux's ps and pgrep: it is skipped on the laptop and
+// runs on the box (or any Linux machine). From the repo root, with the box's Node on PATH there:
+//   tar -cf - ops/tests/bringup-automation.test.mjs ops/shinrai-laptop-plane-up.sh | ssh <box> 'D=/run/user/$(id -u)/t; mkdir -p $D
+//     && cd $D && tar -xf - && node --test --test-name-pattern dead-session ops/tests/bringup-automation.test.mjs; rm -rf $D'
+test("the dead-session script ends this laptop's sessions and nothing else", { skip: process.platform !== "linux" ? "needs Linux ps and pgrep (run it on the box)" : false }, async () => {
+    const { spawn, spawnSync } = await import("node:child_process");
+    const script = deadSessionScript();
+    const mark = `shinrai-tunnel-selftest-${process.pid}`;
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const settle = async (pids, want) => {
+        for (let i = 0; i < 40 && pids.some((p) => alive(p) !== want); i++) await new Promise((r) => setTimeout(r, 50));
+    };
+    // A stand-in for sshd's per-session process: its command line starts "sshd:", and the marker is its child.
+    // Like the real one, it OUTLIVES its marker (the trailing sleep): a dead session keeps its forwards when only
+    // its command is ended, so "the session is gone" must mean the script ended the session itself.
+    const sessionOf = (name) => spawn("bash", ["-c", `exec -a 'sshd: selftest' bash -c 'exec -a "$0" sleep 300 & wait; sleep 300' ${name}`], { detached: true, stdio: "ignore" });
+    // A marker with no session above it: its parent is an ordinary shell (which also outlives it) and must be left alone.
+    const orphanOf = (name) => spawn("bash", ["-c", `exec -a "$0" sleep 300 & wait; sleep 300`, name], { detached: true, stdio: "ignore" });
+    const childOf = (pid) => Number(spawnSync("pgrep", ["-P", String(pid)], { encoding: "utf8" }).stdout.trim().split("\n")[0]);
+
+    const dead = sessionOf(mark);
+    const other = sessionOf(`${mark}-other`); // another laptop whose name merely starts with this one's
+    const orphan = orphanOf(mark);
+    const started = [dead, other, orphan];
+    try {
+        await new Promise((r) => setTimeout(r, 400));
+        const kids = { dead: childOf(dead.pid), other: childOf(other.pid), orphan: childOf(orphan.pid) };
+        for (const [name, pid] of Object.entries(kids)) assert.ok(pid > 1 && alive(pid), `the ${name} marker should be running before the script`);
+
+        const run = spawnSync("bash", ["-s", "--", mark], { input: script, encoding: "utf8" });
+        assert.equal(run.status, 0, `the script must succeed (it is also the loop's "the box answers" check): ${run.stderr}`);
+
+        await settle([dead.pid, kids.dead, kids.orphan], false);
+        assert.equal(alive(dead.pid), false, "this laptop's dead session must be ended");
+        assert.equal(alive(kids.dead), false, "and its marker with it");
+        assert.equal(alive(kids.orphan), false, "a marker left without a session is removed too");
+        assert.equal(alive(orphan.pid), true, "but an ordinary shell above a marker is not a session and is left alone");
+        assert.equal(alive(other.pid), true, "another laptop's session must not be touched");
+        assert.equal(alive(kids.other), true, "nor its marker");
+
+        // With no marker given, nothing at all may be matched.
+        const empty = spawnSync("bash", ["-s", "--", ""], { input: script, encoding: "utf8" });
+        assert.equal(empty.status, 0);
+        assert.equal(alive(other.pid), true, "an empty marker must end nothing");
+    } finally {
+        for (const p of started) { try { process.kill(-p.pid, "SIGKILL"); } catch { /* already gone */ } }
+    }
 });

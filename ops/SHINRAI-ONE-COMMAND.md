@@ -7,8 +7,23 @@ for you — see [After a reboot](#after-a-reboot-nothing-to-do).)
 
 | File | Runs where | Starts |
 |---|---|---|
-| **`ops/shinrai-box-plane-up.sh`** | the GPU server, `saveenas@192.168.30.206` | the inference system: Qwen3.5-9B-vision, the Gemma 4 E4B fast lane, bge-m3 embed, bge-reranker, PaddleOCR, the box's own ingest |
-| **`ops/shinrai-laptop-plane-up.sh`** | this laptop | everything else (Core BE/FE, GBrain, ingest, ASR, the three Hermes agent runtimes, the Factory docker stack) — **and runs the server script for you automatically over SSH**, then tunnels back to it |
+| **`ops/shinrai-box-plane-up.sh`** | the GPU server, `saveenas@192.168.30.206` | all the processing: Qwen3.5-9B-vision, the Gemma 4 E4B fast lane, bge-m3 embed, bge-reranker, PaddleOCR, document parsing (ingest), speech-to-text (ASR) |
+| **`ops/shinrai-box-runtimes.sh`** | the GPU server (piped over SSH by the laptop script, with the runtimes' keys on stdin) | the three Hermes agent runtimes, homes in RAM (`/run/user/<uid>/shinrai-runtime`), keeping no conversation |
+| **`ops/shinrai-laptop-plane-up.sh`** | this laptop | what holds the data (Core BE + its database, GBrain + its index) and the FE — **and runs the server scripts for you automatically over SSH**, then tunnels back to them |
+
+**Rule (2026-11-08): processing runs on the server, data stays on the laptop.** Nothing the server runs keeps your
+documents, mail or chats: audio and pages arrive per request and only the result comes back. The agent runtimes are
+made stateless for this:
+- **Core sends each run its conversation** (`SHINRAI_RUNTIME_STATELESS=1` in `BE/.env`); a run with none sends an empty
+  one, so the runtime never opens a session store.
+- **The runtime's home is in RAM** and recreated at every start, with `SHINRAI_SESSIONDB_EPHEMERAL=1`: after each run it
+  deletes its session store and session files, request dumps included.
+- **Approvals are signed by Core**: the runtime emits unsigned intents (`SHINRAI_MOAT_UNSIGNED_INTENT=1`), so the
+  approval-signing secret never leaves the laptop.
+- **Reading files and mail goes back to the laptop**: the tunnel's reverse forward (the server's `127.0.0.1:13011`) leads
+  only to Core's `/internal/read` listener (`SHINRAI_INTERNAL_READ_PORT=3011`, service-key gated), never to Core's main port.
+
+`SHINRAI_RUNTIMES_LOCAL=1` keeps the runtimes on the laptop instead.
 
 ## In practice: one command
 
@@ -27,10 +42,17 @@ That's the whole bring-up. It:
    actual user isn't the one who pays the cold start). Can take 10+ minutes on a genuinely cold box.
 2. Opens a **self-healing** SSH tunnel from the server's `:8009`/`:8220`/`:8221`/`:8829` to this
    laptop's loopback `:8910`/`:8220`/`:8221`/`:8829`. If the network blips, it reconnects on its
-   own — it is not a one-shot tunnel you have to re-run.
-3. Starts everything local: GBrain `:8210`, ingest `:8209`, a host-OCR fallback on `:8829` (only
-   if the server's isn't reachable), ASR `:8211`, all three Hermes runtimes (`:8801`/`:8802`/`:8805`),
-   Core BE `:3001`, the Factory docker stack (`:8420`/`:8421`/`:8422`), and the FE `:3137`.
+   own — it is not a one-shot tunnel you have to re-run. Since 2026-11-17 it also recovers from a VPN
+   that vanishes: the server used to keep the dead session, which held the read channel's port
+   (`13011`) and so refused every reconnect with the VPN back up. Each tunnel session now carries a
+   marker named after this laptop (`shinrai-tunnel-<hostname>`), and the loop ends its own dead
+   sessions before it connects. A change to the loop is picked up by the next run of the one command
+   (the record in `~/.shinrai/pids/tunnel.forwards` carries the loop's revision).
+3. Starts what runs locally: GBrain `:8210`, a host-OCR fallback on `:8829` (only if the server's
+   isn't reachable), Core BE `:3001` (+ its runtime read channel on `127.0.0.1:3011`) and the FE `:3137`.
+   The three Hermes runtimes (`:8801`/`:8802`/`:8805`) start on the server and are tunnelled here, as are
+   speech-to-text (`:8211`) and document parsing (`:8219`). `SHINRAI_RUNTIMES_LOCAL=1` / `SHINRAI_ASR_LOCAL=1` /
+   `SHINRAI_INGEST_LOCAL=1` start local copies instead (e.g. with no server).
 4. Finishes with a wiring check run **from inside** the Factory container — it asks the container
    to probe every URL its own env points at and fails by name on any port nothing answers, rather
    than a silent timeout showing up later as a confusing user-facing error.
@@ -87,6 +109,12 @@ wrapper around the one command above. On every logon it:
 Everything is written to **`%USERPROFILE%\.shinrai\stack\boot.log`**. Read that first if the app looks wrong after
 a restart; the latest verification is in `verify-latest.log` beside it.
 
+The task fires twice: at logon and again five minutes later. The second run is the retry for a first run that was
+killed before it could start (2026-11-25: with memory at its limit, PowerShell died at logon before writing a line and
+the stack stayed down for five hours). It is dropped while the first run is still going, and it ends at once when the
+first one already brought the plane up for this boot (a marker, `boot-done-<boot time>.marker`, beside the log).
+`-RunNow` clears that marker, so a run by hand always runs.
+
 Uploads cut off by the restart need nothing either. Core runs again every document still `processing` and every
 recording still `transcribing` from its stored original, a few seconds after it starts (waiting for the ingest
 sidecar and the transcriber to answer first). One that cannot run again is marked failed with the reason, so
@@ -121,10 +149,13 @@ Limits worth knowing:
 | 8004 | fast lane (Gemma 4 E4B) — Core's per-turn planning (the conductor) and utility calls such as email triage, summaries, suggestions | tunnelled from the server's `:8004` |
 | 8220 / 8221 | embed / rerank | tunnelled from the server's bge-m3 / bge-reranker-v2-m3 |
 | 8829 | OCR (PaddleOCR japan,en) | tunnelled from the server; local Windows-host fallback if the server's is down |
-| 8210 / 8209 / 8211 | GBrain / ingest / ASR | local, this laptop (CPU) |
-| 8801 / 8802 / 8805 | Hermes corporate / education / factory | local, this laptop |
+| 8210 | GBrain (search + the index) | local, this laptop — it is the data |
+| 8219 | document parsing (ingest) | tunnelled from the server's `:8209` |
+| 8211 | speech-to-text (ASR, CPU int8) | tunnelled from the server's `:8211` (since 2026-11-08) |
+| 8801 / 8802 / 8805 | Hermes corporate / education / factory | tunnelled from the server (`ops/shinrai-box-runtimes.sh`), stateless, homes in RAM |
+| 8811 | Shinrai Harness gateway — the Corporate assistant's runtime when Core's Corporate URL names it (`docs/HARNESS-RUNTIME.md`) | tunnelled from the server (`ops/shinrai-box-harness-runtime.sh`), stateless, home in RAM || 3011 → server 13011 | Core's runtime read channel (`/internal/read` only) | this laptop; reverse-forwarded to the server's loopback |
 | 3001 / 3137 | Core BE / Core FE | local, this laptop |
-| 8420 / 8421 / 8422 | Factory API / render / compile | local docker (`deploy/product/docker-compose.factory-cad.yml`) |
+| 8420 / 8421 / 8422 | Factory API / render / compile | tunnelled from the server's containers (`ops/shinrai-factory-on-box.sh`; `SHINRAI_FACTORY_ON_BOX=0` for the old local docker) |
 
 🔑 **The "genius" is currently Qwen3.5-9B-vision, not Gemma 4 26B-A4B.** The server's two GPUs
 (8 GB + 12 GB) can't hold the 26B-A4B QAT genius that a larger host used to serve. Until a

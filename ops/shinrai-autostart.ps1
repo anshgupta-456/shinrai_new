@@ -117,6 +117,11 @@ if ($Install) {
         -Argument ("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$BootScript`" -DelaySeconds $DelaySeconds" + $(if ($StartDocker) { " -StartDocker" } else { "" })) `
         -WorkingDirectory $Repo
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    # A second try five minutes after logon (2026-11-25: the first run's PowerShell was killed before it started and
+    # nothing retried). While the first run is still going, IgnoreNew drops it; once the first has brought the plane
+    # up, the boot script finds this boot's marker and ends at once.
+    $retry = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    $retry.Delay = "PT5M"
     # No execution time limit: a first boot may rebuild Factory containers and wait on the VPN. The
     # wrapper bounds itself (-MaxAttempts / -AttemptTimeoutMinutes) and always ends with a log line.
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
@@ -130,7 +135,7 @@ if ($Install) {
         if ($existing.State -eq "Running") { Stop-RunningBootWrapper }
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($trigger, $retry) `
         -Settings $settings -Principal $principal `
         -Description "At logon: runs ops/shinrai-laptop-plane-up.sh (GPU box, tunnel, sidecars, Hermes, Core, Factory, FE) until the whole plane is up, then verifies and backs up the blob store." | Out-Null
     Write-Host "installed scheduled task: $TaskName"
@@ -145,6 +150,8 @@ if ($Install) {
 
 if ($RunNow) {
     if (-not (Get-Task)) { Write-Host "task not installed - run with -Install first"; exit 1 }
+    # Asked for by hand: run it even if this boot's bring-up already finished.
+    Remove-Item -LiteralPath (Get-ShinraiBootMarker) -ErrorAction SilentlyContinue
     Start-ScheduledTask -TaskName $TaskName
     Write-Host "triggered: $TaskName   (progress: Get-Content '$BootLog' -Wait -Tail 20)"
     exit 0

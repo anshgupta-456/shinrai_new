@@ -70,7 +70,9 @@ param(
     [string]$ModelHost = "",
     [int]$MaxAttempts = 40,
     [int]$RetrySeconds = 90,
-    [int]$AttemptTimeoutMinutes = 30
+    [int]$AttemptTimeoutMinutes = 30,
+    # Run even when this boot's plane was already brought up (the task's delayed second trigger skips it otherwise).
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Continue"
@@ -103,6 +105,15 @@ Say "model host: $ModelHost"
 
 $planeScript = Join-Path $Repo "ops\shinrai-laptop-plane-up.sh"
 if (-not (Test-Path -LiteralPath $planeScript)) { Say "FATAL missing $planeScript"; exit 1 }
+
+# The task has a second logon trigger five minutes later, for a first run that was killed before it could start
+# (2026-11-25: PowerShell died at 10:02:57 before writing a line, nothing retried, and the stack stayed down until
+# 15:05). When the first run already brought the plane up for this boot, the second has nothing to do.
+$bootMarker = Get-ShinraiBootMarker
+if (-not $Force -and (Test-Path -LiteralPath $bootMarker)) {
+    Say ("this boot's plane was already brought up at {0} - nothing to do (ops\shinrai-autostart.ps1 -RunNow runs it again)" -f (Get-Item -LiteralPath $bootMarker).LastWriteTime)
+    exit 0
+}
 
 # -- 1. Docker ---------------------------------------------------------------------------------
 if (-not $SkipDockerWait) {
@@ -220,7 +231,8 @@ while (-not $planeUp -and $attempt -lt $MaxAttempts) {
 }
 
 if ($planeUp) { Say "plane COMPLETE after $attempt attempt(s)" }
-else {
+if ($planeUp) { Set-ShinraiBootDone $bootMarker }
+if (-not $planeUp) {
     Say ("plane INCOMPLETE after {0} attempt(s); still DOWN: {1}" -f $attempt, ($lastDown -join ", "))
     Say "fix the cause, then run by hand:  SHINRAI_MODEL_HOST=$ModelHost bash ops/shinrai-laptop-plane-up.sh   (or: ops\shinrai-autostart.ps1 -RunNow)"
 }
