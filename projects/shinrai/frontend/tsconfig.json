@@ -25,7 +25,8 @@
     "paths": {
       "@/*": ["./src/*"],
       "@core-events": ["../events/protocol.ts"],
-      "@core-education": ["../shared/educationContract.ts"]
+      "@core-education": ["../shared/educationContract.ts"],
+      "@core-trajectory": ["../shared/trajectory.ts"]
     }
   },
   // `**/*.mts` is here because it was NOT, and every test file in tests/unit is a

@@ -57,6 +57,8 @@ import {
     type ThreadContext,
 } from "@/lib/coreClient";
 import { Card, CardHead, ContextRow, Fact, type Loc, tr } from "@/components/email/primitives";
+import { formatLocalDateTime } from "@/lib/emailFormat";
+import { AddToProject } from "@/components/projects/AddToProject";
 import { EmailHtmlFrame } from "@/components/email/EmailHtmlFrame";
 import { buildEmailSrcDoc } from "@/components/email/emailUtils";
 
@@ -239,6 +241,7 @@ export function ConversationPane({
                     <Archive className="h-4 w-4" />
                 </button>
                 <div className="ml-auto flex items-center gap-2">
+                    <AddToProject kind="email_thread" id={subject.threadId} title={subject.subject} />
                     <button
                         type="button"
                         onClick={onReply}
@@ -512,7 +515,7 @@ export function ConversationPane({
                                     <span className="absolute left-0 top-1.5 h-2 w-2 rounded-full bg-indigo-400" />
                                     <span className="absolute left-[3px] top-4 h-full w-px bg-slate-100" />
                                     <div className="text-[11px] text-slate-400">
-                                        [{m.n}] {m.sent_at.slice(0, 16).replace("T", " ")}
+                                        [{m.n}] {formatLocalDateTime(m.sent_at, locale)}
                                     </div>
                                     <div className="text-sm text-slate-800">
                                         {m.is_me ? t("You", "あなた") : m.from}
@@ -748,7 +751,7 @@ export function ThreadContextCards({
                                         key={e.event_id}
                                         icon={<SiGooglecalendar className="h-4 w-4 text-[#1a73e8]" />}
                                         title={e.title}
-                                        meta={`${e.starts_at.slice(0, 16).replace("T", " ")}${e.location ? ` · ${e.location}` : ""} · ${
+                                        meta={`${formatLocalDateTime(e.starts_at, locale)}${e.location ? ` · ${e.location}` : ""} · ${
                                             e.matched_by === "attendee"
                                                 ? `${t("shared attendee", "共通の参加者")}: ${e.matched_on[0]}`
                                                 : `${t("shared topic", "共通トピック")}: ${e.matched_on[0]}`

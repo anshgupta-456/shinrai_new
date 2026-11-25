@@ -7,10 +7,12 @@
  * Single-page scroll: the page root owns overflow-y-auto (see email page pattern).
  * No nested scroll containers inside the meetings workspace.
  */
+import { GoogleReconnectBanner } from "@/components/google/GoogleReconnectBanner";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { MeetingsView } from "@/components/meetings/MeetingsView";
+import { meetingDockContext } from "@/components/meetings/meetingsHelpers";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { LoadingPane } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
@@ -80,6 +82,8 @@ export default function MeetingsPage() {
         [events],
     );
 
+    const bannerOpts = useMemo(() => (session ? { token: session.token, product } : null), [session, product]);
+
     if (blocked) return <FeatureUnavailablePage />;
     if (connected === null) return <LoadingPane label={messages.meetings} />;
 
@@ -88,6 +92,7 @@ export default function MeetingsPage() {
             <PageJapanBackdrop />
 
             <div className="relative z-[1] mx-auto w-full max-w-[1440px] px-4 pb-12 pt-4 md:px-6 md:pt-5">
+                {connected && <GoogleReconnectBanner apiOpts={bannerOpts} locale={locale} className="mb-4" />}
                 <MeetingsView
                     calendarConnected={connected}
                     pendingMinutesCount={pendingMinutes}
@@ -98,14 +103,12 @@ export default function MeetingsPage() {
             <AssistantDock
                 page="meetings"
                 context={
-                    selected
-                        ? `Selected meeting: "${selected.title}" (meeting_id/event_id: ${selected.event_id}), ${selected.starts_at} – ${selected.ends_at}, attendees: ${selected.attendees.join(", ") || "none"}. Description: ${selected.description || "none"}`
-                        : todayCount > 0
-                          ? `Today's meetings (${todayCount}): ${events
-                                .filter((e) => groupOf(e, now) === "today")
-                                .map((e) => `"${e.title}" at ${e.starts_at}`)
-                                .join("; ")}`
-                          : null
+                    // Title, time and id only: an invite's attendees and description are written by whoever sent it, and
+                    // this context goes into the person's own message (meetingsHelpers.meetingDockContext).
+                    meetingDockContext(
+                        selected,
+                        todayCount > 0 ? events.filter((e) => groupOf(e, now) === "today") : [],
+                    )
                 }
                 suggestions={[
                     { label: messages.agentMeetingsPrepToday, prompt: messages.agentMeetingsPrepTodayPrompt },

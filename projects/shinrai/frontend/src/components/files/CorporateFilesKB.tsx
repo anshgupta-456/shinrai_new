@@ -331,7 +331,10 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
     const reason = metaOf(row).reason;
     const title =
         kind === "indexed" && chunks
-            ? `${chunks} chunks`
+            ? // a finished document can still carry a note: longer than the Brain takes, or image pages OCR could not read yet
+              typeof reason === "string" && reason
+                ? `${chunks} chunks — ${reason}`
+                : `${chunks} chunks`
             : kind === "unindexed"
               ? ja
                   ? "処理は完了しましたが、索引された内容がありません（検索対象外）"

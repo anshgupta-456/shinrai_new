@@ -11,15 +11,16 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
+import type { ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { useApp } from "@/lib/app-context";
-import { DOCK_OPEN_CHANGED_EVENT, DOCK_TOGGLE_EVENT } from "@/lib/dockLauncher";
+import { DOCK_OPEN_CHANGED_EVENT, DOCK_TOGGLE_EVENT, registerPageDock } from "@/lib/dockLauncher";
 import { productPath } from "@/lib/product-routes";
 import {
     getChatTurns,
     ingestFile,
     listChats,
-    postTurn,
+    postDockTurn,
     renameChat,
     upsertChat,
     type ChatRow,
@@ -44,18 +45,34 @@ export function dockAsk(page: string, prompt: string) {
     );
 }
 
+/** A page surface that minted its draft without a model (the compose form:
+ *  Core signs exactly what was typed) shows it where a dock ask would have —
+ *  the page's dock opens on the draft's approval card. Nothing lands until the
+ *  human seals that card. */
+export function dockShowDraft(page: string, draft: ApprovalDraftView) {
+    window.dispatchEvent(
+        new CustomEvent("shinrai:dock-draft", { detail: { page, draft } }),
+    );
+}
+
 interface AssistantDockProps {
     /** Stable page key — scopes this dock's conversation history. */
     page: string;
-    /** Page-scoped context injected under the user's ask (selected thread,
-     *  file, meeting…). Keep it short and factual. */
+    /** Page-scoped context sent with the user's ask (selected thread, file,
+     *  meeting…) as its own field: the BE fences it as untrusted data, since
+     *  what is on screen was often written by someone else. Keep it short and
+     *  factual. */
     context?: string | null;
     /** The document this page has PINNED (a selected answer sheet, source,
      *  file). Unlike `context` — which is prose the model may or may not act on
      *  — this is a structured hint the BE uses to scope retrieval to that one
      *  document. The BE validates it against the caller's namespace. */
     documentId?: string | null;
+    /** A project page: Core answers from the project's own documents and files the chat in the project. */
+    projectId?: string | null;
     suggestions: DockSuggestion[];
+    /** The shell layout's dock. Every other dock is a page's own: it registers, and the shell's hides behind it. */
+    shell?: boolean;
 }
 
 function emptyTurn(id: string, role: "user" | "assistant", content = ""): TraceTurn {
@@ -66,7 +83,7 @@ function newDockId(page: string): string {
     return `dock-${page}-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 }
 
-export function AssistantDock({ page, context, documentId, suggestions }: AssistantDockProps) {
+export function AssistantDock({ page, context, documentId, projectId, suggestions, shell = false }: AssistantDockProps) {
     const { session, product, messages, locale } = useApp();
     const router = useRouter();
     const [open, setOpen] = useState(false);
@@ -85,6 +102,11 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
     const [chatId, setChatId] = useState(() => newDockId(page));
     /** External-ask bridge (dockAsk) — ref escapes the early session return. */
     const externalAsk = useRef<(prompt: string) => void>(() => undefined);
+    /** External-draft bridge (dockShowDraft) — same reason. */
+    const externalDraft = useRef<(draft: ApprovalDraftView) => void>(() => undefined);
+
+    // A page's own dock: while it is mounted the shell's dock stays hidden (lib/dockLauncher.ts — one dock per page).
+    useEffect(() => (shell ? undefined : registerPageDock()), [shell]);
 
     useEffect(() => {
         const onAsk = (e: Event) => {
@@ -92,8 +114,17 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
             if (!detail?.prompt || detail.page !== page) return;
             externalAsk.current(detail.prompt);
         };
+        const onDraft = (e: Event) => {
+            const detail = (e as CustomEvent<{ page?: string; draft?: ApprovalDraftView }>).detail;
+            if (!detail?.draft?.draft_id || detail.page !== page) return;
+            externalDraft.current(detail.draft);
+        };
         window.addEventListener("shinrai:dock-ask", onAsk);
-        return () => window.removeEventListener("shinrai:dock-ask", onAsk);
+        window.addEventListener("shinrai:dock-draft", onDraft);
+        return () => {
+            window.removeEventListener("shinrai:dock-ask", onAsk);
+            window.removeEventListener("shinrai:dock-draft", onDraft);
+        };
     }, [page]);
 
     useEffect(() => {
@@ -205,25 +236,24 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
             emptyTurn(`u_${Date.now()}`, "user", prompt),
             { ...emptyTurn(assistantId, "assistant"), streaming: true },
         ]);
-        const message = context
-            ? `${prompt}\n\n----- ${messages.dockContextLabel} -----\n${context.slice(0, 6000)}`
-            : prompt;
         try {
             abortRef.current = new AbortController();
-            await postTurn(
+            // The page context travels as its OWN field, never appended to the ask:
+            // the BE fences it as untrusted data (an invite description or a mail
+            // subject on screen is someone else's text, not the user's instruction).
+            // The dock has no globe, so its turns never reach the web.
+            await postDockTurn(
                 { ...opts, signal: abortRef.current.signal },
                 chatId,
-                message,
+                prompt,
+                context ? context.slice(0, 6000) : null,
                 (ev) => {
                     setTurns((prev) =>
                         prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
                     );
                 },
-                // The dock has no globe, so its turns never reach the web. This used
-                // to note that the conductor might auto-enable it anyway; that is no
-                // longer true — the globe is the sole authority, so false means off.
-                false,
                 documentId,
+                projectId,
             );
             if (firstAsk) {
                 // distinguishable history entries (the assistant-page pattern)
@@ -272,6 +302,17 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
         hydrated.current = true;
         void refreshHistory();
         void ask(prompt);
+    };
+
+    externalDraft.current = (draft: ApprovalDraftView) => {
+        // No turn ran: the draft was minted from the page's own form. Show its
+        // approval card in the current conversation, awaiting the seal.
+        setOpen(true);
+        hydrated.current = true;
+        setTurns((prev) => [
+            ...prev,
+            { ...emptyTurn(`d_${draft.draft_id}`, "assistant", messages.pendingApproval), drafts: [draft] },
+        ]);
     };
 
     if (!open) return null;

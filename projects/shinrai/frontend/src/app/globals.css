@@ -623,6 +623,110 @@ button {
     background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
 
+  /* Context meter: the harness's composer ring and panel, in SHINRAI's tokens. */
+  .shinrai-context-meter {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .shinrai-context-meter__track {
+    fill: none;
+    stroke: color-mix(in srgb, var(--line) 85%, var(--color-muted));
+    stroke-width: 2;
+  }
+
+  .shinrai-context-meter__fill {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2;
+    stroke-linecap: round;
+    transition: stroke-dasharray var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .shinrai-context-meter[data-level="high"] .shinrai-context-meter__fill,
+  .shinrai-context-meter[data-level="high"] .shinrai-context-meter__bar-fill {
+    stroke: var(--color-gold);
+    background: var(--color-gold);
+  }
+
+  .shinrai-context-meter[data-level="full"] .shinrai-context-meter__fill,
+  .shinrai-context-meter[data-level="full"] .shinrai-context-meter__bar-fill {
+    stroke: var(--color-danger);
+    background: var(--color-danger);
+  }
+
+  .shinrai-context-meter__panel {
+    position: absolute;
+    bottom: calc(100% + 0.5rem);
+    right: 0;
+    z-index: 60;
+    box-sizing: border-box;
+    width: 17rem;
+    max-width: calc(100vw - 2rem);
+    padding: 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: var(--surface);
+    box-shadow: 0 12px 32px -12px rgb(15 23 42 / 0.35);
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    color: var(--color-muted);
+    text-align: left;
+    cursor: default;
+  }
+
+  .shinrai-context-meter__header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .shinrai-context-meter__percent {
+    font-size: 1.125rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .shinrai-context-meter__bar {
+    height: 0.375rem;
+    margin: 0.5rem 0 0.625rem;
+    overflow: hidden;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--line) 70%, transparent);
+  }
+
+  .shinrai-context-meter__bar-fill {
+    height: 100%;
+    min-width: 2px;
+    border-radius: 9999px;
+    background: var(--accent);
+  }
+
+  .shinrai-context-meter__rows {
+    margin: 0 0 0.5rem;
+  }
+
+  .shinrai-context-meter__row {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .shinrai-context-meter__row dd {
+    margin: 0;
+    color: var(--fg);
+    white-space: nowrap;
+  }
+
+  .shinrai-context-meter__hint {
+    margin: 0;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--line);
+    font-size: 0.6875rem;
+    line-height: 1rem;
+  }
+
   .shinrai-composer-icon-btn-recording {
     color: var(--color-danger);
     background: color-mix(in srgb, var(--color-danger) 10%, transparent);
@@ -1250,6 +1354,388 @@ button {
   .thought-duration__icon {
     flex-shrink: 0;
     opacity: 0.7;
+  }
+
+  /* Assistant: the Chat / Trajectory tabs, and the Trajectory view (components/trace/TrajectoryView.tsx) —
+     what each answer's run did, as three lanes over one row per step. */
+  .assistant-view-tabs {
+    display: flex;
+    gap: 1.25rem;
+    margin-bottom: 0.875rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .assistant-view-tab {
+    margin-bottom: -1px;
+    padding: 0.375rem 0.125rem;
+    border-bottom: 2px solid transparent;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+
+  .assistant-view-tab:hover {
+    color: var(--fg);
+  }
+
+  .assistant-view-tab--on {
+    border-bottom-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .trajectory {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    font-size: 0.8125rem;
+    color: var(--fg);
+  }
+
+  .trajectory__bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+  }
+
+  .trajectory__toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    height: 1.875rem;
+    padding: 0 0.625rem;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    background: var(--surface);
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+
+  .trajectory__toggle[aria-pressed="true"] {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+    background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+    color: var(--accent);
+  }
+
+  .trajectory__totals {
+    flex: 1;
+    min-width: 12rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+  }
+
+  .trajectory__search {
+    width: 12rem;
+    max-width: 100%;
+    height: 1.875rem;
+    padding: 0 0.625rem;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    background: var(--surface);
+    font-size: 0.75rem;
+    color: var(--fg);
+  }
+
+  .trajectory__search:focus-visible,
+  .trajectory__toggle:focus-visible,
+  .assistant-view-tab:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    outline-offset: 2px;
+  }
+
+  .trajectory__lanes {
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.5rem 0.625rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+  }
+
+  .trajectory__lane-names,
+  .trajectory__block {
+    display: grid;
+    grid-template-rows: repeat(3, 0.875rem);
+    row-gap: 0.25rem;
+  }
+
+  .trajectory__lane-names {
+    font-size: 0.625rem;
+    line-height: 0.875rem;
+    text-align: right;
+    color: var(--color-muted);
+  }
+
+  .trajectory__blocks {
+    display: flex;
+    flex: 1;
+    gap: 0.375rem;
+    min-width: 0;
+  }
+
+  .trajectory__block {
+    flex-basis: 1.5rem;
+    min-width: 1.5rem;
+    padding-left: 0.375rem;
+    border-left: 1px solid var(--line);
+  }
+
+  .trajectory__block:first-child {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .trajectory__lane {
+    position: relative;
+    border-radius: 0.1875rem;
+    background: color-mix(in srgb, var(--line) 45%, transparent);
+  }
+
+  .trajectory__segment {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    min-width: 3px;
+    border-radius: 0.1875rem;
+    cursor: pointer;
+  }
+
+  .trajectory__segment--input {
+    background: #94a3b8;
+  }
+
+  .trajectory__segment--model {
+    background: var(--accent);
+  }
+
+  .trajectory__segment--tools {
+    background: var(--color-gold);
+  }
+
+  .trajectory__segment--failed {
+    background: var(--color-danger);
+  }
+
+  .trajectory__segment--open {
+    animation: trajectory-live 1.2s ease-in-out infinite;
+  }
+
+  .trajectory__segment:hover,
+  .trajectory__segment:focus-visible {
+    outline: 2px solid var(--fg);
+    outline-offset: 1px;
+  }
+
+  .trajectory__turns {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+  }
+
+  .trajectory__turn {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: color-mix(in srgb, var(--surface) 93%, transparent);
+  }
+
+  .trajectory__turn-head {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.75rem;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .trajectory__turn-head::-webkit-details-marker {
+    display: none;
+  }
+
+  .trajectory__turn-name {
+    font-weight: 600;
+  }
+
+  .trajectory__turn-meta {
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+  }
+
+  .trajectory__live {
+    color: var(--accent);
+  }
+
+  .trajectory__rows {
+    border-top: 1px solid var(--line);
+  }
+
+  .trajectory__row {
+    display: flex;
+    align-items: baseline;
+    gap: 0.625rem;
+    padding: 0.375rem 0.75rem;
+    border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  }
+
+  .trajectory__row:first-child {
+    border-top: 0;
+  }
+
+  .trajectory__row--flash {
+    animation: trajectory-flash 1.4s ease-out;
+  }
+
+  .trajectory__chip {
+    flex: none;
+    width: 5.75rem;
+    padding: 0.125rem 0.25rem;
+    border-radius: 0.25rem;
+    background: color-mix(in srgb, var(--chip, var(--color-muted)) 12%, var(--surface));
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1rem;
+    text-align: center;
+    text-transform: uppercase;
+    color: var(--chip, var(--color-muted));
+  }
+
+  .trajectory__chip--model {
+    --chip: var(--accent);
+  }
+
+  .trajectory__chip--tool,
+  .trajectory__chip--question {
+    --chip: #b45309;
+  }
+
+  .trajectory__chip--context {
+    --chip: #15803d;
+  }
+
+  .trajectory__chip--approval {
+    --chip: var(--color-navy-active);
+  }
+
+  .trajectory__chip--error {
+    --chip: var(--color-danger);
+  }
+
+  .trajectory__main {
+    display: -webkit-box;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-height: 1.45;
+  }
+
+  .trajectory__main--mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+  }
+
+  .trajectory__main--quiet {
+    font-style: italic;
+    color: var(--color-muted);
+  }
+
+  .trajectory__detail,
+  .trajectory__facts,
+  .trajectory__time,
+  .trajectory__note {
+    color: var(--color-muted);
+  }
+
+  .trajectory__facts {
+    flex: none;
+    max-width: 40%;
+    font-size: 0.6875rem;
+    text-align: right;
+  }
+
+  .trajectory__time {
+    flex: none;
+    min-width: 3.25rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
+  .trajectory__mark {
+    flex: none;
+    font-weight: 700;
+    color: var(--color-success);
+  }
+
+  .trajectory__mark--failed {
+    color: var(--color-danger);
+  }
+
+  .trajectory__row--error .trajectory__main {
+    color: var(--color-danger);
+  }
+
+  .trajectory__link {
+    flex: none;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--accent);
+    cursor: pointer;
+  }
+
+  .trajectory__link:hover {
+    text-decoration: underline;
+  }
+
+  .trajectory__note {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.75rem;
+  }
+
+  @keyframes trajectory-live {
+    50% {
+      opacity: 0.45;
+    }
+  }
+
+  @keyframes trajectory-flash {
+    from {
+      background: color-mix(in srgb, var(--accent) 20%, transparent);
+    }
+    to {
+      background: transparent;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .trajectory__facts {
+      display: none;
+    }
+
+    .trajectory__chip {
+      width: 4.5rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .trajectory__segment--open,
+    .trajectory__row--flash {
+      animation: none;
+    }
+  }
+
+  /* The answer's token line sits on the same row as the thinking time. */
+  .thought-duration + .run-tokens {
+    margin-left: 0.75rem;
   }
 
   .turn-error {

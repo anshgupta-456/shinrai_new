@@ -142,7 +142,11 @@ export async function startCaptionSession(opts: CaptionSessionOptions): Promise<
             let buffer = "";
             for (;;) {
                 const { done, value } = await reader.read();
-                if (done) break;
+                if (done) {
+                    // The server ended the stream (it restarted, or the session was closed elsewhere): say so.
+                    if (!stopped) opts.onStatus("error", "caption stream ended");
+                    break;
+                }
                 buffer += decoder.decode(value, { stream: true });
                 let cut: number;
                 while ((cut = buffer.indexOf("\n\n")) !== -1) {
@@ -181,20 +185,34 @@ export async function startCaptionSession(opts: CaptionSessionOptions): Promise<
         }
     })();
 
+    let stopping: Promise<void> | null = null;
     return {
         sessionId,
-        async stop() {
-            stopped = true;
-            ctrl.abort();
-            node.disconnect();
-            source.disconnect();
-            stream.getTracks().forEach((t) => t.stop());
-            await ctx.close().catch(() => {});
-            await fetch(`${meetingUrl}/audio/session?session=${sessionId}`, {
-                method: "DELETE",
-                headers,
-            }).catch(() => {});
-            opts.onStatus("idle");
+        stop() {
+            // In this order, so the last words are not lost: the microphone stops; the pieces already on their way
+            // arrive; the server transcribes what is left and sends the last caption on the stream, still open, before it
+            // answers (and keeps the captions as the meeting's transcript); only then is the stream closed. Closing the
+            // stream first, and releasing the audio while the last window was still being transcribed, lost them.
+            stopping ??= (async () => {
+                stopped = true;
+                node.disconnect();
+                source.disconnect();
+                stream.getTracks().forEach((t) => t.stop());
+                await ctx.close().catch(() => {});
+                const t0 = Date.now();
+                while (inflight > 0 && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 50));
+                const lang = opts.locale ? `&lang=${opts.locale}` : "";
+                await fetch(`${meetingUrl}/audio/session?session=${sessionId}${lang}`, {
+                    method: "DELETE",
+                    headers,
+                    signal: AbortSignal.timeout(90_000),
+                }).catch(() => {});
+                // let the last caption frame be read before the stream goes
+                await new Promise((r) => setTimeout(r, 300));
+                ctrl.abort();
+                opts.onStatus("idle");
+            })();
+            return stopping;
         },
     };
 }

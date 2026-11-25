@@ -1241,3 +1241,36 @@ test("mergeResumeTurn: skips second resume for same run_id", () => {
     }));
     assert.equal(out, prev);
 });
+
+// ── run_finished carrying what the runtime measured (context meter + token line) ──
+test("run_finished: keeps the runtime's usage and context on the turn", () => {
+    const turn = baseTurn({ streaming: true, content: "answer" });
+    const before = snap(turn);
+    const out = reduceTurnEvent(turn, {
+        type: "run_finished",
+        run_id: "r1",
+        usage: { input_tokens: 6312, output_tokens: 212 },
+        context: { used_tokens: 6524, window_tokens: 32768, steps: 2, history_dropped: 3, results_pruned: 1 },
+    });
+    assert.equal(out.streaming, false);
+    assert.deepEqual(out.runStats, {
+        usage: { inputTokens: 6312, outputTokens: 212 },
+        context: { usedTokens: 6524, windowTokens: 32768, steps: 2, historyDropped: 3, resultsPruned: 1 },
+    });
+    assert.equal(out.content, "answer");
+    assert.equal(snap(turn), before, "input turn must not be mutated");
+});
+
+test("run_finished: no stats, or malformed stats, leave the turn without runStats", () => {
+    const plain = reduceTurnEvent(baseTurn({ streaming: true }), { type: "run_finished", run_id: "r1" });
+    assert.equal(plain.streaming, false);
+    assert.equal("runStats" in plain, false);
+    const bad = reduceTurnEvent(baseTurn({ streaming: true }), {
+        type: "run_finished",
+        run_id: "r1",
+        usage: { input_tokens: "many", output_tokens: 3 },
+        context: { used_tokens: 5, window_tokens: 0 },
+    });
+    assert.equal(bad.streaming, false);
+    assert.equal("runStats" in bad, false);
+});

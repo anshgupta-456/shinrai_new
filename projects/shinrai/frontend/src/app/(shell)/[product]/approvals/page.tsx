@@ -1,17 +1,16 @@
 "use client";
 
 /**
- * Approvals — VERBATIM Homepage Presets `routes/approvals.tsx` design (PageHeader
- * hero with Pending/Today/Overdue Stat pills, underline Tabs + Filter, the request
- * Card list, and the right aside: Assistant-recommends gradient card · Policy checks ·
- * Delegates · Recent decisions), wired to the REAL approvals moat.
+ * Approvals — the real approve-then-send queue (Homepage Presets `routes/approvals.tsx` layout: PageHeader with
+ * Pending/Today/Overdue pills, underline tabs, the request list, and a Recent decisions rail).
  *
- * THE MOAT IS KEPT (option a): every real pending item renders through the real
- * `ApprovalCard` (信 hanko seal + real HMAC approve/reject) inside the mock's card
- * container. Real wiring preserved: listApprovals (pending/approved/rejected) + counts,
- * tab state, keyboard nav, the resolved audit trail, product-awareness, i18n. When
- * there are NO real approvals (empty / no backend) the page falls back to the mock's
- * SAMPLE request cards + sample rail so the design renders fully (mirrors email/page).
+ * Every pending item renders through the real `ApprovalCard` (信 hanko seal + HMAC approve/reject); the approved and
+ * rejected tabs are the resolved audit trail. Everything on this page comes from listApprovals.
+ *
+ * There is NO sample content. The page used to fall back to the design mock's request cards ("Datadog Japan — MSA
+ * renewal", fake counts, an "Assistant recommends" card, delegates) whenever the queue was empty OR could not be
+ * loaded — so a failed or slow request looked like a queue of real requests whose Approve buttons did nothing. Now an
+ * empty queue says it is empty, and a queue that could not be loaded says so and offers to try again.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
@@ -22,11 +21,7 @@ import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { useApp } from "@/lib/app-context";
 import { listApprovals, type ApprovalRow } from "@/lib/coreClient";
 import type { ApprovalActionKind } from "@core-events";
-import {
-    CheckSquare, Clock, ShieldCheck, Sparkles, ArrowUpRight, Filter,
-    ThumbsUp, ThumbsDown, MessageSquare, Users,
-} from "lucide-react";
-import { SiGmail, SiNotion, SiGoogledrive } from "react-icons/si";
+import { Clock, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 type Tab = "pending" | "approved" | "rejected";
@@ -65,12 +60,15 @@ function relativeWhen(dateStr?: string): string {
 
 export default function ApprovalsPage() {
     const { session, product, messages, locale } = useApp();
+    const ja = locale === "ja";
     const [tab, setTab] = useState<Tab>("pending");
     const [rows, setRows] = useState<ApprovalRow[]>([]);
-    const [counts, setCounts] = useState<ApprovalCounts>({ pending: 0, approved: 0, rejected: 0 });
+    // null until the first answer: nothing is shown as a count before Core has said what it is.
+    const [counts, setCounts] = useState<ApprovalCounts | null>(null);
     const [meta, setMeta] = useState<{ today: number; overdue: number }>({ today: 0, overdue: 0 });
     const [recent, setRecent] = useState<DecisionView[]>([]);
     const [loading, setLoading] = useState(false);
+    const [loadFailed, setLoadFailed] = useState(false);
     const cardRefs = useRef<(HTMLElement | null)[]>([]);
     const education = product === "education";
 
@@ -105,9 +103,8 @@ export default function ApprovalsPage() {
                 }));
             setRecent(decisions);
         } catch {
-            setCounts({ pending: 0, approved: 0, rejected: 0 });
-            setMeta({ today: 0, overdue: 0 });
-            setRecent([]);
+            // Keep what was last known; the list's own load reports the failure.
+            setLoadFailed(true);
         }
     }, [session, product, messages]);
 
@@ -116,12 +113,20 @@ export default function ApprovalsPage() {
         setLoading(true);
         try {
             setRows(await listApprovals({ token: session.token, product }, tab));
+            setLoadFailed(false);
         } catch {
             setRows([]);
+            setLoadFailed(true);
         } finally {
             setLoading(false);
         }
     }, [session, product, tab]);
+
+    const retry = useCallback(() => {
+        setLoadFailed(false);
+        void reload();
+        void loadCounts();
+    }, [reload, loadCounts]);
 
     useEffect(() => {
         void reload();
@@ -150,28 +155,28 @@ export default function ApprovalsPage() {
         return () => window.removeEventListener("keydown", onKeyDown);
     }, [tab, rows.length]);
 
-    // Fall back to the mock's sample cards + sample rail when there is no real
-    // approval data at all (empty queue / no backend) — mirrors email/page.tsx.
-    const totalReal = counts.pending + counts.approved + counts.rejected;
-    const usingSample = totalReal === 0;
-
     const tabs: { key: Tab; label: string }[] = [
         { key: "pending", label: messages.approvalsTabPending },
         { key: "approved", label: messages.approvalsTabApproved },
         { key: "rejected", label: messages.approvalsTabRejected },
     ];
+    const shown = (n: number | undefined) => (n === undefined ? "–" : String(n));
 
     const subtitle = education
-        ? locale === "ja"
+        ? ja
             ? "採点と試験の確定は、印鑑で承認してから記録に残ります。"
             : "Grades and exams become official records only after you seal them."
-        : "Requests come in from mail, docs, and workflows — each packaged with the rationale, budget, and owner in one calm view.";
+        : ja
+          ? "SHINRAI が下書きしたメール・予定・議事録・ファイル操作は、あなたが承認するまでここで待ちます。"
+          : "Every email, event, meeting minute and file action SHINRAI drafts waits here until you approve it.";
 
     const title = education
-        ? locale === "ja"
+        ? ja
             ? "印鑑で確定する"
             : "Seal to commit"
-        : "Decide, with the context in front of you";
+        : ja
+          ? "内容を確かめて承認する"
+          : "Decide, with the context in front of you";
 
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
@@ -188,21 +193,9 @@ export default function ApprovalsPage() {
                 subtitle={subtitle}
                 right={
                     <div className="hidden shrink-0 items-center gap-3 md:flex">
-                        <Stat
-                            label="Pending"
-                            value={usingSample ? "7" : String(counts.pending)}
-                            tone="text-amber-600"
-                        />
-                        <Stat
-                            label="Today"
-                            value={usingSample ? "3" : String(meta.today)}
-                            tone="text-indigo-600"
-                        />
-                        <Stat
-                            label="Overdue"
-                            value={usingSample ? "1" : String(meta.overdue)}
-                            tone="text-rose-600"
-                        />
+                        <Stat label={ja ? "保留中" : "Pending"} value={shown(counts?.pending)} tone="text-amber-600" />
+                        <Stat label={ja ? "今日" : "Today"} value={counts ? String(meta.today) : "–"} tone="text-indigo-600" />
+                        <Stat label={ja ? "期限切れ" : "Overdue"} value={counts ? String(meta.overdue) : "–"} tone="text-rose-600" />
                     </div>
                 }
             />
@@ -215,225 +208,151 @@ export default function ApprovalsPage() {
                             role="tablist"
                             aria-label={messages.approvals}
                         >
-                            {usingSample ? (
-                                <nav className="flex gap-6 text-sm">
-                                    <Tab active>
-                                        Awaiting you{" "}
-                                        <span className="ml-1 rounded-full bg-indigo-50 px-1.5 text-[10px] text-indigo-600">7</span>
-                                    </Tab>
-                                    <Tab>
-                                        Waiting on others <span className="ml-1 text-slate-400">4</span>
-                                    </Tab>
-                                    <Tab>
-                                        Approved <span className="ml-1 text-slate-400">128</span>
-                                    </Tab>
-                                    <Tab>
-                                        Rejected <span className="ml-1 text-slate-400">12</span>
-                                    </Tab>
-                                </nav>
-                            ) : (
-                                <nav className="flex gap-6 text-sm">
-                                    {tabs.map((t) => {
-                                        const active = tab === t.key;
-                                        return (
-                                            <button
-                                                key={t.key}
-                                                type="button"
-                                                role="tab"
-                                                aria-selected={active}
-                                                onClick={() => setTab(t.key)}
-                                                className={`relative pb-3 text-sm ${active ? "font-semibold text-indigo-600" : "text-slate-500"}`}
-                                            >
-                                                <span className="inline-flex items-center gap-1">
-                                                    {t.label}
-                                                    <span
-                                                        className={`ml-1 rounded-full px-1.5 text-[10px] ${active ? "bg-indigo-50 text-indigo-600" : "text-slate-400"}`}
-                                                    >
-                                                        {counts[t.key]}
-                                                    </span>
+                            <nav className="flex gap-6 text-sm">
+                                {tabs.map((t) => {
+                                    const active = tab === t.key;
+                                    return (
+                                        <button
+                                            key={t.key}
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={active}
+                                            onClick={() => setTab(t.key)}
+                                            className={`relative pb-3 text-sm ${active ? "font-semibold text-indigo-600" : "text-slate-500"}`}
+                                        >
+                                            <span className="inline-flex items-center gap-1">
+                                                {t.label}
+                                                <span
+                                                    className={`ml-1 rounded-full px-1.5 text-[10px] ${active ? "bg-indigo-50 text-indigo-600" : "text-slate-400"}`}
+                                                >
+                                                    {shown(counts?.[t.key])}
                                                 </span>
-                                                {active && (
-                                                    <span className="absolute -bottom-px left-0 right-0 h-0.5 rounded bg-indigo-500" />
-                                                )}
-                                            </button>
-                                        );
-                                    })}
-                                </nav>
-                            )}
-                            <button
-                                type="button"
-                                className="flex items-center gap-1 pb-3 text-sm text-slate-500"
-                            >
-                                <Filter className="h-3.5 w-3.5" /> Filter
-                            </button>
+                                            </span>
+                                            {active && (
+                                                <span className="absolute -bottom-px left-0 right-0 h-0.5 rounded bg-indigo-500" />
+                                            )}
+                                        </button>
+                                    );
+                                })}
+                            </nav>
                         </div>
 
-                        {usingSample ? (
-                            /* preset SAMPLE request cards (visual fallback) */
-                            <div className="divide-y divide-slate-100">
-                                <Card
-                                    priority="Overdue · 1d"
-                                    priorityTone="bg-rose-50 text-rose-700"
-                                    title="Datadog Japan — MSA renewal (¥18.4M)"
-                                    requester="Legal · Naomi Sato"
-                                    summary="Auto-renewal triggers Oct 14. Terms unchanged vs v3. Finance has provisioned budget."
-                                    context={[
-                                        { icon: <SiNotion className="h-3.5 w-3.5 text-slate-800" />, label: "Vendor review · Q3" },
-                                        { icon: <SiGmail className="h-3.5 w-3.5 text-[#EA4335]" />, label: "Thread with Arjun (7 msgs)" },
-                                    ]}
-                                />
-                                <Card
-                                    priority="Today"
-                                    priorityTone="bg-amber-50 text-amber-700"
-                                    title="Platform hiring — Senior SRE (backfill)"
-                                    requester="People Ops · Ken Watanabe"
-                                    summary="Backfill approved in Q2 plan. Within the 12-FTE cap. Panel ready, offer at ¥12.6M base."
-                                    context={[
-                                        { icon: <SiGoogledrive className="h-3.5 w-3.5 text-[#0F9D58]" />, label: "Comp benchmark sheet" },
-                                        { icon: <SiNotion className="h-3.5 w-3.5 text-slate-800" />, label: "Role scorecard" },
-                                    ]}
-                                />
-                                <Card
-                                    priority="This week"
-                                    priorityTone="bg-indigo-50 text-indigo-700"
-                                    title="Marketing spend — Autumn campaign (¥6.2M)"
-                                    requester="Brand · Aiko Tanaka"
-                                    summary="Two channels (print + LinkedIn). Expected reach 1.2M. Guardrail: pause if CPL > ¥2,400."
-                                    context={[
-                                        { icon: <SiGoogledrive className="h-3.5 w-3.5 text-[#0F9D58]" />, label: "Campaign brief" },
-                                    ]}
-                                />
-                            </div>
-                        ) : (
-                            <>
-                                <div className="px-5 pb-3 pt-3 text-[11px] text-slate-400">
-                                    {messages.approvalsCurrentQueue
-                                        .replace("{tab}", tabs.find((t) => t.key === tab)?.label ?? tab)
-                                        .replace("{count}", String(counts[tab]))}
-                                    {loading && (
-                                        <span className="ml-2 text-slate-400" role="status">
-                                            {messages.approvalsLoading}
-                                        </span>
-                                    )}
-                                </div>
+                        <div className="px-5 pb-3 pt-3 text-[11px] text-slate-400">
+                            {counts &&
+                                messages.approvalsCurrentQueue
+                                    .replace("{tab}", tabs.find((t) => t.key === tab)?.label ?? tab)
+                                    .replace("{count}", String(counts[tab]))}
+                            {loading && (
+                                <span className="ml-2 text-slate-400" role="status">
+                                    {messages.approvalsLoading}
+                                </span>
+                            )}
+                        </div>
 
-                                {rows.length === 0 ? (
-                                    <div className="px-5 pb-6">
-                                        <EmptyState
-                                            icon={<NavIconApprovals className="h-7 w-7" />}
-                                            title={messages.noApprovals}
-                                            description={
-                                                education
-                                                    ? messages.approvalsEducationEmptyHint
-                                                    : messages.approvalsCorporateEmptyHint
-                                            }
+                        {loadFailed ? (
+                            <div className="px-5 pb-6" role="alert">
+                                <div className="rounded-xl border border-rose-200/70 bg-rose-50/70 p-5 text-sm text-rose-700">
+                                    <p className="font-medium">
+                                        {ja ? "承認キューを読み込めませんでした。" : "The approval queue could not be loaded."}
+                                    </p>
+                                    <p className="mt-1 text-rose-600/90">
+                                        {ja
+                                            ? "サーバーが応答していないか、ログインの有効期限が切れています。"
+                                            : "The server did not answer, or your sign-in has expired."}
+                                    </p>
+                                    <button
+                                        type="button"
+                                        onClick={retry}
+                                        className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                                    >
+                                        <RotateCw className="h-3.5 w-3.5" /> {ja ? "再試行" : "Try again"}
+                                    </button>
+                                </div>
+                            </div>
+                        ) : rows.length === 0 ? (
+                            <div className="px-5 pb-6">
+                                {!loading && (
+                                    <EmptyState
+                                        icon={<NavIconApprovals className="h-7 w-7" />}
+                                        title={messages.noApprovals}
+                                        description={
+                                            education
+                                                ? messages.approvalsEducationEmptyHint
+                                                : messages.approvalsCorporateEmptyHint
+                                        }
+                                    />
+                                )}
+                            </div>
+                        ) : tab === "pending" ? (
+                            /* REAL pending queue — the moat: 信 hanko seal + HMAC approve/reject */
+                            <div className="space-y-4 px-5 pb-5 pt-1">
+                                {rows.map((d, i) => (
+                                    // The consistency verdict renders INSIDE the card (ApprovalDetail), beside the evidence verdict.
+                                    <div
+                                        key={d.draft_id}
+                                        ref={(el) => {
+                                            cardRefs.current[i] = el;
+                                        }}
+                                    >
+                                        <ApprovalCard
+                                            draft={{
+                                                draft_id: d.draft_id,
+                                                action_kind: d.action_kind as ApprovalActionKind,
+                                                title: d.title,
+                                                summary: d.summary,
+                                                expires_at: d.expires_at,
+                                                body: d.body,
+                                                body_unavailable: d.body_unavailable,
+                                                meta: d.meta,
+                                            }}
+                                            onResolved={() => {
+                                                void reload();
+                                                void loadCounts();
+                                            }}
                                         />
                                     </div>
-                                ) : tab === "pending" ? (
-                                    /* REAL pending queue — the moat: 信 hanko seal + HMAC approve/reject */
-                                    <div className="space-y-4 px-5 pb-5 pt-1">
-                                        {rows.map((d, i) => {
-                                            // The consistency verdict renders INSIDE the card now
-                                            // (ApprovalDetail), alongside the evidence verdict. Keeping
-                                            // this copy would show the same warning twice on this page.
-                                            return (
-                                                <div
-                                                    key={d.draft_id}
-                                                    ref={(el) => {
-                                                        cardRefs.current[i] = el;
-                                                    }}
-                                                >
-                                                    <ApprovalCard
-                                                        draft={{
-                                                            draft_id: d.draft_id,
-                                                            action_kind: d.action_kind as ApprovalActionKind,
-                                                            title: d.title,
-                                                            summary: d.summary,
-                                                            expires_at: d.expires_at,
-                                                            body: d.body,
-                                                            body_unavailable: d.body_unavailable,
-                                                            meta: d.meta,
-                                                        }}
-                                                        onResolved={() => {
-                                                            void reload();
-                                                            void loadCounts();
-                                                        }}
-                                                    />
-                                                </div>
-                                            );
-                                        })}
+                                ))}
+                            </div>
+                        ) : (
+                            /* resolved AUDIT TRAIL (approved / rejected) */
+                            <div className="divide-y divide-slate-100">
+                                {rows.map((d) => (
+                                    <div key={d.draft_id} className="px-5 py-4">
+                                        <div className="flex items-center gap-2 text-[11px]">
+                                            <span className="font-medium uppercase tracking-wider text-slate-400">
+                                                {d.action_kind}
+                                            </span>
+                                            <span className="text-slate-300">·</span>
+                                            <span
+                                                className={`rounded-md px-1.5 py-0.5 font-medium ${
+                                                    tab === "approved"
+                                                        ? "bg-emerald-50 text-emerald-700"
+                                                        : "bg-rose-50 text-rose-700"
+                                                }`}
+                                            >
+                                                {tab === "approved"
+                                                    ? messages.approvalsTabApproved
+                                                    : messages.approvalsTabRejected}
+                                            </span>
+                                            {d.created_at && (
+                                                <span className="ml-auto text-slate-400">
+                                                    {new Date(d.created_at).toLocaleString(ja ? "ja-JP" : "en-US")}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="mt-1 text-[15px] font-semibold text-slate-800">{d.title}</div>
+                                        <p className="mt-1 text-sm text-slate-600">{d.summary}</p>
                                     </div>
-                                ) : (
-                                    /* resolved AUDIT TRAIL (approved / rejected) */
-                                    <div className="divide-y divide-slate-100">
-                                        {rows.map((d) => (
-                                            <div key={d.draft_id} className="px-5 py-4">
-                                                <div className="flex items-center gap-2 text-[11px]">
-                                                    <span className="font-medium uppercase tracking-wider text-slate-400">
-                                                        {d.action_kind}
-                                                    </span>
-                                                    <span className="text-slate-300">·</span>
-                                                    <span
-                                                        className={`rounded-md px-1.5 py-0.5 font-medium ${
-                                                            tab === "approved"
-                                                                ? "bg-emerald-50 text-emerald-700"
-                                                                : "bg-rose-50 text-rose-700"
-                                                        }`}
-                                                    >
-                                                        {tab === "approved"
-                                                            ? messages.approvalsTabApproved
-                                                            : messages.approvalsTabRejected}
-                                                    </span>
-                                                    {d.created_at && (
-                                                        <span className="ml-auto text-slate-400">
-                                                            {new Date(d.created_at).toLocaleString(
-                                                                locale === "ja" ? "ja-JP" : "en-US",
-                                                            )}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <div className="mt-1 text-[15px] font-semibold text-slate-800">{d.title}</div>
-                                                <p className="mt-1 text-sm text-slate-600">{d.summary}</p>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </>
+                                ))}
+                            </div>
                         )}
                     </section>
                 </main>
 
                 <aside className="col-span-12 space-y-4 lg:col-span-4">
-                    <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-rose-50 p-5 shadow-sm">
-                        <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
-                            <Sparkles className="h-3.5 w-3.5" /> Assistant recommends
-                        </div>
-                        <p className="font-serif text-[15px] leading-relaxed text-slate-800">
-                            Approve the Datadog renewal today — it matches your last three vendor decisions and stays within the Q3 cap.
-                        </p>
-                        <button className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-indigo-600">
-                            Review reasoning <ArrowUpRight className="h-3.5 w-3.5" />
-                        </button>
-                    </div>
-
-                    <Panel title="Policy checks" icon={<ShieldCheck className="h-4 w-4 text-emerald-500" />}>
-                        <Policy ok label="Budget within Q3 cap" />
-                        <Policy ok label="Two signers present" />
-                        <Policy label="Vendor risk review · pending" />
-                    </Panel>
-
-                    <Panel title="Delegates" icon={<Users className="h-4 w-4 text-slate-500" />}>
-                        <Delegate name="Arjun Mehta" scope="Platform · up to ¥5M" />
-                        <Delegate name="Naomi Sato" scope="Legal · up to ¥2M" />
-                    </Panel>
-
-                    <Panel title="Recent decisions" icon={<Clock className="h-4 w-4 text-slate-500" />}>
-                        {usingSample || recent.length === 0 ? (
-                            <>
-                                <Decision label="GitHub Enterprise renewal" tone="text-emerald-600" verdict="Approved" when="2d" />
-                                <Decision label="Contractor extension · Q3" tone="text-emerald-600" verdict="Approved" when="4d" />
-                                <Decision label="Off-site venue upgrade" tone="text-rose-600" verdict="Declined" when="1w" />
-                            </>
+                    <Panel title={ja ? "最近の決定" : "Recent decisions"} icon={<Clock className="h-4 w-4 text-slate-500" />}>
+                        {recent.length === 0 ? (
+                            <p className="text-sm text-slate-500">{ja ? "まだ決定はありません。" : "No decisions yet."}</p>
                         ) : (
                             recent.map((d, i) => (
                                 <Decision key={i} label={d.label} tone={d.tone} verdict={d.verdict} when={d.when} />
@@ -456,72 +375,11 @@ function Stat({ label, value, tone }: { label: string; value: string; tone: stri
     );
 }
 
-function Tab({ children, active }: { children: ReactNode; active?: boolean }) {
-    return (
-        <button className={`relative pb-3 text-sm ${active ? "font-semibold text-indigo-600" : "text-slate-500"}`}>
-            <span className="inline-flex items-center gap-1">{children}</span>
-            {active && <span className="absolute -bottom-px left-0 right-0 h-0.5 rounded bg-indigo-500" />}
-        </button>
-    );
-}
-
-function Card({ priority, priorityTone, title, requester, summary, context }: {
-    priority: string; priorityTone: string; title: string; requester: string; summary: string;
-    context: { icon: ReactNode; label: string }[];
-}) {
-    return (
-        <div className="px-5 py-5">
-            <div className="flex items-center gap-2 text-[11px]">
-                <span className={`rounded-md px-1.5 py-0.5 font-medium ${priorityTone}`}>{priority}</span>
-                <span className="text-slate-400">Requested by {requester}</span>
-            </div>
-            <div className="mt-1 text-[15px] font-semibold text-slate-800">{title}</div>
-            <p className="mt-1 text-sm text-slate-600">{summary}</p>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-                {context.map((c) => (
-                    <span key={c.label} className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600">
-                        {c.icon} {c.label}
-                    </span>
-                ))}
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-                <button className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-emerald-700">
-                    <ThumbsUp className="h-3.5 w-3.5" /> Approve
-                </button>
-                <button className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50">
-                    <MessageSquare className="h-3.5 w-3.5 text-indigo-500" /> Ask for more
-                </button>
-                <button className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50">
-                    <ThumbsDown className="h-3.5 w-3.5 text-rose-500" /> Decline
-                </button>
-            </div>
-        </div>
-    );
-}
-
 function Panel({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
     return (
         <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">{icon}{title}</div>
             <div className="space-y-2">{children}</div>
-        </div>
-    );
-}
-
-function Policy({ label, ok }: { label: string; ok?: boolean }) {
-    return (
-        <div className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm">
-            <CheckSquare className={`h-3.5 w-3.5 ${ok ? "text-emerald-500" : "text-slate-300"}`} />
-            <span className={ok ? "text-slate-700" : "text-slate-500"}>{label}</span>
-        </div>
-    );
-}
-
-function Delegate({ name, scope }: { name: string; scope: string }) {
-    return (
-        <div className="flex items-center justify-between rounded-lg px-2 py-1.5">
-            <div className="text-sm text-slate-700">{name}</div>
-            <div className="text-[11px] text-slate-400">{scope}</div>
         </div>
     );
 }

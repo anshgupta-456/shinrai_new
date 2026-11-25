@@ -42,6 +42,16 @@ const T = {
         connected: "Connected",
         synced: (n: number) => `Synced ${n} message${n === 1 ? "" : "s"}.`,
         hint: "For Gmail/Outlook, leave the server fields blank — we use the known settings. Gmail requires an app password.",
+        reasons: {
+            auth_failed: "The mail server rejected the address or password. Gmail needs an app password, not your normal one.",
+            tls_failed: "A secure (TLS) connection could not be made. Check the security setting and port.",
+            refused: "The mail server refused the connection. Check the host and port.",
+            timeout: "The mail server did not answer in time. Check the host and port.",
+            host_not_found: "The mail server name could not be found. Check the host.",
+            host_refused: "This mail server address is not allowed.",
+            unreachable: "The mail server could not be reached.",
+            failed: "Could not connect to the mail server with these settings.",
+        } as Record<string, string>,
     },
     ja: {
         title: "メールサーバーに接続 (IMAP)",
@@ -62,6 +72,16 @@ const T = {
         connected: "接続済み",
         synced: (n: number) => `${n} 件のメールを同期しました。`,
         hint: "Gmail / Outlook はサーバー欄を空欄のままにしてください（既知の設定を使用）。Gmail はアプリパスワードが必要です。",
+        reasons: {
+            auth_failed: "メールサーバーがアドレスまたはパスワードを拒否しました。Gmail は通常のパスワードではなくアプリパスワードが必要です。",
+            tls_failed: "安全な接続（TLS）を確立できませんでした。セキュリティ設定とポートをご確認ください。",
+            refused: "メールサーバーが接続を拒否しました。ホストとポートをご確認ください。",
+            timeout: "メールサーバーが時間内に応答しませんでした。ホストとポートをご確認ください。",
+            host_not_found: "メールサーバー名が見つかりませんでした。ホストをご確認ください。",
+            host_refused: "このメールサーバーのアドレスは使用できません。",
+            unreachable: "メールサーバーに接続できませんでした。",
+            failed: "この設定ではメールサーバーに接続できませんでした。",
+        } as Record<string, string>,
     },
 };
 
@@ -127,7 +147,8 @@ export function ImapConnectPanel({ onConnected, variant = "page", minimal = fals
             await loadStatus();
             onConnected?.();
         } catch (e) {
-            setError((e as Error).message);
+            const reason = (e as Error & { reason?: string }).reason;
+            setError((reason && t.reasons[reason]) || (e as Error).message);
         } finally {
             setBusy(false);
         }

@@ -8,6 +8,8 @@
 import { toast } from "@/components/shell/Toast";
 import { useApp } from "@/lib/app-context";
 import { transcribeAudio, type ApiOptions } from "@/lib/coreClient";
+import { ContextMeter } from "@/components/chat/ContextMeter";
+import type { RunContextView, RunUsageView } from "@/lib/runStats";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const MAX_LINES = 7;
@@ -84,6 +86,10 @@ export interface ChatComposerProps {
      *  per turn — on-prem-first; nothing leaves the box unless the user flips it. */
     webEnabled?: boolean;
     onToggleWeb?: () => void;
+    /** The newest context reading of this conversation; renders the context meter when known. */
+    context?: RunContextView | null;
+    /** Tokens of the newest answer, for the meter's panel. */
+    lastUsage?: RunUsageView | null;
     name?: string;
     className?: string;
 }
@@ -100,6 +106,8 @@ export function ChatComposer({
     onAttach,
     webEnabled,
     onToggleWeb,
+    context,
+    lastUsage,
     name = "composer",
     className = "",
 }: ChatComposerProps) {
@@ -339,6 +347,7 @@ export function ChatComposer({
                             )}
                         </button>
                     )}
+                    <ContextMeter context={context} usage={lastUsage} />
                     {busy ? (
                         <button
                             type="button"

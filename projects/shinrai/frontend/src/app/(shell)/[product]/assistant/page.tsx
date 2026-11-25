@@ -28,10 +28,13 @@ import {
 } from "@/lib/coreClient";
 import type { CitationVerification } from "@core-events";
 import { reduceTurnEvent, uiControlOf, dedupePersistedAssistantTurns, mergeResumeTurn } from "@/lib/turnReducer";
+import { hydrateRunStats, latestContext, latestUsage } from "@/lib/runStats";
+import { hydrateTrajectory } from "@/lib/trajectoryView";
+import { TrajectoryView } from "@/components/trace/TrajectoryView";
 import {
     BriefingCard,
+    briefingAsk,
     ConnectorRail,
-    briefingText,
     useConnectorData,
 } from "@/components/connectors/ConnectorSurfaces";
 import { productPath } from "@/lib/product-routes";
@@ -200,6 +203,8 @@ export default function AssistantPage() {
     const openChatGenRef = useRef(0);
     const [railOpen, setRailOpen] = useState(false);
     const [activeSource, setActiveSource] = useState<{ turnId: string; ref: number } | null>(null);
+    /** The conversation as messages, or as what each answer's run did (the Trajectory tab). */
+    const [view, setView] = useState<"chat" | "trajectory">("chat");
     const [suggestions, setSuggestions] = useState<AssistantSuggestion[]>([]);
     const [hydrating, setHydrating] = useState(false);
     const [rightRailOpen, setRightRailOpen] = useState(true);
@@ -216,6 +221,9 @@ export default function AssistantPage() {
         () => starterSuggestions(product, messages),
         [product, messages],
     );
+    // The composer's context meter follows the newest answer whose runtime reported a reading.
+    const runContext = useMemo(() => latestContext(turns), [turns]);
+    const lastRunUsage = useMemo(() => latestUsage(turns), [turns]);
     const assistantCommandItems = useMemo(
         () => [
             {
@@ -285,6 +293,11 @@ export default function AssistantPage() {
                         // (turnReducer: agent_sources + citation_verification). Without
                         // this a reloaded [n] chip is `known: false` → disabled → dead.
                         ...hydrateTrust(r),
+                        // ...and what the runtime measured, so the context meter and the
+                        // answer's token line are there after a reload too.
+                        ...hydrateRunStats(r),
+                        // ...and what the run did, step by step, for the Trajectory tab.
+                        ...hydrateTrajectory(r),
                     })),
                 );
             } catch {
@@ -658,6 +671,25 @@ export default function AssistantPage() {
                             />
                         )}
                         {!hydrating && !showEmptyHero && (
+                            <div className="assistant-view-tabs" role="tablist" aria-label={messages.trajViewsLabel}>
+                                {(["chat", "trajectory"] as const).map((tab) => (
+                                    <button
+                                        key={tab}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={view === tab}
+                                        className={`assistant-view-tab${view === tab ? " assistant-view-tab--on" : ""}`}
+                                        onClick={() => setView(tab)}
+                                    >
+                                        {tab === "chat" ? messages.trajChatTab : messages.trajTab}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                        {!hydrating && !showEmptyHero && view === "trajectory" && (
+                            <TrajectoryView turns={turns} onShowChat={() => setView("chat")} />
+                        )}
+                        {!hydrating && !showEmptyHero && view === "chat" && (
                             <AgentThread
                                 turns={turns}
                                 activeSource={activeSource}
@@ -684,13 +716,17 @@ export default function AssistantPage() {
                         <div className="assistant-composer-wrap">
                             {turns.length > 0 && suggestions.length > 0 && (
                                 <div className="mb-2 flex flex-wrap gap-1.5">
+                                    {/* A follow-up chip is written by a model that read the transcript (quoted mail
+                                        included), so it never sends a prompt the user has not seen: the tap puts the
+                                        full prompt in the composer, and the user sends it. */}
                                     {suggestions.map((s) => (
                                         <button
                                             key={s.label}
                                             type="button"
                                             className="shinrai-btn shinrai-btn-ghost assistant-suggestion-chip px-2.5 py-1 text-xs"
                                             disabled={busy}
-                                            onClick={() => void dispatchMessage(s.prompt)}
+                                            title={s.prompt}
+                                            onClick={() => setInput(s.prompt)}
                                         >
                                             {s.label}
                                         </button>
@@ -744,6 +780,8 @@ export default function AssistantPage() {
                                 busy={busy}
                                 webEnabled={webEnabled}
                                 onToggleWeb={() => setWebEnabled((v) => !v)}
+                                context={runContext}
+                                lastUsage={lastRunUsage}
                                 onStop={() => {
                                     // Cancel the run SERVER-side (it survives a mere disconnect now),
                                     // then drop the local stream. Both best-effort.
@@ -797,7 +835,8 @@ export default function AssistantPage() {
                 {rightRailOpen && (
                 <aside className="col-span-12 space-y-4 lg:col-span-3">
                     {/* A1 — real deterministic briefing. Clicking a line asks the
-                        Assistant about it; the SAME facts are already in its
+                        Assistant about it with a fixed ask (briefingAsk), never the
+                        line's own text; the SAME facts are already in its fenced
                         context (chats.ts extraInstructions), so it answers grounded. */}
                     <BriefingCard
                         briefing={briefing}
@@ -810,13 +849,7 @@ export default function AssistantPage() {
                                 ? "本日、対応が必要な項目はありません。"
                                 : "Nothing needs you right now."
                         }
-                        onItemClick={(item) =>
-                            void dispatchMessage(
-                                locale === "ja"
-                                    ? `${briefingText(item, locale)} 詳しく教えてください。`
-                                    : `${briefingText(item, locale)} Tell me more.`,
-                            )
-                        }
+                        onItemClick={(item) => void dispatchMessage(briefingAsk(item, locale))}
                     />
 
                     {/* A2 — real connector health (same component Brain uses). */}
@@ -824,6 +857,7 @@ export default function AssistantPage() {
                         connectors={connectors}
                         locale={locale}
                         title={locale === "ja" ? "接続元" : "Grounded on"}
+                        {...(connectorsLoading ? { state: "loading" as const } : {})}
                     />
 
                     <RecentConversationsPanel

@@ -15,8 +15,8 @@ import { getGoogleMeetStatus, importGoogleMeetNow, type GoogleMeetImportStatus }
 
 const TEXT: Record<GoogleMeetImportStatus["state"], { en: string; ja: string }> = {
     ok: {
-        en: "On. After each Google Meet, its transcript (who said what) is brought in here automatically — for Google Workspace meetings with transcription turned on.",
-        ja: "オン。Google Meet の会議が終わると、文字起こし（誰が何を話したか）が自動で取り込まれます（文字起こしを有効にした Google Workspace の会議）。",
+        en: "On. After each Google Workspace meeting with “Transcripts” on — or “Take notes with Gemini” with “Also start a transcript” — Google's transcript (who said what) is brought in here automatically. Gemini's notes alone stay in Google Docs and are not brought in.",
+        ja: "オン。「文字起こし」をオンにした Google Workspace の会議（または「Gemini でメモを取る」で「文字起こしも開始」を選んだ会議）は、終了後に Google の文字起こし（誰が何を話したか）が自動で取り込まれます。Gemini のメモだけの場合は Google ドキュメントに残り、取り込まれません。",
     },
     not_connected: {
         en: "Connect your Google account to bring in Google Meet transcripts.",
@@ -31,8 +31,12 @@ const TEXT: Record<GoogleMeetImportStatus["state"], { en: string; ja: string }> 
         ja: "Google Cloud プロジェクトで Google Meet REST API が有効になっていません。有効にしてから「今すぐ確認」を押してください。",
     },
     unavailable: {
-        en: "Google returned no transcripts. Personal Gmail accounts do not get Meet transcripts — record the Meet tab above instead.",
-        ja: "Google から文字起こしが返りませんでした。個人の Gmail アカウントには Meet の文字起こしがありません。上の「Meetを録音」をお使いください。",
+        en: "Google returned no transcripts. Personal Gmail accounts do not get Meet transcripts — the SHINRAI Meet recorder extension records those meetings instead (“Record this Meet”, or “Record” inside the Meet tab).",
+        ja: "Google から文字起こしが返りませんでした。個人の Gmail アカウントには Meet の文字起こしがありません。代わりに SHINRAI Meet レコーダー拡張機能で録音してください（「この Meet を録音」または Meet タブ内の「録音する」）。",
+    },
+    personal_account: {
+        en: "Your connected Google account is a personal one: Google does not transcribe its meetings, so there is nothing to bring in. The SHINRAI Meet recorder extension records them instead (“Record this Meet”, or “Record” inside the Meet tab). Connect a Google Workspace account to use Google's own transcripts.",
+        ja: "接続中の Google アカウントは個人アカウントのため、Google は会議を文字起こししません（取り込むものがありません）。代わりに SHINRAI Meet レコーダー拡張機能で録音してください（「この Meet を録音」または Meet タブ内の「録音する」）。Google の文字起こしを使うには Google Workspace アカウントを接続してください。",
     },
     off: { en: "Off.", ja: "オフ。" },
 };
@@ -72,7 +76,8 @@ export function GoogleMeetImportCard() {
         ? new Date(status.checked_at).toLocaleTimeString(ja ? "ja-JP" : "en-US", { hour: "2-digit", minute: "2-digit" })
         : null;
     const text = TEXT[status.state];
-    const tone = status.state === "ok" ? "text-emerald-600" : status.state === "unavailable" ? "text-slate-500" : "text-amber-600";
+    const tone =
+        status.state === "ok" ? "text-emerald-600" : status.state === "unavailable" || status.state === "personal_account" ? "text-slate-500" : "text-amber-600";
 
     return (
         <section className="mb-6 rounded-xl border border-slate-200/70 bg-white px-4 py-3 shadow-sm" aria-label={ja ? "Google Meet の文字起こし" : "Google Meet transcripts"}>

@@ -244,8 +244,11 @@ export function exportMinutesMarkdown(title: string, markdown: string) {
 }
 
 export function printMinutes(title: string, markdown: string) {
-    const w = window.open("", "_blank", "noopener,noreferrer,width=800,height=900");
+    // With "noopener" window.open returns null, so nothing was ever printed: open the blank page plainly and cut its link
+    // back to this one before writing into it (text only — textContent, never HTML).
+    const w = window.open("", "_blank", "width=800,height=900");
     if (!w) return;
+    w.opener = null;
     const doc = w.document;
     doc.title = title;
     const style = doc.createElement("style");

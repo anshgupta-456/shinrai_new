@@ -4,16 +4,17 @@
 import { useApp } from "@/lib/app-context";
 import {
     generateMeetingMinutes,
+    getMeetingTranscript,
     patchMeetingSpeakers,
-    postTurn,
     uploadMeetingAudio,
-    upsertChat,
     type FileRow,
 } from "@/lib/coreClient";
+import { fullTranscriptFor, minutesDraftErrorMessage, transcriptPartialNote } from "@/components/meetings/meetingsHelpers";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import { MeetingsContentScroller, MeetingsRecordingLive, MEETINGS_BTN_GHOST, MEETINGS_BTN_GHOST_SM, MEETINGS_BTN_PRIMARY, MEETINGS_CARD_HOVER } from "@/components/meetings/meetings-ui";
 import { MEETING_AUDIO_ACCEPT, normalizeAudioUploadFile } from "@/lib/meetingAudio";
 import { CaptureError, openMeetCapture, type MeetCapture } from "@/lib/meetingCapture";
+import { meetRecordPlan } from "@/lib/recorderExtension";
 import {
     MINUTES_TEMPLATES,
     templateHint,
@@ -97,21 +98,28 @@ export type MeetingRecordingState = {
 
 export type MeetingAudioHandle = {
     startRecording: () => Promise<void>;
-    /** Record the Meet open in another tab (its audio + the microphone). Needs a click: the browser asks for the tab. */
-    startMeetRecording: () => Promise<void>;
     openUpload: () => void;
     stopRecording: () => void;
     pauseRecording: () => void;
     resumeRecording: () => void;
 };
 
-export type MeetingAudioPendingAction = "record" | "upload" | "meet";
+export type MeetingAudioPendingAction = "record" | "upload";
+
+/** What "Record this Meet" through the extension answered (useRecorderExtension.recordMeet). */
+export type RecordMeetAnswer = { ok: true; recordingNow: boolean; meetOpen: boolean } | { ok: false; reason: string };
 
 export const MeetingAudio = forwardRef<
     MeetingAudioHandle,
     {
         meetingId: string;
         meetingTitle: string;
+        /** The meeting's Google Meet link, when it has one. */
+        meetUrl?: string;
+        /** The Meet-recorder extension: installed (null = still checking) and paired. */
+        extension?: { installed: boolean | null; paired: boolean };
+        /** Record this meeting's Meet through the extension (no dialog). */
+        onRecordMeetWithExtension?: () => Promise<RecordMeetAnswer>;
         files: FileRow[];
         attendees?: string[];
         onChanged: () => void | Promise<void>;
@@ -127,6 +135,9 @@ export const MeetingAudio = forwardRef<
     {
         meetingId,
         meetingTitle,
+        meetUrl,
+        extension,
+        onRecordMeetWithExtension,
         files,
         attendees,
         onChanged,
@@ -157,8 +168,12 @@ export const MeetingAudio = forwardRef<
     const chunks = useRef<Blob[]>([]);
     const timer = useRef<ReturnType<typeof setInterval> | null>(null);
     const meetCapture = useRef<MeetCapture | null>(null);
-    // A Meet was opened from here but is not being recorded yet: say so, with the one click that starts it.
+    // The browser's tab-share capture failed (no extension): say why, with the one click that tries again.
     const [meetPrompt, setMeetPrompt] = useState(false);
+    // What the extension said about "Record this Meet".
+    const [extensionNote, setExtensionNote] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
+    const [extensionBusy, setExtensionBusy] = useState(false);
+    const recordPlan = meetRecordPlan({ installed: extension?.installed ?? null, url: meetUrl ?? "" });
     const fileInput = useRef<HTMLInputElement>(null);
     const onRecordingStateChangeRef = useRef(onRecordingStateChange);
     onRecordingStateChangeRef.current = onRecordingStateChange;
@@ -186,11 +201,45 @@ export const MeetingAudio = forwardRef<
     }, [files, optimisticRecordings, meetingId]);
 
     const transcripts = useMemo(
-        () => files.filter((f) => f.kind === "transcript" && metaOf(f).meeting_id === meetingId),
+        () => files.filter((f) => f.kind === "transcript" && metaOf(f).meeting_id === meetingId && metaOf(f).superseded !== true),
         [files, meetingId],
     );
 
     const isTranscribing = recordings.some((r) => metaOf(r).status === "transcribing");
+
+    // The files row keeps only a transcript's first segments (BE meetingTranscript.ts, for a fast list): a longer one is
+    // read whole from the transcript route, so the panel no longer stops silently at the 80th line.
+    const [fullSegments, setFullSegments] = useState<{ fileId: string; segments: TranscriptSegment[] } | null>(null);
+    const firstTranscriptId = transcripts[0]?.file_id ?? null;
+    const firstTranscriptMeta = transcripts[0] ? metaOf(transcripts[0]) : {};
+    // The row's preview, parsed once per change of the row (not on every poll).
+    const firstTranscriptRaw = transcripts[0]?.meta ?? "";
+    const previewSegments = useMemo((): TranscriptSegment[] => {
+        try {
+            const segs = (JSON.parse(firstTranscriptRaw || "{}") as { segments?: unknown }).segments;
+            return Array.isArray(segs) ? (segs as TranscriptSegment[]) : [];
+        } catch {
+            return [];
+        }
+    }, [firstTranscriptRaw]);
+    const previewCount = previewSegments.length;
+    const totalCount =
+        typeof firstTranscriptMeta.segment_count === "number" ? firstTranscriptMeta.segment_count : previewCount;
+    const fullFileId = fullSegments?.fileId ?? null;
+    useEffect(() => {
+        if (!session || !firstTranscriptId || totalCount <= previewCount || fullFileId === firstTranscriptId) return;
+        let cancelled = false;
+        void getMeetingTranscript({ token: session.token, product, locale }, meetingId)
+            .then((t) => {
+                // Only the transcript this row previews (meetingsHelpers.fullTranscriptFor).
+                const full = fullTranscriptFor(previewSegments, t.segments);
+                if (!cancelled && full) setFullSegments({ fileId: firstTranscriptId, segments: full });
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [session, product, locale, meetingId, firstTranscriptId, totalCount, previewCount, previewSegments, fullFileId]);
 
     useEffect(() => {
         setOptimisticRecordings((prev) =>
@@ -203,6 +252,8 @@ export const MeetingAudio = forwardRef<
         setUploadSuccess(null);
         setMinutesError(null);
         setMinutesPreview(null);
+        setExtensionNote(null);
+        setMeetPrompt(false);
     }, [meetingId]);
 
     useEffect(() => {
@@ -374,6 +425,53 @@ export const MeetingAudio = forwardRef<
         }
     }, [session, locale, recording, beginRecording]);
 
+    /**
+     * "Record this Meet" with the extension: it records inside the Meet tab (the other participants and this person), with
+     * no screen-share dialog — now when the Meet is open and the person is in the call, or as soon as they join.
+     */
+    const recordMeetWithExtension = useCallback(async () => {
+        if (!onRecordMeetWithExtension || extensionBusy) return;
+        setExtensionBusy(true);
+        setExtensionNote(null);
+        try {
+            const r = await onRecordMeetWithExtension();
+            const ja = locale === "ja";
+            if (r.ok && r.recordingNow) {
+                setExtensionNote({
+                    tone: "ok",
+                    text: ja
+                        ? "Meet タブで録音を開始しました（赤い「SHINRAI が録音中」バーが表示されます）。終了すると自動で文字起こしされます。"
+                        : "Recording started in your Meet tab (look for the red “Recording by SHINRAI” bar). It is transcribed by itself when the meeting ends.",
+                });
+            } else if (r.ok) {
+                setExtensionNote({
+                    tone: "ok",
+                    text: r.meetOpen
+                        ? ja
+                            ? "Meet タブで通話に参加すると録音が始まります（ページ上の「録音する」を一度押すよう求められる場合があります）。"
+                            : "Recording starts in the Meet tab once you are in the call (it may ask you to press “Record” on that page once)."
+                        : ja
+                          ? "「Google Meet に参加」で Meet を開いて通話に参加すると、自動で録音が始まります。"
+                          : "Open the Meet with “Join Google Meet” and join the call: recording starts by itself.",
+                });
+            } else {
+                setExtensionNote({
+                    tone: "warn",
+                    text:
+                        r.reason === "not_paired" || r.reason === "origin_not_allowed"
+                            ? ja
+                                ? "Meet レコーダーを SHINRAI に接続できませんでした（下の「Meet レコーダー」をご確認ください）。"
+                                : "Could not connect the Meet recorder to SHINRAI (see “Meet recorder” below)."
+                            : ja
+                              ? `Meet の録音を開始できませんでした（${r.reason}）。`
+                              : `Could not start recording the Meet (${r.reason}).`,
+                });
+            }
+        } finally {
+            setExtensionBusy(false);
+        }
+    }, [onRecordMeetWithExtension, extensionBusy, locale]);
+
     const stopRecording = useCallback(() => {
         if (!recorder.current && !recording) return;
         recorder.current?.stop();
@@ -410,13 +508,12 @@ export const MeetingAudio = forwardRef<
         ref,
         () => ({
             startRecording,
-            startMeetRecording,
             openUpload,
             stopRecording,
             pauseRecording,
             resumeRecording,
         }),
-        [startRecording, startMeetRecording, openUpload, stopRecording, pauseRecording, resumeRecording],
+        [startRecording, openUpload, stopRecording, pauseRecording, resumeRecording],
     );
 
     useEffect(() => {
@@ -425,9 +522,6 @@ export const MeetingAudio = forwardRef<
             void startRecording();
         } else if (pendingAction === "upload") {
             openUpload();
-        } else if (pendingAction === "meet") {
-            // The browser only lets a click choose the tab to capture, so ask for that click.
-            setMeetPrompt(true);
         }
         onPendingActionHandled?.();
     }, [pendingAction, startRecording, openUpload, onPendingActionHandled]);
@@ -438,7 +532,16 @@ export const MeetingAudio = forwardRef<
     const primaryRecording = recordings[0];
     const primaryTranscript = transcripts[0];
     const primaryMeta = primaryTranscript ? metaOf(primaryTranscript) : {};
-    const segments = (primaryMeta.segments as TranscriptSegment[] | undefined) ?? [];
+    const segments =
+        fullSegments && fullSegments.fileId === primaryTranscript?.file_id
+            ? fullSegments.segments
+            : ((primaryMeta.segments as TranscriptSegment[] | undefined) ?? []);
+    // Says so when the whole transcript could not be read: "Showing 80 of 312 segments".
+    const partialNote = transcriptPartialNote(
+        segments.length,
+        typeof primaryMeta.segment_count === "number" ? primaryMeta.segment_count : segments.length,
+        locale,
+    );
     const speakers = (primaryMeta.speakers as string[] | undefined) ?? [];
     const speakerLabels = speakerLabelsFromMeta(primaryMeta);
     const nameSuggestions = speakerNameSuggestions(attendees ?? []);
@@ -455,7 +558,7 @@ export const MeetingAudio = forwardRef<
         setMinutesPreview(null);
         setMinutesError(null);
         try {
-            const { minutes_md } = await generateMeetingMinutes(
+            const { minutes_md, draft_id, draft_error } = await generateMeetingMinutes(
                 opts,
                 meetingId,
                 meetingTitle,
@@ -463,16 +566,9 @@ export const MeetingAudio = forwardRef<
                 { template: templateId, notes: notes.trim() || undefined },
             );
             setMinutesPreview(minutes_md);
-
-            const chatId = `minutes-${meetingId}`;
-            await upsertChat(opts, { chat_id: chatId, title: `✦ minutes ${meetingTitle}` }).catch(
-                () => undefined,
-            );
-            const commitPrompt =
-                `Commit these meeting minutes exactly as written using your meeting minutes tool ` +
-                `with meeting_id ${meetingId}. Do not rewrite or summarise again — use this exact markdown:\n\n` +
-                minutes_md;
-            await postTurn(opts, chatId, commitPrompt, () => undefined);
+            // The server minted the approval draft for exactly these minutes; it waits in Approvals. The minutes are
+            // never handed to the Assistant as a chat message (they carry what the meeting's participants said).
+            if (!draft_id) setMinutesError(minutesDraftErrorMessage(draft_error, locale));
             await syncFiles();
         } catch (err) {
             const msg = err instanceof Error ? err.message : messages.generatingMinutes;
@@ -527,20 +623,29 @@ export const MeetingAudio = forwardRef<
                 />
             </div>
 
-            {meetPrompt && !recording && (
+            {meetPrompt && !recording && recordPlan === "screen_share" && (
                 <div
                     className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-sm text-amber-900"
                     role="status"
                 >
                     <span>
                         {locale === "ja"
-                            ? "Meet は別タブで開いています。まだ録音されていません — 文字起こしするには録音を開始してください。"
-                            : "Your Meet is open in another tab but is NOT being recorded yet — start recording to get a transcript."}
+                            ? "Meet はまだ録音されていません。もう一度試すか、「SHINRAI Meet recorder」拡張機能を追加すると共有ダイアログなしで録音できます。"
+                            : "The Meet is NOT being recorded. Try again, or add the “SHINRAI Meet recorder” extension to record without the share dialog."}
                     </span>
                     <button type="button" className={MEETINGS_BTN_PRIMARY} onClick={() => void startMeetRecording()}>
-                        ● {locale === "ja" ? "Meetの録音を開始" : "Record this Meet"}
+                        ● {locale === "ja" ? "もう一度" : "Try again"}
                     </button>
                 </div>
+            )}
+
+            {extensionNote && (
+                <p
+                    className={`rounded-lg border p-2.5 text-sm ${extensionNote.tone === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-300 bg-amber-50 text-amber-900"}`}
+                    role="status"
+                >
+                    {extensionNote.text}
+                </p>
             )}
 
             <div className="flex flex-wrap items-center gap-2">
@@ -554,19 +659,35 @@ export const MeetingAudio = forwardRef<
                         ● {messages.record}
                     </button>
                 )}
-                {!recording && (
+                {!recording && recordPlan === "extension" && (
+                    <button
+                        type="button"
+                        className={MEETINGS_BTN_GHOST}
+                        disabled={uploading || extensionBusy}
+                        title={
+                            locale === "ja"
+                                ? "Meet レコーダー拡張機能が Meet タブで録音します（相手の声とあなたの声）。共有ダイアログは表示されません。"
+                                : "The Meet recorder extension records in the Meet tab (the other participants and you). No share dialog."
+                        }
+                        onClick={() => void recordMeetWithExtension()}
+                    >
+                        ● {locale === "ja" ? "この Meet を録音" : "Record this Meet"}
+                    </button>
+                )}
+                {!recording && recordPlan === "screen_share" && extension?.installed === false && (
+                    // Only without the extension, and only on this explicit click: the browser's tab-share dialog.
                     <button
                         type="button"
                         className={MEETINGS_BTN_GHOST}
                         disabled={uploading}
                         title={
                             locale === "ja"
-                                ? "Meetのタブを選び「タブの音声も共有」にチェック。相手の声とあなたの声を一緒に録音します。"
-                                : "Pick the Meet tab and tick “Also share tab audio”. Records the other participants and your microphone together."
+                                ? "ブラウザの共有ダイアログで Meet のタブを選び「タブの音声も共有」にチェックします。拡張機能「SHINRAI Meet recorder」を追加するとダイアログなしで録音できます。"
+                                : "Opens the browser's share dialog: pick the Meet tab and tick “Also share tab audio”. Add the “SHINRAI Meet recorder” extension to record without it."
                         }
                         onClick={() => void startMeetRecording()}
                     >
-                        ● {locale === "ja" ? "Meetを録音（タブ音声＋マイク）" : "Record Meet (tab audio + mic)"}
+                        ● {locale === "ja" ? "Meetを録音（画面共有）" : "Record Meet (screen share)"}
                     </button>
                 )}
                 <button
@@ -742,6 +863,11 @@ export const MeetingAudio = forwardRef<
                             className={`rounded-lg border border-[var(--line)] p-2.5 ${MEETINGS_CARD_HOVER}`}
                         >
                             <summary className="cursor-pointer text-sm font-medium">{messages.transcript}</summary>
+                            {partialNote && (
+                                <p className="mt-1 text-[10px] text-[var(--color-muted)]" role="status">
+                                    {partialNote}
+                                </p>
+                            )}
                             <SyncedTranscriptPanel
                                 segments={segments}
                                 speakers={speakers}

@@ -27,6 +27,7 @@ const CORP_NAV = [
     { segment: "calendar", key: "calendar" as const },
     { segment: "meetings", key: "meetings" as const },
     { segment: "files", key: "files" as const },
+    { segment: "projects", key: "projects" as const },
     { segment: "brain", key: "brain" as const },
     { segment: "approvals", key: "approvals" as const },
 ];

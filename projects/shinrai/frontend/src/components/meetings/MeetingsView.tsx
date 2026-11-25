@@ -18,6 +18,11 @@ import { Markdown } from "@/components/trace/Markdown";
 import { MeetingAudio, type MeetingAudioHandle, type MeetingAudioPendingAction, type MeetingRecordingState } from "@/components/meetings/MeetingAudio";
 import { LiveCaptions } from "@/components/meetings/LiveCaptions";
 import { GoogleMeetImportCard } from "@/components/meetings/GoogleMeetImportCard";
+import { MeetRecorderCard } from "@/components/meetings/MeetRecorderCard";
+import { joinPlan } from "@/lib/recorderExtension";
+import { useRecorderExtension } from "@/lib/useRecorderExtension";
+import { activityName, recordedOnlyMeetings } from "@/components/meetings/meetingsHelpers";
+import { AddToProject } from "@/components/projects/AddToProject";
 import {
     MeetingsActivityFeed,
     MeetingsAiPipeline,
@@ -90,8 +95,9 @@ function filesForMeeting(files: FileRow[], eventId: string, kind: string): FileR
     return files.filter((f) => {
         if (f.kind !== kind) return false;
         try {
-            const m = JSON.parse(f.meta) as { meeting_id?: string };
-            return m.meeting_id === eventId;
+            const m = JSON.parse(f.meta) as { meeting_id?: string; superseded?: boolean };
+            // Google's own transcript of the same meeting replaced this one (kept on the server, not shown).
+            return m.meeting_id === eventId && m.superseded !== true;
         } catch {
             return false;
         }
@@ -118,6 +124,7 @@ export function MeetingsView({
     onSelect?: (ev: CalendarEventSummary | null) => void;
 }) {
     const { session, product, locale, messages } = useApp();
+    const recorder = useRecorderExtension();
     const audioRef = useRef<MeetingAudioHandle>(null);
     const [events, setEvents] = useState<CalendarEventSummary[]>([]);
     const [selected, setSelected] = useState<CalendarEventSummary | null>(null);
@@ -216,8 +223,12 @@ export function MeetingsView({
         };
     }, [refresh, refreshLocal]);
 
+    // A meeting the person chose (a click, "Start instant meeting", "Upload audio") stays chosen. The page used to jump from
+    // the instant meeting to today's first calendar event, so what was recorded "instantly" was filed under that event.
+    const userPickedRef = useRef(false);
+
     useEffect(() => {
-        if (loading) return;
+        if (loading || userPickedRef.current) return;
         const onAdhoc = selected?.event_id === ADHOC_MEETING_ID;
         if (events.length === 0) {
             if (!selected || onAdhoc) {
@@ -240,20 +251,28 @@ export function MeetingsView({
     }, [loading, events, selected, adhocEvent, onSelect]);
 
     const pickMeeting = (ev: CalendarEventSummary) => {
+        userPickedRef.current = true;
         setSelected(ev);
         onSelect?.(ev);
     };
 
     const openAdhoc = () => pickMeeting(adhocEvent);
 
-    const joinGoogleMeet = (url: string) => {
+    const joinGoogleMeet = (url: string, ev?: { event_id: string; title: string }) => {
         if (!isGoogleMeetUrl(url)) return;
+        // Opened in this click, before anything is awaited, so the browser does not block the new tab.
         window.open(url, "_blank", "noopener,noreferrer");
-        // Opening the room records nothing by itself. Try to start capturing in this same click; where the
-        // browser refuses (or the workspace is not on screen yet) the workspace shows a "Record this Meet" prompt.
-        if (audioRef.current) void audioRef.current.startMeetRecording();
-        else setPendingAudioAction("meet");
+        // Never the browser's screen-share dialog here. With the Meet-recorder extension the meeting is announced to it
+        // (pairing it first when needed) and it asks inside the Meet tab — only when Google is not transcribing. Without
+        // it nothing is recorded: the recorder card below says how to add it, and "Record Meet" stays an explicit choice.
+        const plan = joinPlan({ installed: recorder.installed, paired: recorder.paired, url });
+        if (ev && (plan === "announce" || plan === "pair_then_announce")) void recorder.prepareMeeting(url, ev.event_id, ev.title);
     };
+
+    const recordMeetWithExtension = useCallback(
+        () => recorder.recordMeet(captureMeeting.meet_url, captureMeeting.event_id, captureMeeting.title),
+        [recorder, captureMeeting.meet_url, captureMeeting.event_id, captureMeeting.title],
+    );
 
     const requestRecord = useCallback(
         (opts?: { instant?: boolean }) => {
@@ -288,9 +307,38 @@ export function MeetingsView({
             minute: "2-digit",
         });
 
-    const todayEvents = events.filter((e) => groupOf(e, now) === "today");
-    const upcomingEvents = events.filter((e) => groupOf(e, now) === "upcoming");
-    const pastEvents = events.filter((e) => groupOf(e, now) === "past");
+    // Calendar events, plus the meetings known only from their recordings or transcripts (a Meet recorded without a calendar
+    // event, or an event outside the ±14-day window): before, those could not be opened from this page at all.
+    const listedMeetings = useMemo(
+        () => [
+            ...events,
+            ...recordedOnlyMeetings(allFiles, new Set(events.map((e) => e.event_id)), {
+                locale: locale === "ja" ? "ja" : "en",
+                adhocId: ADHOC_MEETING_ID,
+            }),
+        ],
+        [events, allFiles, locale],
+    );
+    // `?meeting=<id>` (a project page, a link): open that meeting once it is listed. Read from the URL here rather than
+    // with useSearchParams, which would make every page rendering this view need its own Suspense boundary.
+    const deepLinked = useRef(false);
+    useEffect(() => {
+        if (deepLinked.current || typeof window === "undefined") return;
+        const want = new URLSearchParams(window.location.search).get("meeting");
+        if (!want) {
+            deepLinked.current = true;
+            return;
+        }
+        const hit = listedMeetings.find((e) => e.event_id === want);
+        if (hit) {
+            deepLinked.current = true;
+            pickMeeting(hit);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [listedMeetings]);
+    const todayEvents = listedMeetings.filter((e) => groupOf(e, now) === "today");
+    const upcomingEvents = listedMeetings.filter((e) => groupOf(e, now) === "upcoming");
+    const pastEvents = listedMeetings.filter((e) => groupOf(e, now) === "past");
 
     const tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
@@ -446,6 +494,8 @@ export function MeetingsView({
         const yest = new Date(now);
         yest.setDate(yest.getDate() - 1);
         const yestStr = yest.toDateString();
+        // Each line names its meeting as the list above does, not the file's internal name.
+        const titles = new Map(listedMeetings.map((e) => [e.event_id, e.title] as const));
 
         for (const p of pending) {
             todayItems.push({
@@ -462,8 +512,8 @@ export function MeetingsView({
                 id: `r-${f.file_id}`,
                 text:
                     locale === "ja"
-                        ? `録音をアップロード：${f.name}`
-                        : `Recording uploaded: ${f.name}`,
+                        ? `録音をアップロード：${activityName(f, titles)}`
+                        : `Recording uploaded: ${activityName(f, titles)}`,
             };
             if (created.toDateString() === todayStr) todayItems.push(item);
             else if (created.toDateString() === yestStr) yesterdayItems.push(item);
@@ -474,8 +524,8 @@ export function MeetingsView({
                 id: `m-${m.file_id}`,
                 text:
                     locale === "ja"
-                        ? `議事録を保存：${m.name}`
-                        : `Minutes saved: ${m.name}`,
+                        ? `議事録を保存：${activityName(m, titles)}`
+                        : `Minutes saved: ${activityName(m, titles)}`,
             };
             if (created.toDateString() === todayStr) todayItems.push(item);
             else if (created.toDateString() === yestStr) yesterdayItems.push(item);
@@ -485,7 +535,7 @@ export function MeetingsView({
             { label: locale === "ja" ? "今日" : "Today", items: todayItems.slice(0, 8) },
             { label: locale === "ja" ? "昨日" : "Yesterday", items: yesterdayItems.slice(0, 8) },
         ];
-    }, [pending, allFiles, minutes, locale, now]);
+    }, [pending, allFiles, minutes, locale, now, listedMeetings]);
 
     const selectedMinutesMd = useMemo(() => {
         if (!selected) return null;
@@ -527,14 +577,20 @@ export function MeetingsView({
                 const next = todayEvents[0] ?? upcomingEvents[0];
                 if (next) {
                     pickMeeting(next);
-                    if (next.meet_url) joinGoogleMeet(next.meet_url);
+                    if (next.meet_url) joinGoogleMeet(next.meet_url, next);
                 } else openAdhoc();
             },
         },
         {
             id: "calendar",
             label: locale === "ja" ? "カレンダーを連携" : "Import calendar",
-            hint: locale === "ja" ? "設定で Google カレンダーを接続" : "Connect Google Calendar in Settings",
+            hint: calendarConnected
+                ? locale === "ja"
+                    ? "Google カレンダー接続済み · 設定で管理"
+                    : "Google Calendar connected · manage in Settings"
+                : locale === "ja"
+                  ? "設定で Google カレンダーを接続"
+                  : "Connect Google Calendar in Settings",
             icon: <SiGooglecalendar className="h-5 w-5 text-[#4285F4]" aria-hidden />,
             onClick: () => {
                 window.location.href = `/${product}/settings`;
@@ -708,13 +764,16 @@ export function MeetingsView({
                                     ` · ${selected.attendees.join(", ")}`}
                             </p>
                         )}
+                        {selected && selected.event_id !== ADHOC_MEETING_ID && (
+                            <AddToProject kind="meeting" id={selected.event_id} title={selected.title} className="mt-2" />
+                        )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                         {selected?.meet_url ? (
                             <button
                                 type="button"
                                 className={MEETINGS_BTN_PRIMARY}
-                                onClick={() => joinGoogleMeet(selected.meet_url)}
+                                onClick={() => joinGoogleMeet(selected.meet_url, selected)}
                             >
                                 <Video className="mr-1.5 inline h-3.5 w-3.5" aria-hidden />
                                 {messages.joinGoogleMeet}
@@ -772,7 +831,9 @@ export function MeetingsView({
 
                 {/* Live captions for the meeting being captured. Audio goes up as
                     PCM chunks and captions come back on the existing SSE; the
-                    recorder above is unaffected and keeps producing the archive. */}
+                    recorder above is unaffected and keeps producing the archive.
+                    When captioning stops the captions become the meeting's
+                    transcript, so the files are read again then. */}
                 {session?.token && (
                     <LiveCaptions
                         meetingId={captureMeeting.event_id}
@@ -780,7 +841,7 @@ export function MeetingsView({
                         token={session.token}
                         product={product}
                         locale={locale === "ja" ? "ja" : "en"}
-                        onFinal={() => syncFromBackend()}
+                        onStopped={() => void refreshLocal()}
                     />
                 )}
 
@@ -788,6 +849,9 @@ export function MeetingsView({
                     ref={audioRef}
                     meetingId={captureMeeting.event_id}
                     meetingTitle={captureMeeting.title}
+                    meetUrl={captureMeeting.meet_url}
+                    extension={{ installed: recorder.installed, paired: recorder.paired }}
+                    onRecordMeetWithExtension={recordMeetWithExtension}
                     files={allFiles}
                     attendees={captureMeeting.attendees}
                     onChanged={syncFromBackend}
@@ -851,6 +915,7 @@ export function MeetingsView({
                 />
             </section>
 
+            <MeetRecorderCard {...recorder} />
             <GoogleMeetImportCard />
 
             <section className="mb-6 rounded-xl border border-slate-200/70 bg-white shadow-sm">

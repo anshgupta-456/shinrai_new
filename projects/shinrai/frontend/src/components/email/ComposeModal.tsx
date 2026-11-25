@@ -1,9 +1,12 @@
 "use client";
 
 /**
- * ComposeModal — structured compose that routes through the moat: the form
- * hands a precise instruction to the email dock agent, which MINTS an
- * email_send_new draft → ApprovalCard. Nothing sends without the human seal.
+ * ComposeModal — structured compose that routes through the moat: the form's
+ * fields go to Core (POST /agent/inbox/compose-intent), which mints the
+ * email_send_new / email_send_reply draft exactly as typed → ApprovalCard in the
+ * page's dock. No model reads them on the way: a forwarded body is an outsider's
+ * text, and it used to reach the email agent as the user's own instruction.
+ * Nothing sends without the human seal.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
  * A reply can start from an AI draft written from the thread AND the knowledge base (the Brain: files, mail and
@@ -13,9 +16,10 @@
  * the same mint → approve as a reply typed by hand.
  */
 import { Modal } from "@/components/ui/Modal";
-import { dockAsk } from "@/components/dock/AssistantDock";
+import { dockShowDraft } from "@/components/dock/AssistantDock";
+import type { ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { useApp } from "@/lib/app-context";
-import { requestReplyDraft, type ReplyDraft } from "@/lib/coreClient";
+import { postComposeIntent, requestReplyDraft, type ReplyDraft } from "@/lib/coreClient";
 import { draftPlaceholders, draftSourceHref, promisesStillIn } from "@/lib/replyDraftView";
 import { useEffect, useMemo, useState } from "react";
 
@@ -42,6 +46,37 @@ const VERIFICATION_TONE: Record<string, string> = {
     unsupported: "border-rose-200 bg-rose-50 text-rose-700",
 };
 
+/** Why Core would not prepare the draft (its reason code), in the UI language. Nothing was sent in any case. */
+function composeErrorText(code: string, locale: string): string {
+    const ja = locale === "ja";
+    if (code === "draft_too_large") {
+        return ja
+            ? "本文が長すぎるため、1 件の下書きにできません。短くしてからもう一度お試しください。"
+            : "This email is too long to prepare as one draft. Shorten it and try again.";
+    }
+    if (code === "invalid_to" || code === "invalid_cc") {
+        return ja
+            ? "宛先のメールアドレスを確認してください（複数の場合はカンマ区切り）。"
+            : "Check the recipient addresses (separate several with commas).";
+    }
+    if (code === "invalid_subject") {
+        return ja ? "件名を確認してください（改行は使えません）。" : "Check the subject (it cannot contain line breaks).";
+    }
+    return ja
+        ? "下書きを準備できませんでした。もう一度お試しください。送信は行われていません。"
+        : "Could not prepare the draft. Try again — nothing was sent.";
+}
+
+/**
+ * Why a draft cites none of the user's documents: written in the background to a sender the user has not written to,
+ * from the thread alone (BE replyDraft.ts grounded_on.brain "withheld"). Redrafting on request searches them.
+ */
+function withheldBrainText(locale: string): string {
+    return locale === "ja"
+        ? "このメールのみから下書きしました。やり取りのない送信者については資料を検索しません。資料を含めるには下書きを作り直してください。"
+        : "Drafted from this email alone: SHINRAI does not search your documents for a sender you have not written to. Ask for a new draft to include them.";
+}
+
 export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) {
     const { messages, session, product, locale } = useApp();
     const [to, setTo] = useState("");
@@ -50,11 +85,15 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
     const [draft, setDraft] = useState<ReplyDraft | null>(null);
     const [drafting, setDrafting] = useState(false);
     const [draftError, setDraftError] = useState(false);
+    const [sending, setSending] = useState(false);
+    const [sendError, setSendError] = useState<string | null>(null);
 
     useEffect(() => {
         if (!open) return;
         setDraftError(false);
         setDrafting(false);
+        setSending(false);
+        setSendError(null);
         if (seed) {
             setTo(seed.to ?? "");
             setSubject(seed.subject);
@@ -104,35 +143,33 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
         if (!subject.trim() && next.subject) setSubject(next.subject);
     };
 
-    const submit = (e: React.FormEvent) => {
+    const submit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (placeholders.length > 0) return;
+        if (placeholders.length > 0 || sending || !session) return;
         const toVal = to.trim();
         const subjectVal = subject.trim();
         const bodyVal = body.trim();
 
-        if (isReply && seed?.threadId) {
-            const prompt =
-                `Mint email_send_reply_draft exactly as written — do not rewrite, translate, or improve the body. ` +
-                `Thread ID: ${seed.threadId}. To: ${toVal}. Subject: "${subjectVal}". ` +
-                `Body (verbatim):\n${bodyVal || "(draft a courteous reply conveying the intent above)"}\n` +
-                `Mint the draft for my approval — do not claim it is sent until I approve.`;
-            dockAsk("email", prompt);
-        } else if (isForward) {
-            const prompt =
-                `Mint email_send_new_draft exactly as written — do not rewrite, translate, or improve the body. ` +
-                `To: ${toVal}. Subject: "${subjectVal}". ` +
-                `Body (verbatim):\n${bodyVal}\n` +
-                `Mint the draft for my approval — do not claim it is sent until I approve.`;
-            dockAsk("email", prompt);
-        } else {
-            const prompt =
-                `Send a new email using your email tool. To: ${toVal}. ` +
-                `Subject: "${subjectVal}". ` +
-                `Write the body in the recipient's language, conveying: ${bodyVal} ` +
-                `Mint the draft for my approval — do not claim it is sent until I approve.`;
-            dockAsk("email", prompt);
+        // The fields go to Core as typed and Core mints the draft: no model in the path. A forward is a new email
+        // whose body happens to be pre-filled.
+        setSending(true);
+        setSendError(null);
+        const result = await postComposeIntent(
+            { token: session.token, product, locale },
+            isReply && seed?.threadId
+                ? { mode: "reply", thread_id: seed.threadId, to: toVal, subject: subjectVal, body: bodyVal }
+                : { mode: "new", to: toVal, subject: subjectVal, body: bodyVal },
+        );
+        setSending(false);
+        if (!result.ok) {
+            setSendError(composeErrorText(result.error, locale));
+            return;
         }
+        // The same state a dock ask ended in: the page's dock opens on the draft's approval card, awaiting the seal.
+        dockShowDraft("email", {
+            ...result.draft,
+            action_kind: result.draft.action_kind as ApprovalDraftView["action_kind"],
+        });
 
         setTo("");
         setSubject("");
@@ -154,15 +191,12 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
                       : messages.composeTitle
             }
             subtitle={
-                isReply
-                    ? messages.composeReplyMoatNote
-                    : isForward
-                      ? messages.composeForwardMoatNote
-                      : messages.composeMoatNote
+                // A new email is sent as typed too (no model rewrites it), so it carries the verbatim note.
+                isReply ? messages.composeReplyMoatNote : messages.composeForwardMoatNote
             }
             onClose={onClose}
         >
-            <form className="space-y-4" onSubmit={submit}>
+            <form className="space-y-4" onSubmit={(e) => void submit(e)}>
                 <label className="block text-sm">
                     <span className="mb-1.5 block font-medium">{messages.composeTo}</span>
                     <input
@@ -211,9 +245,7 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
                         required
                         rows={isForward ? 10 : draft ? 12 : 5}
                         className="shinrai-field resize-y"
-                        placeholder={
-                            isForward ? undefined : isReply ? messages.composeReplyBodyHint : messages.composeBodyHint
-                        }
+                        placeholder={isReply ? messages.composeReplyBodyHint : undefined}
                         value={body}
                         onChange={(e) => setBody(e.target.value)}
                     />
@@ -233,6 +265,7 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
                         <p className="text-[11px] text-slate-500">{messages.composeAiDraftNote}</p>
                         {brain === "unavailable" && <p className="text-amber-700">{messages.composeBrainUnavailable}</p>}
                         {(brain === "no_match" || brain === "off") && <p>{messages.composeNoSources}</p>}
+                        {brain === "withheld" && <p>{withheldBrainText(locale)}</p>}
                         {draft.citations.length > 0 && (
                             <div>
                                 <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -304,16 +337,22 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
                     </div>
                 )}
 
+                {sendError && (
+                    <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        {sendError}
+                    </p>
+                )}
+
                 <div className="flex justify-end gap-2 pt-1">
                     <button type="button" className="shinrai-btn shinrai-btn-ghost" onClick={onClose}>
                         {messages.cancel}
                     </button>
-                    <button type="submit" className="shinrai-btn shinrai-btn-primary" disabled={placeholders.length > 0}>
-                        {isReply
-                            ? messages.composeReplyDraft
-                            : isForward
-                              ? messages.composeForwardDraft
-                              : messages.composeDraft}
+                    <button
+                        type="submit"
+                        className="shinrai-btn shinrai-btn-primary"
+                        disabled={placeholders.length > 0 || sending || !session}
+                    >
+                        {isReply ? messages.composeReplyDraft : messages.composeForwardDraft}
                     </button>
                 </div>
             </form>

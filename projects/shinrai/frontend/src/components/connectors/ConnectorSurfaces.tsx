@@ -78,6 +78,38 @@ export function briefingText(item: BriefingItem, locale: string): string {
 }
 
 /**
+ * What a click on a briefing line asks: fixed per kind, in the UI language. The line itself is not the user's ask and
+ * can carry an outsider's text (the next meeting's title is whatever its organiser wrote), so it is never sent as the
+ * user's words, nor put in a composer for them to send. The agent reads the same facts in its fenced briefing block
+ * (chats.ts), as data. Shared by every page with a clickable BriefingCard (Assistant, Home).
+ */
+const BRIEFING_ASK: Record<BriefingItem["kind"], { en: string; ja: string }> = {
+    meeting_today: { en: "Tell me more about my meetings today.", ja: "本日の会議について詳しく教えてください。" },
+    email_needs_reply: {
+        en: "Tell me more about the emails that need my reply.",
+        ja: "返信が必要なメールについて詳しく教えてください。",
+    },
+    email_waiting_on: {
+        en: "Tell me more about the conversations waiting on someone else.",
+        ja: "相手からの返信待ちのやり取りについて詳しく教えてください。",
+    },
+    pr_review_requested: {
+        en: "Tell me more about the pull requests waiting for my review.",
+        ja: "レビューを依頼されているプルリクエストについて詳しく教えてください。",
+    },
+    issue_assigned: {
+        en: "Tell me more about the issues assigned to me.",
+        ja: "自分に割り当てられたイシューについて詳しく教えてください。",
+    },
+};
+
+export function briefingAsk(item: BriefingItem, locale: string): string {
+    const ask: { en: string; ja: string } | undefined = BRIEFING_ASK[item.kind];
+    if (!ask) return locale === "ja" ? "本日のブリーフィングについて詳しく教えてください。" : "Tell me more about today's briefing.";
+    return locale === "ja" ? ask.ja : ask.en;
+}
+
+/**
  * A1 — Today's Briefing. Renders the BE's deterministic lines verbatim; the
  * only thing this component decides is layout.
  */
@@ -163,10 +195,13 @@ export function ConnectorRail({
     connectors,
     locale,
     title,
+    state,
 }: {
     connectors: ConnectorStatus[];
     locale: string;
     title: string;
+    /** While the status is being read, or when it could not be: never shown as "nothing connected". */
+    state?: "loading" | "failed";
 }) {
     return (
         <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
@@ -175,7 +210,15 @@ export function ConnectorRail({
                 {title}
             </div>
             <div className="space-y-2">
-                {connectors.length === 0 ? (
+                {state === "loading" && connectors.length === 0 ? (
+                    <p className="text-sm text-slate-400" role="status">
+                        {locale === "ja" ? "接続状況を確認しています…" : "Checking connections…"}
+                    </p>
+                ) : state === "failed" && connectors.length === 0 ? (
+                    <p className="text-sm text-rose-600" role="alert">
+                        {locale === "ja" ? "接続状況を確認できませんでした。" : "Could not check the connections right now."}
+                    </p>
+                ) : connectors.length === 0 ? (
                     <p className="text-sm text-slate-400">
                         {locale === "ja" ? "接続されたソースがありません。" : "No connected sources yet."}
                     </p>
@@ -189,11 +232,14 @@ export function ConnectorRail({
 
 function ConnectorRow({ c, locale, }: { c: ConnectorStatus; locale: string }) {
     const ja = locale === "ja";
+    // A stored account whose login Google no longer accepts is not "connected": nothing new is syncing.
     const stat = !c.connected
         ? ja ? "未接続" : "Not connected"
-        : c.sync.state === "error"
-          ? ja ? "同期エラー" : "Sync failed"
-          : c.account ?? (ja ? "接続済み" : "Connected");
+        : c.needs_reconnect
+          ? ja ? "再接続が必要" : "Reconnect needed"
+          : c.sync.state === "error"
+            ? ja ? "確認できません" : "Could not check"
+            : c.account ?? (ja ? "接続済み" : "Connected");
     const tone =
         c.sync.state === "error"
             ? "bg-amber-400"

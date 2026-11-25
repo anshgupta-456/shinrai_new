@@ -236,7 +236,8 @@ test("CORP_ONLY_SEGMENTS holds exactly the corporate-only surfaces", () => {
     assert.equal(CORP_ONLY_SEGMENTS.has("email"), false); // email is shared by Corporate + FACTORY
     assert.equal(CORP_ONLY_SEGMENTS.has("calendar"), true);
     assert.equal(CORP_ONLY_SEGMENTS.has("meetings"), true);
-    assert.equal(CORP_ONLY_SEGMENTS.size, 2);
+    assert.equal(CORP_ONLY_SEGMENTS.has("projects"), true); // Projects (docs/PROJECTS-PLAN.md) are Corporate only
+    assert.equal(CORP_ONLY_SEGMENTS.size, 3);
 });
 
 test("EDU_ONLY_SEGMENTS holds exactly the education-only surfaces", () => {

@@ -133,8 +133,19 @@ export function NavIconSketch({ className = "h-4 w-4" }: IconProps) {
     );
 }
 
+/** Projects: a folder holding several kinds of item. */
+export function NavIconProjects({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5z" strokeLinejoin="round" />
+            <path d="M7 12h4M7 15h7" strokeLinecap="round" />
+        </svg>
+    );
+}
+
 const NAV_ICONS = {
     home: NavIconHome,
+    projects: NavIconProjects,
     assistant: NavIconAssistant,
     email: NavIconEmail,
     calendar: NavIconCalendar,

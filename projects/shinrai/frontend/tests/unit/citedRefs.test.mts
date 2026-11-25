@@ -51,3 +51,28 @@ test("the parser is the one the inline chips use, and the BE verifier's", () => 
     const be = readFileSync(new URL("../../../BE/src/lib/citationLadder.ts", import.meta.url), "utf8");
     assert.ok(be.includes("const REF_MARKER_SRC = /\\[\\d+(?:\\s*,\\s*\\d+)*\\]/.source;"), "BE marker pattern changed");
 });
+
+// Live 2026-11-06: the Assistant answered "add Steve South to the Trader list…" correctly from the right e-mail but wrote no
+// [n]; the BE matched the answer to its passages (citation_verification, citationLadder.inferCitations) and stored them,
+// and the row filtered them away because it only knew markers. The row now shows what the answer is made of.
+const { citationsShown }: typeof import("../../src/lib/citations/citedRefs.ts") = await import("../../src/lib/citations/citedRefs.ts");
+
+test("an answer with no marker shows the sources the BE matched to it, never an unsupported one", () => {
+    const all = [1, 2, 3, 4].map((n) => cite(n));
+    const shown = citationsShown("Add Steve South to the Trader list.", all, { 1: "supported", 2: "unsupported", 3: "partial" });
+    assert.deepEqual(shown.map((c) => c.ref), [1, 3]);
+});
+
+test("an answer that writes markers shows those sources only", () => {
+    const all = [1, 2, 3].map((n) => cite(n));
+    assert.deepEqual(citationsShown("Pilot moves to Nagoya [2].", all, { 1: "supported", 2: "supported" }).map((c) => c.ref), [2]);
+});
+
+test("nothing cited and nothing matched: no sources", () => {
+    assert.deepEqual(citationsShown("Draft created and awaiting your approval.", [cite(1), cite(2)], {}), []);
+    assert.deepEqual(citationsShown("Draft created.", [cite(1)], undefined), []);
+});
+
+test("a marker naming no retrieved source shows nothing, and does not pull in the rest", () => {
+    assert.deepEqual(citationsShown("See [12].", [cite(1), cite(2)], { 12: "unsupported" }), []);
+});

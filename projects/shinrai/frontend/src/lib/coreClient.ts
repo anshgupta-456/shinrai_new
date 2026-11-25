@@ -179,6 +179,12 @@ export interface TurnRow {
     citations?: AnswerCitation[];
     /** The verdicts as computed at turn time (never recomputed on read). */
     verifications?: Array<{ ref: number; status: string; trust_score?: number }>;
+    /** What the runtime measured for this answer, stored with the turn (null when none).
+     *  Read it with `hydrateRunStats` (lib/runStats), which re-checks every field. */
+    run_stats?: unknown;
+    /** What the run did, step by step, stored with the turn (null when none).
+     *  Read it with `hydrateTrajectory` (lib/trajectoryView), which re-checks every field. */
+    trajectory?: unknown;
 }
 
 export async function getChatTurns(opts: ApiOptions, chatId: string): Promise<TurnRow[]> {
@@ -1508,6 +1514,15 @@ export interface BrainSearchResult {
     evidence_type: "chunk" | "table";
     bbox: [number, number, number, number] | null;
     score: number;
+    /** What the hit is (Core labels every hit): a mail thread, a mail attachment, a meeting transcript or a document. */
+    source_kind?: "email" | "email_attachment" | "meeting_transcript" | "document";
+}
+
+/** A Brain search the server did not answer; `status` 503 means the knowledge base is not reachable. */
+export class BrainSearchError extends Error {
+    constructor(readonly status: number) {
+        super(`brainSearch ${status}`);
+    }
 }
 
 export async function omnisearch(
@@ -1568,9 +1583,9 @@ export async function brainSearch(opts: ApiOptions, query: string): Promise<Brai
         headers: headers(opts),
         body: JSON.stringify({ query }),
     });
-    if (!res.ok) throw new Error(`brainSearch ${res.status}`);
-    const data = (await res.json()) as { results: BrainSearchResult[] };
-    return data.results;
+    if (!res.ok) throw new BrainSearchError(res.status);
+    const data = (await res.json()) as { results?: BrainSearchResult[] };
+    return data.results ?? [];
 }
 
 /** A durable semantic-memory fact (memory v2 / M-A) for the "what I remember" panel. */
@@ -1613,16 +1628,44 @@ export async function generateMeetingMinutes(
     title: string,
     locale: "ja" | "en",
     extras?: { template?: string; notes?: string },
-): Promise<{ minutes_md: string; meeting_id: string }> {
-    const q = new URLSearchParams({ title, locale });
-    if (extras?.template) q.set("template", extras.template);
-    if (extras?.notes) q.set("notes", extras.notes.slice(0, 4000));
+): Promise<{ minutes_md: string; meeting_id: string; draft_id: string | null; draft_error: string | null }> {
+    // In the body, not the URL: a page of notes overran the server's header limit (431).
+    const body: Record<string, string> = { title, locale };
+    if (extras?.template) body.template = extras.template;
+    if (extras?.notes) body.notes = extras.notes.slice(0, 4000);
     const res = await apiFetch(
-        `/agent/meetings/${encodeURIComponent(meetingId)}/minutes/generate?${q}`,
-        { method: "POST", headers: headers(opts) },
+        `/agent/meetings/${encodeURIComponent(meetingId)}/minutes/generate`,
+        { method: "POST", headers: headers(opts), body: JSON.stringify(body) },
     );
     if (!res.ok) throw new Error(`generateMeetingMinutes ${res.status}`);
-    return (await res.json()) as { minutes_md: string; meeting_id: string };
+    // `draft_id`: the approval draft the server minted for exactly these minutes (null when it could not, and then
+    // `draft_error` says why: "minutes_too_long", or "mint_failed").
+    const out = (await res.json()) as {
+        minutes_md: string;
+        meeting_id: string;
+        draft_id?: string | null;
+        draft_error?: string | null;
+    };
+    return {
+        minutes_md: out.minutes_md,
+        meeting_id: out.meeting_id,
+        draft_id: out.draft_id ?? null,
+        draft_error: out.draft_error ?? null,
+    };
+}
+
+/** A meeting's whole transcript (the files row only keeps the first segments, for a fast list). */
+export async function getMeetingTranscript(
+    opts: ApiOptions,
+    meetingId: string,
+): Promise<{ segments: { start: number; end: number; speaker: string; text: string }[] }> {
+    const res = await apiFetch(`/agent/meetings/${encodeURIComponent(meetingId)}/transcript`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`getMeetingTranscript ${res.status}`);
+    const out = (await res.json()) as { segments?: { start: number; end: number; speaker: string; text: string }[] };
+    return { segments: Array.isArray(out.segments) ? out.segments : [] };
 }
 
 export async function patchMeetingSpeakers(
@@ -1803,6 +1846,26 @@ export async function getGoogleOAuthStartUrl(opts: ApiOptions, returnTo?: string
     return data.url;
 }
 
+/**
+ * Finish a Google sign-in that came back from consent (`/{product}/oauth/google/complete?code=…`). The server lands it only
+ * when the person signed in here started it. Always resolves with where to go next: `ok` false carries the reason code.
+ */
+export async function completeGoogleOAuth(
+    opts: ApiOptions,
+    code: string,
+): Promise<{ ok: boolean; reason?: string; returnTo?: string }> {
+    const res = await apiFetch("/agent/oauth/google/complete", {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ code }),
+        cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string; return_to?: string };
+    return res.ok
+        ? { ok: true, returnTo: data.return_to }
+        : { ok: false, reason: data.error ?? `http_${res.status}`, returnTo: data.return_to };
+}
+
 export async function disconnectGoogle(opts: ApiOptions): Promise<void> {
     const res = await apiFetch("/agent/oauth/google", {
         method: "DELETE",
@@ -1855,9 +1918,12 @@ export async function connectImap(
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
-        throw new Error(
+        const err = new Error(
             (data.message as string) || (data.error as string) || `imapConnect ${res.status}`,
-        );
+        ) as Error & { reason?: string };
+        // Why the server could not be reached (auth_failed, tls_failed, …) — the panel words it in the UI language.
+        if (typeof data.reason === "string") err.reason = data.reason;
+        throw err;
     }
     return data as { connected: boolean; address: string; synced: number };
 }
@@ -1995,6 +2061,8 @@ export interface ConnectorStatus {
     account: string | null;
     permissions: string[];
     capabilities: string[];
+    /** The account is stored but its login no longer works (revoked or expired): only reconnecting fixes it. */
+    needs_reconnect?: boolean;
     sync: { state: SyncState; last_sync: string | null; detail?: string };
 }
 
@@ -2025,7 +2093,8 @@ export interface Briefing {
 /** A2 — connector health. Fail-soft: [] never breaks a page. */
 export async function listConnectors(opts: ApiOptions): Promise<ConnectorStatus[]> {
     const res = await apiFetch("/agent/connectors", { headers: headers(opts), cache: "no-store" });
-    if (!res.ok) return [];
+    // A refusal is not "nothing connected": the caller says the status could not be checked.
+    if (!res.ok) throw new Error(`listConnectors ${res.status}`);
     const data = (await res.json().catch(() => ({}))) as { connectors?: ConnectorStatus[] };
     return data.connectors ?? [];
 }
@@ -2456,7 +2525,8 @@ export interface ReplyDraft {
     /** Firm promises (send, ship, deliver…) no source states and no placeholder marks as open. Older drafts lack it. */
     unsupported_commitments?: string[];
     grounded_on: {
-        brain: "ok" | "no_match" | "unavailable" | "off";
+        /** "withheld": drafted from the thread alone, the Brain not searched (a sender the user has not written to). */
+        brain: "ok" | "no_match" | "unavailable" | "off" | "withheld";
         sources_retrieved: number;
         sources_cited: number;
         messages: number;
@@ -2734,8 +2804,20 @@ export async function listCalendarEvents(
     return Array.isArray(data.events) ? data.events.map(normalizeCalendarEvent) : [];
 }
 
+/**
+ * A recorder-only token for the Meet-recorder browser extension (BE routes/meetRecorder.ts). It can upload meeting audio and
+ * nothing else; the page hands it to the extension and never keeps it.
+ */
+export async function pairRecorder(opts: ApiOptions): Promise<{ token: string; email: string }> {
+    const res = await apiFetch(`/agent/recorder/pair`, { method: "POST", headers: headers(opts), cache: "no-store" });
+    if (!res.ok) throw new Error(`pairRecorder ${res.status}`);
+    const data = (await res.json()) as { token?: string; email?: string };
+    if (typeof data.token !== "string") throw new Error("pairRecorder: no token");
+    return { token: data.token, email: data.email ?? "" };
+}
+
 /** Google Meet transcript import (BE lib/google/meetTranscripts.ts). */
-export type GoogleMeetImportState = "ok" | "not_connected" | "needs_permission" | "api_disabled" | "unavailable" | "off";
+export type GoogleMeetImportState = "ok" | "not_connected" | "needs_permission" | "api_disabled" | "unavailable" | "personal_account" | "off";
 export interface GoogleMeetImportStatus {
     state: GoogleMeetImportState;
     checked_at: string | null;
@@ -3273,3 +3355,80 @@ export async function planUiStep(opts: ApiOptions, payload: UiPlanPayload): Prom
     if (!data.plan) throw new Error("ui/plan_empty");
     return data.plan;
 }
+
+/** The compose form's fields, exactly as typed. A forward is a `new` email whose body happens to be pre-filled. */
+export type ComposeIntentInput =
+    | { mode: "new"; to: string; cc?: string; subject: string; body: string }
+    | { mode: "reply"; thread_id: string; to: string; cc?: string; subject: string; body: string };
+
+/** The pending draft Core minted from the form — the same shape an agent's approval_draft frame carries. */
+export interface ComposedDraft {
+    draft_id: string;
+    action_kind: string;
+    title: string;
+    summary: string;
+    expires_at: string;
+    /** The SIGNED body (what the seal approves). The token never reaches the client. */
+    body?: Record<string, string>;
+}
+
+/**
+ * Mint an email draft straight from the compose form (BE POST /agent/inbox/compose-intent). No model reads the
+ * fields: a forwarded body is an outsider's text, not an instruction. Nothing is sent — the draft waits for the human
+ * seal on its approval card. `error` is the BE's reason code (invalid_to, draft_too_large, …) or "network".
+ */
+export async function postComposeIntent(
+    opts: ApiOptions,
+    input: ComposeIntentInput,
+): Promise<{ ok: true; draft: ComposedDraft } | { ok: false; error: string }> {
+    const res = await apiFetch("/agent/inbox/compose-intent", {
+        method: "POST",
+        headers: headers(opts),
+        cache: "no-store",
+        body: JSON.stringify(input),
+    }).catch(() => null);
+    if (!res) return { ok: false, error: "network" };
+    const data = (await res.json().catch(() => null)) as { draft?: ComposedDraft; error?: unknown } | null;
+    if (!res.ok || !data?.draft) {
+        return { ok: false, error: typeof data?.error === "string" ? data.error : `http_${res.status}` };
+    }
+    return { ok: true, draft: data.draft };
+}
+
+/**
+ * A dock turn: `postTurn` plus the page's context as its OWN field. The BE fences that context as untrusted data
+ * (an invite description or a mail subject on screen was written by someone else) instead of it reading as part of
+ * the user's ask.
+ */
+export async function postDockTurn(
+    opts: ApiOptions,
+    chatId: string,
+    message: string,
+    pageContext: string | null | undefined,
+    onEvent: (ev: Record<string, unknown>) => void,
+    documentId?: string | null,
+    /** A project page's dock: Core answers from that project's documents and files the chat in it. */
+    projectId?: string | null,
+): Promise<void> {
+    const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
+        method: "POST",
+        headers: headers(opts),
+        // The dock has no globe: its turns never reach the web.
+        body: JSON.stringify({
+            message,
+            web_enabled: false,
+            locale: opts.locale === "ja" ? "ja" : "en",
+            ...(pageContext ? { page_context: pageContext } : {}),
+            ...(documentId ? { document_id: documentId } : {}),
+            ...(projectId ? { project_id: projectId } : {}),
+        }),
+        signal: opts.signal,
+    });
+    if (!res.ok || !res.body) {
+        throw new Error(`turn ${res.status}`);
+    }
+    await consumeSse(res, onEvent);
+}
+
+/** The request helpers, for clients kept in their own modules (lib/projectsClient.ts). */
+export { apiFetch as coreApiFetch, headers as coreHeaders };

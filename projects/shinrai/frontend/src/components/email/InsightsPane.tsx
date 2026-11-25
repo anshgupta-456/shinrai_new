@@ -42,6 +42,7 @@ import {
     type SmartFollowUp,
 } from "@/lib/coreClient";
 import { Card, CardHead, ContextRow, Metric, tr, type Loc } from "@/components/email/primitives";
+import { formatLocalDateTime } from "@/lib/emailFormat";
 
 /**
  * The headline sentence. Assembled from counted facts — there is no generator
@@ -295,7 +296,7 @@ export function InsightsPane({
                                 key={e.event_id}
                                 icon={<SiGooglecalendar className="h-4 w-4 text-[#1a73e8]" />}
                                 title={e.title || "(untitled)"}
-                                meta={e.starts_at.slice(0, 16).replace("T", " ")}
+                                meta={formatLocalDateTime(e.starts_at, locale)}
                             />
                         ))}
                     </div>

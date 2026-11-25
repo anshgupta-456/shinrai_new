@@ -2,18 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useApp } from "@/lib/app-context";
+import { citationPreviewMode, type CitationPreviewMode } from "@/lib/citations/previewMode";
 import { getFileContent } from "@/lib/coreClient";
 import { stripEmailStamp } from "@/lib/emailCitation";
 import { DocView, type CitationQuote } from "./DocView";
 
 function isPdfBuffer(buf: ArrayBuffer): boolean {
     return buf.byteLength >= 4 && String.fromCharCode(...new Uint8Array(buf).slice(0, 4)) === "%PDF";
-}
-
-function isTextLike(blob: Blob, title?: string): boolean {
-    if (blob.type.startsWith("text/")) return true;
-    if (title && /\.(txt|md|csv|json|log)$/i.test(title)) return true;
-    return false;
 }
 
 export function formatCitationQuote(raw: string): string {
@@ -38,7 +33,7 @@ export function CitationDocumentPreview({
     className?: string;
 }) {
     const { session, product, messages } = useApp();
-    const [mode, setMode] = useState<"loading" | "pdf" | "text" | "unavailable">("loading");
+    const [mode, setMode] = useState<"loading" | CitationPreviewMode>("loading");
     const [textContent, setTextContent] = useState("");
 
     useEffect(() => {
@@ -53,18 +48,9 @@ export function CitationDocumentPreview({
 
         void getFileContent({ token: session.token, product }, documentId).then(async (blob) => {
             if (cancelled) return;
-            if (!blob) {
-                setMode("unavailable");
-                return;
-            }
-
-            const buf = await blob.arrayBuffer();
-            if (isPdfBuffer(buf) || blob.type === "application/pdf") {
-                setMode("pdf");
-                return;
-            }
-
-            if (isTextLike(blob, title)) {
+            const next = blob ? citationPreviewMode({ type: blob.type, pdfMagic: isPdfBuffer(await blob.arrayBuffer()) }, title) : "missing";
+            if (cancelled) return;
+            if (next === "text" && blob) {
                 try {
                     const text = formatCitationQuote(await blob.text());
                     if (!cancelled) {
@@ -76,8 +62,7 @@ export function CitationDocumentPreview({
                 }
                 return;
             }
-
-            setMode("unavailable");
+            setMode(next);
         });
 
         return () => {
@@ -114,7 +99,7 @@ export function CitationDocumentPreview({
 
     return (
         <p className="citation-doc-preview-unavailable text-xs text-[var(--color-muted)]">
-            {messages.pdfPreviewOnly}
+            {mode === "missing" ? messages.documentNotFound : messages.pdfPreviewOnly}
         </p>
     );
 }

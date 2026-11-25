@@ -2,7 +2,7 @@
 
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { useApp } from "@/lib/app-context";
-import { isDockPage } from "@/lib/dockLauncher";
+import { pageDockCount, shellDockShown, subscribePageDocks } from "@/lib/dockLauncher";
 import {
     buildSketchDockContext,
     getSketchCopilotContext,
@@ -10,7 +10,7 @@ import {
     type SketchCopilotContext,
 } from "@/lib/sketchCopilot";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 function pageFromPath(pathname: string): string {
     const segment = pathname.split("/").filter(Boolean)[1];
@@ -36,7 +36,11 @@ export function ShellAssistantDock() {
         [page, sketchCtx],
     );
 
-    if (!isDockPage(pathname) || page === "assistant" || page === "home") {
+    // Calendar, Meetings, Files and project pages mount their own dock (with the page's context); this one stays out
+    // of the way while any is mounted, or it covers it and questions go out without that context.
+    const pageDocks = useSyncExternalStore(subscribePageDocks, pageDockCount, () => 0);
+
+    if (!shellDockShown(pathname, pageDocks)) {
         return null;
     }
 
@@ -61,6 +65,6 @@ export function ShellAssistantDock() {
             : [{ label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt }];
 
     return (
-        <AssistantDock page={page} context={sketchContext} suggestions={suggestions} />
+        <AssistantDock shell page={page} context={sketchContext} suggestions={suggestions} />
     );
 }

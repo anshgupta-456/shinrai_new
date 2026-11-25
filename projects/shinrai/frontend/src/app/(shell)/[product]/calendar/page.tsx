@@ -5,6 +5,7 @@
  * Google is not connected; real Google Calendar events after Connect/import only.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
+import { GoogleReconnectBanner } from "@/components/google/GoogleReconnectBanner";
 import { useSearchParams, usePathname } from "next/navigation";
 import { ChevronLeft, ChevronRight, Plus, Sparkles, MapPin, Users, Video, Clock } from "lucide-react";
 import { SiGooglecalendar, SiGooglemeet } from "react-icons/si";
@@ -51,19 +52,6 @@ type GridEvent = {
     where?: string;
     ref?: CalendarEventSummary;
 };
-
-/** Visual preview only — replaced by real events once Google Calendar is connected. */
-const SAMPLE_EVENTS: GridEvent[] = [
-    { day: 0, start: 1, span: 1, title: "Standup", tone: "bg-sky-100/80 border-sky-200 text-sky-800" },
-    { day: 0, start: 3, span: 2, title: "Roadmap sync", tone: "bg-indigo-100/80 border-indigo-200 text-indigo-800", icon: <SiGooglemeet className="h-3 w-3 text-[#00897B]" /> },
-    { day: 1, start: 2, span: 1, title: "1:1 · Sana", tone: "bg-rose-100/80 border-rose-200 text-rose-800" },
-    { day: 1, start: 5, span: 2, title: "Vendor review", tone: "bg-amber-100/80 border-amber-200 text-amber-800", where: "Room 3-A" },
-    { day: 2, start: 1, span: 1, title: "Focus block", tone: "bg-emerald-100/80 border-emerald-200 text-emerald-800" },
-    { day: 2, start: 4, span: 2, title: "Design review", tone: "bg-indigo-100/80 border-indigo-200 text-indigo-800", icon: <SiGooglemeet className="h-3 w-3 text-[#00897B]" /> },
-    { day: 3, start: 2, span: 1, title: "Budget sign-off", tone: "bg-rose-100/80 border-rose-200 text-rose-800" },
-    { day: 3, start: 6, span: 1, title: "Coffee · Kenji", tone: "bg-amber-100/80 border-amber-200 text-amber-800" },
-    { day: 4, start: 1, span: 3, title: "Offsite planning", tone: "bg-sky-100/80 border-sky-200 text-sky-800" },
-];
 
 const TONES = [
     "bg-sky-100/80 border-sky-200 text-sky-800",
@@ -261,8 +249,8 @@ function CalendarPageInner() {
         [weekEvents, weekStart],
     );
 
-    const usingPreview = !connected;
-    const gridEvents = usingPreview ? SAMPLE_EVENTS : realGridEvents;
+    // Never invented events: until the calendar answers (and when it is not connected) the grid is simply empty.
+    const gridEvents = connected ? realGridEvents : [];
 
     const dayCols = useMemo(
         () => Array.from({ length: 7 }, (_, i) => formatter.formatDayColumn(addDays(weekStart, i))),
@@ -323,10 +311,20 @@ function CalendarPageInner() {
         <div className="relative h-full overflow-y-auto text-slate-800">
             <PageJapanBackdrop />
             <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+                {connected && <GoogleReconnectBanner apiOpts={apiOpts} locale={locale} className="mb-4" />}
                 <PageHeader
                     eyebrow="Calendar · 予定"
                     title={hero.primary}
-                    subtitle="A calmer week. Two focus blocks protected. One meeting suggested for a decline."
+                    // What this view holds, not a sample sentence about focus blocks and declines.
+                    subtitle={
+                        !connected
+                            ? locale === "ja" ? "Google カレンダーが接続されていません。" : "Google Calendar is not connected."
+                            : events.length === 0
+                              ? locale === "ja" ? "この期間に予定はありません。" : "Nothing scheduled in this view."
+                              : locale === "ja"
+                                ? `この期間の予定: ${events.length} 件`
+                                : `${events.length} event${events.length === 1 ? "" : "s"} in this view.`
+                    }
                     accent={
                         hero.secondary ? (
                             <div
@@ -633,13 +631,7 @@ function CalendarPageInner() {
                         </div>
 
                         <Panel title="Up next">
-                            {usingPreview ? (
-                                <>
-                                    <UpNext time="10:00" title="Roadmap sync" join />
-                                    <UpNext time="11:30" title="1:1 with Arjun" />
-                                    <UpNext time="14:00" title="Design review" join />
-                                </>
-                            ) : upNext.length === 0 ? (
+                            {upNext.length === 0 ? (
                                 <p className="px-2 py-1.5 text-sm text-slate-500">
                                     {messages.calendarUpNextEmpty}
                                 </p>
@@ -660,17 +652,17 @@ function CalendarPageInner() {
                             <Stat
                                 icon={<Clock className="h-3.5 w-3.5 text-slate-500" />}
                                 label="In meetings"
-                                value={usingPreview ? "14h 30m" : stats.inMeetings}
+                                value={connected ? stats.inMeetings : "—"}
                             />
                             <Stat
                                 icon={<Users className="h-3.5 w-3.5 text-slate-500" />}
                                 label="With people"
-                                value={usingPreview ? "22" : stats.withPeople}
+                                value={connected ? stats.withPeople : "—"}
                             />
                             <Stat
                                 icon={<Sparkles className="h-3.5 w-3.5 text-emerald-500" />}
                                 label="Focus protected"
-                                value={usingPreview ? "6h" : stats.focus}
+                                value={connected ? stats.focus : "—"}
                             />
                         </Panel>
                     </aside>
@@ -715,9 +707,12 @@ function CalendarPageInner() {
                 <EventModal open={eventModalOpen} onClose={() => setEventModalOpen(false)} />
                 <AssistantDock
                     page="calendar"
+                    // Title, time and id only. An invite's description and attendee list are written by whoever sent
+                    // it, and page context must not carry them in as if the user had typed them (the BE fences what
+                    // is left as untrusted data; the agent's calendar tool reads events fenced, too).
                     context={
                         selected
-                            ? `Selected event: "${selected.title}" (event_id: ${selected.event_id}), ${selected.starts_at} – ${selected.ends_at}, attendees: ${selected.attendees?.join(", ") || "none"}. ${selected.description || ""}`
+                            ? `Selected event: "${selected.title}" (event_id: ${selected.event_id}), ${selected.starts_at} – ${selected.ends_at}.`
                             : `Visible week starting ${weekStart.toISOString().slice(0, 10)}: ${
                                   weekEvents
                                       .map((ev) => `"${ev.title}" at ${ev.starts_at}`)

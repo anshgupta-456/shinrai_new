@@ -2,7 +2,7 @@
 
 import { CitationFlyIn } from "@/components/sources/CitationFlyIn";
 import { CitationSourceStrip } from "@/components/sources/CitationSourceStrip";
-import { citationsCitedIn } from "@/lib/citations/citedRefs";
+import { citationsShown } from "@/lib/citations/citedRefs";
 import type { AnswerCitation, ApprovalActionKind, CitationVerification, PlanStep } from "@core-events";
 import { ApprovalCard, type ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { HandoverBanner, PlanWindow } from "@/components/trace/PlanWindow";
@@ -11,6 +11,8 @@ import { MemoriesChip, ToolCallRows, TurnNotices } from "@/components/trace/Trac
 import { useApp } from "@/lib/app-context";
 import { personaLabel } from "@/lib/i18n";
 import { answerClarify } from "@/lib/coreClient";
+import { formatTokens, type RunStats } from "@/lib/runStats";
+import type { TrajectoryState } from "@core-trajectory";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export interface ToolRow {
@@ -45,6 +47,10 @@ export interface TraceTurn {
     notices?: string[];
     streaming?: boolean;
     error?: string;
+    /** What the runtime measured for this answer (tokens, context use), when it reports it. */
+    runStats?: RunStats;
+    /** What the run did, step by step: built from the live frames, or read back from the stored turn. */
+    trajectory?: TrajectoryState;
     /** P9·2: pending mid-run question from the agent (clarify tool). */
     clarify?: {
         run_id: string;
@@ -242,6 +248,16 @@ export function AgentThread({
                                 )}
                             </p>
                         )}
+                        {!safe.streaming && safe.runStats?.usage && (
+                            <p className="thought-duration run-tokens tabular">
+                                <TokensGlyph />
+                                {messages.runTokens
+                                    .replace("{in}", formatTokens(safe.runStats.usage.inputTokens))
+                                    .replace("{out}", formatTokens(safe.runStats.usage.outputTokens))}
+                                {(safe.runStats.context?.steps ?? 0) > 1 &&
+                                    ` · ${messages.runSteps.replace("{n}", String(safe.runStats.context?.steps))}`}
+                            </p>
+                        )}
                         {safe.error && (
                             <div className="turn-error" role="alert">
                                 <span className="turn-error__message">{safe.error}</span>
@@ -259,9 +275,9 @@ export function AgentThread({
                         )}
                     </div>
                     )}
-                    {safe.role === "assistant" && !safe.streaming && citationsCitedIn(safe.content, safe.citations).length > 0 && (
+                    {safe.role === "assistant" && !safe.streaming && citationsShown(safe.content, safe.citations, safe.verifications).length > 0 && (
                         <CitationSourceStrip
-                            citations={citationsCitedIn(safe.content, safe.citations)}
+                            citations={citationsShown(safe.content, safe.citations, safe.verifications)}
                             activeRef={activeRef}
                             verifications={safe.verifications}
                             trustScores={safe.trustScores}
@@ -344,6 +360,15 @@ function ClockGlyph() {
         >
             <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.75" />
             <path d="M12 7v5l3 2" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+/** Small stacked-bars mark for the answer's token line. */
+function TokensGlyph() {
+    return (
+        <svg className="thought-duration__icon" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <path d="M5 19V11M12 19V5M19 19v-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         </svg>
     );
 }

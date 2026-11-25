@@ -41,6 +41,105 @@ export function hasRemoteResources(html: string): boolean {
     );
 }
 
+/** Attributes that hold a URL (or a list of them): where a script URL can hide. */
+const URL_ATTRIBUTES = /\s(href|src|action|formaction|xlink:href|poster|background|data|srcset|ping|codebase|cite|manifest|usemap|longdesc)\s*=\s*("[^"]*"|'[^']*'|[^\s>]*)/gi;
+
+const NAMED_ENTITIES: Record<string, string> = { tab: "", newline: "", colon: ":", lpar: "(", rpar: ")", sol: "/", nbsp: " " };
+
+/** A URL attribute value as a browser would read it: entities decoded, then whitespace and control characters dropped. */
+function normalisedUrl(raw: string): string {
+    const unquoted = raw.replace(/^["']|["']$/g, "");
+    const decoded = unquoted
+        .replace(/&#x([0-9a-f]+);?/gi, (_, h: string) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff)))
+        .replace(/&#(\d+);?/g, (_, d: string) => String.fromCodePoint(Math.min(parseInt(d, 10), 0x10ffff)))
+        .replace(/&([a-z]+);?/gi, (m, n: string) => (n.toLowerCase() in NAMED_ENTITIES ? NAMED_ENTITIES[n.toLowerCase()]! : m));
+    // eslint-disable-next-line no-control-regex
+    return decoded.replace(/[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/g, "").toLowerCase();
+}
+
+const DANGEROUS_URL = /^(javascript|vbscript|livescript|mocha|data:text\/html|data:text\/xml|data:application|data:image\/svg|data:text\/javascript)/;
+
+/**
+ * Email HTML made safe to show. The iframe's sandbox (no scripts, no forms) and its Content-Security-Policy are what really protect
+ * the app; this removes the active content as well, so a weakness in either is not the only thing between a hostile email and the
+ * reader. Removed: scripts, frames, objects, embeds, forms, <meta> (a refresh tag could send the frame to a phishing page), <base>,
+ * <link>; every on…= handler; and any URL attribute that is, once a browser decodes it, a script or a document (javascript:,
+ * vbscript:, data:text/html …, however it is spelled with tabs, entities or capitals).
+ * Plain https links and images, tables and inline styles — what real mail is made of — are left alone.
+ */
+export function sanitizeEmailHtml(rawHtml: string): string {
+    let html = String(rawHtml ?? "");
+    // whole elements, with their content
+    html = html.replace(/<\s*(script|style\s+[^>]*type\s*=\s*["']?text\/javascript[^>]*|noscript|template)\b[^>]*>[\s\S]*?<\s*\/\s*(script|style|noscript|template)\s*>/gi, "");
+    // an element that is dangerous even without a closing tag. A tag runs to the first `>` NOT inside a quoted attribute value:
+    // with `[^>]*` a `>` in an earlier value (`<img alt="a>b" onerror=…>`) hid everything after it from the passes below.
+    html = html.replace(/<\s*\/?\s*(script|iframe|frame|frameset|object|embed|applet|form|meta|base|link|portal|dialog|noembed|noframes)\b(?:"[^"]*"|'[^']*'|[^"'>])*>/gi, "");
+    // every remaining tag: handlers and script URLs
+    html = html.replace(/<[a-z](?:"[^"]*"|'[^']*'|[^"'>])*>/gi, (tag) => {
+        // A handler may follow a quoted value with no space between (`src="x"onerror=…`): browsers read it as a new attribute.
+        let t = tag.replace(/([\s/"'])on[a-z0-9_:-]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]*)/gi, "$1 ");
+        t = t.replace(URL_ATTRIBUTES, (whole, name: string, value: string) => (DANGEROUS_URL.test(normalisedUrl(value)) ? ` ${name}="#"` : whole));
+        // a style attribute may carry behaviour (expression(), url(javascript:)) in old engines
+        t = t.replace(/\sstyle\s*=\s*("[^"]*"|'[^']*')/gi, (whole, value: string) => (/expression\s*\(|javascript\s*:|behavior\s*:|-moz-binding/i.test(value) ? "" : whole));
+        return t;
+    });
+    // In a browser, finish with the browser's own parser: text patterns cannot see a document the way a browser does (a comment,
+    // a <style> or a <textarea> can hide a quote or a `>` from them), so the elements and attributes the browser will actually
+    // build are checked as well. Tests and the server have no DOMParser and keep the text passes above.
+    return sanitizeWithDom(html) ?? html;
+}
+
+/** Elements removed outright in the DOM pass (their content too). */
+const DOM_REMOVE = "script,iframe,frame,frameset,object,embed,applet,form,meta,base,link,portal,dialog,noembed,noframes,noscript,template";
+/** Attributes whose value is a URL (or can become one through SVG animation). */
+const DOM_URL_ATTRIBUTES = new Set([
+    "href", "src", "action", "formaction", "xlink:href", "poster", "background", "data", "srcset", "ping", "codebase",
+    "cite", "manifest", "usemap", "longdesc", "to", "from", "values", "by",
+]);
+
+/** Strip what is active from a parsed document, in place. Returns how many things were removed or rewritten. */
+function stripActive(doc: Document): number {
+    let changed = 0;
+    for (const el of Array.from(doc.querySelectorAll(DOM_REMOVE))) {
+        el.remove();
+        changed += 1;
+    }
+    for (const el of Array.from(doc.querySelectorAll("*"))) {
+        for (const attr of Array.from(el.attributes)) {
+            const name = attr.name.toLowerCase();
+            if (name.startsWith("on") || name === "srcdoc") {
+                el.removeAttribute(attr.name);
+                changed += 1;
+            } else if (DOM_URL_ATTRIBUTES.has(name) && DANGEROUS_URL.test(normalisedUrl(attr.value))) {
+                el.setAttribute(attr.name, "#");
+                changed += 1;
+            } else if (name === "style" && /expression\s*\(|javascript\s*:|behavior\s*:|-moz-binding/i.test(attr.value)) {
+                el.removeAttribute(attr.name);
+                changed += 1;
+            }
+        }
+    }
+    return changed;
+}
+
+/**
+ * The DOM pass: parse into an inert document (nothing runs or loads), strip what is active, serialise. null without a DOMParser.
+ * The result is parsed once more, exactly as the reader frame will parse it, and must have nothing left to strip: a namespace
+ * trick (a <style> inside <math> or <svg>) can serialise into markup that parses into something different the second time.
+ * Such a mail is shown as plain text instead.
+ */
+function sanitizeWithDom(html: string): string | null {
+    if (typeof DOMParser === "undefined") return null;
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(html, "text/html");
+    stripActive(doc);
+    const out = doc.head.innerHTML + doc.body.innerHTML;
+    const again = parser.parseFromString(out, "text/html");
+    if (stripActive(again) === 0) return out;
+    const text = (again.body.textContent ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return `<pre style="white-space:pre-wrap;font-family:inherit">${text}</pre>`;
+}
+
 export function buildEmailSrcDoc(rawHtml: string, _isDark: boolean, allowRemote = false): string {
     const pageBg = "#ffffff";
     const reset =
@@ -50,11 +149,7 @@ export function buildEmailSrcDoc(rawHtml: string, _isDark: boolean, allowRemote 
     const responsive =
         "*,*::before,*::after{box-sizing:border-box;}img,video,iframe,svg{max-width:100%!important;height:auto!important;}table{max-width:100%!important;}td,th{max-width:100%!important;word-wrap:break-word;overflow-wrap:anywhere;}@media only screen and (max-width:620px){table,tbody,tr,td,div{width:100%!important;max-width:100%!important;min-width:0!important;}}";
     const skin = `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#1c1917;}a{color:#c45c3e;}`;
-    const stripped = rawHtml
-        .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
-        .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
-        .replace(/\sjavascript:/gi, " ")
-        .replace(/\bhttp:\/\//gi, "https://");
+    const stripped = sanitizeEmailHtml(rawHtml).replace(/\bhttp:\/\//gi, "https://");
     const csp = allowRemote ? EMAIL_CSP_REMOTE : EMAIL_CSP_LOCAL;
     return `<meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank" rel="noopener noreferrer"><style>${skin}${responsive}</style>${stripped}`;
 }

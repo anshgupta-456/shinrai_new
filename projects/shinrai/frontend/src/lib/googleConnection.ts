@@ -12,6 +12,11 @@ export interface GoogleConnectionState {
     missing_scopes?: string[];
 }
 
+/** A stored login Google no longer accepts: nothing new syncs until Google is connected again. */
+export function googleLoginExpired(s: GoogleConnectionState | null | undefined): boolean {
+    return !!s?.connected && s.login_expired === true;
+}
+
 /** Connected, but Google must be connected again: the login expired, or a newer permission was never granted. */
 export function googleNeedsReconnect(s: GoogleConnectionState | null | undefined): boolean {
     return !!s?.connected && (s.login_expired === true || (s.missing_scopes?.length ?? 0) > 0);
@@ -25,6 +30,18 @@ const OAUTH_FAILURE: Record<string, { en: string; ja: string }> = {
     invalid_state: {
         en: "The sign-in link expired (it lasts a few minutes). Press Connect Google again.",
         ja: "サインインの有効期限が切れました（数分間有効）。もう一度「Google を接続」を押してください。",
+    },
+    state_already_used: {
+        en: "This sign-in link was already used. Press Connect Google again.",
+        ja: "このサインインのリンクは使用済みです。もう一度「Google を接続」を押してください。",
+    },
+    link_expired: {
+        en: "The sign-in was not finished in time (it lasts a few minutes). Press Connect Google again.",
+        ja: "サインインが時間内に完了しませんでした（数分間有効）。もう一度「Google を接続」を押してください。",
+    },
+    link_not_yours: {
+        en: "This Google sign-in was started by a different account, so it was not connected here. If you want to connect Google, press Connect Google yourself.",
+        ja: "この Google サインインは別のアカウントが開始したものなので、ここには接続していません。Google を接続する場合は、ご自身で「Google を接続」を押してください。",
     },
     missing_code: {
         en: "Google came back without a sign-in code. Press Connect Google again.",

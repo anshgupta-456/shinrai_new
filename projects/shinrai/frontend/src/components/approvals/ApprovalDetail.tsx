@@ -935,8 +935,10 @@ function ExamPaper({
     );
 }
 
-/** Fields already carried by the card's title/summary — showing them again is noise. */
-const SUPPRESSED_KEYS = new Set(["submission_id", "exam_id", "meeting_id", "task_id"]);
+/** Fields already carried by the card's title/summary — showing them again is noise. So are a reply's threading
+ *  headers: opaque Message-IDs Core syntax-checks (one id, no space or line break each), which only say where the
+ *  reply sits in its thread — never who receives it or what it says. */
+const SUPPRESSED_KEYS = new Set(["submission_id", "exam_id", "meeting_id", "task_id", "in_reply_to", "references"]);
 
 function GenericBody({ body, locale }: { body: Record<string, string>; locale: Locale }) {
     const labelFor = (key: string): string => {

@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { EmailAiOverview } from "@/components/email/EmailAiOverview";
-import { dockAsk } from "@/components/dock/AssistantDock";
 import { useApp } from "@/lib/app-context";
+import { bareAddress, replySubject } from "@/lib/emailFormat";
 import type { InboxThreadDetail, InboxThreadOverview, InboxThreadSummary } from "@/lib/coreClient";
 import type { ComposeSeed } from "@/components/email/ComposeModal";
 import { WorkspaceShell } from "@/components/shell/WorkspaceShell";
@@ -26,6 +26,8 @@ export interface EmailShellProps {
     onRefresh: () => void;
     onCompose: () => void;
     onForward: (seed: ComposeSeed) => void;
+    /** Opens the compose form on a reply seed (the page's compose callback, as the email page's Reply does). */
+    onReply: (seed: ComposeSeed) => void;
     onArchiveThread: (threadId: string) => Promise<void>;
     onTrashThread: (threadId: string) => Promise<void>;
     onMarkThreadRead: (threadId: string) => Promise<void>;
@@ -49,6 +51,7 @@ export function EmailShell({
     onRefresh,
     onCompose,
     onForward,
+    onReply,
     onArchiveThread,
     onTrashThread,
     onMarkThreadRead,
@@ -134,12 +137,19 @@ export function EmailShell({
         }
     };
 
+    // The structured compose form, never a dock ask: the subject (and an IMAP thread id, imap-subj:<subject>) is the
+    // sender's text, and a prompt built from it reached the inbox agent as the user's own instruction. The form drafts
+    // through the fenced reply drafter and mints through compose-intent; nothing sends without the seal.
     const handleReply = () => {
         if (!thread) return;
-        const prompt =
-            `Draft a polite reply to the email thread "${thread.subject}" using your email reply tool. ` +
-            messages.dockDraftReplyPrompt;
-        dockAsk("email", prompt);
+        const last = thread.messages.at(-1);
+        onReply({
+            mode: "reply",
+            threadId: thread.thread_id,
+            to: last ? bareAddress(last.from) : "",
+            subject: replySubject(thread.subject),
+            body: "",
+        });
     };
 
     const handleForward = () => {

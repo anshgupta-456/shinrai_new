@@ -31,7 +31,7 @@ export function parseProductFromPath(pathname: string): Product | null {
     return m ? slugToProduct(m[1]) : null;
 }
 
-export const CORP_ONLY_SEGMENTS = new Set(["calendar", "meetings"]);
+export const CORP_ONLY_SEGMENTS = new Set(["calendar", "meetings", "projects"]);
 export const EDU_ONLY_SEGMENTS = new Set(["grading", "exams"]);
 export const FACTORY_ONLY_SEGMENTS = new Set(["cases", "drawings", "sketch", "quotes"]);
 
@@ -46,7 +46,7 @@ export function ownerProductForSegment(segment: string): Product | null {
     if (FACTORY_ONLY_SEGMENTS.has(segment)) return "factory";
     if (EDU_ONLY_SEGMENTS.has(segment)) return "education";
     // Email exists on both Corporate and Factory — not corp-exclusive for redirects.
-    if (segment === "calendar" || segment === "meetings") return "corporate";
+    if (segment === "calendar" || segment === "meetings" || segment === "projects") return "corporate";
     return null;
 }
 

@@ -12,7 +12,7 @@
  * are personal and live in localStorage — they are not work data and never pretend to be.
  */
 import { useApp } from "@/lib/app-context";
-import { BriefingCard, briefingText, useConnectorData } from "@/components/connectors/ConnectorSurfaces";
+import { BriefingCard, briefingAsk, useConnectorData } from "@/components/connectors/ConnectorSurfaces";
 import { ActionCenter } from "@/components/actions/ActionSurfaces";
 import {
     fetchInboxBriefing, listActions, listApprovals, listCalendarEvents, listChats, listFiles, listInboxThreads,
@@ -87,8 +87,11 @@ export default function HomeOverview() {
     const { session, product, locale } = useApp();
     const ja = locale === "ja";
     const t = (en: string, jp: string) => (ja ? jp : en);
-    const connectorOpts =
-        session && product !== "education" ? { token: session.token, product, locale } : null;
+    // Memoized: ActionCenter's fetch depends on this object, so a fresh one every render refetched in a loop.
+    const connectorOpts = useMemo(
+        () => (session && product !== "education" ? { token: session.token, product, locale } : null),
+        [session, product, locale],
+    );
     // A1 — the normalized briefing/connector abstraction (fail-soft).
     const {
         briefing,
@@ -343,7 +346,7 @@ export default function HomeOverview() {
                                     ? "本日、対応が必要な項目はありません。"
                                     : "Nothing needs you right now."
                             }
-                            onItemClick={(item) => goAssistant(briefingText(item, locale))}
+                            onItemClick={(item) => goAssistant(briefingAsk(item, locale))}
                         />
 
                         {/* A3 — the unified Action layer. The SAME component the

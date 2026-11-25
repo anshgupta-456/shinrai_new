@@ -689,7 +689,12 @@ export function FilesView({
                                     </span>
                                 </div>
                                 {chunks !== null && chunks > 0 && (
-                                    <span className="files-chunks-badge">{copy.indexedBadge(chunks)}</span>
+                                    <span
+                                        className="files-chunks-badge"
+                                        title={typeof metaOf(r).reason === "string" ? (metaOf(r).reason as string) : undefined}
+                                    >
+                                        {copy.indexedBadge(chunks)}
+                                    </span>
                                 )}
                                 {(() => {
                                     const chip = qualityChip(parseFileQuality(metaOf(r)), locale === "ja");

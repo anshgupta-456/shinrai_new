@@ -47,3 +47,21 @@ export function citationsCitedIn<C extends { ref: number }>(content: string, cit
     const cited = new Set(citedRefs(content));
     return citations.filter((c) => cited.has(c.ref));
 }
+
+/**
+ * The Sources row of an answer: the citations its text refers to; for an answer that names none, the passages the BE
+ * matched to its text (citationLadder.inferCitations → citation_verification "supported" / "partial"). Never everything
+ * retrieved, never a passage judged unsupported.
+ */
+export function citationsShown<C extends { ref: number }>(
+    content: string,
+    citations: readonly C[],
+    verifications: Readonly<Record<number, string>> | undefined,
+): C[] {
+    const cited = citationsCitedIn(content, citations);
+    if (cited.length > 0) return cited;
+    return citations.filter((c) => {
+        const v = verifications?.[c.ref];
+        return v === "supported" || v === "partial";
+    });
+}

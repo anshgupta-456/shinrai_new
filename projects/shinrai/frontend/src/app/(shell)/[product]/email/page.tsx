@@ -8,6 +8,7 @@
  * before a mailbox is connected. The moat (pending email approvals) is kept.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
+import { GoogleReconnectBanner } from "@/components/google/GoogleReconnectBanner";
 import { useSearchParams, usePathname, useParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useApp } from "@/lib/app-context";
@@ -22,6 +23,7 @@ import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import { slugToProduct } from "@/lib/product-routes";
 import { useGoogleMailConnect } from "@/components/mail/MailProviderConnectCard";
 import { fetchMailProviderStatus } from "@/lib/mailProviders";
+import { bareAddress, headerSender, listSender } from "@/lib/emailFormat";
 import {
     Inbox, Send, FileText, Trash2, Tag, Sparkles,
     Search, ChevronDown, ChevronLeft, ChevronRight,
@@ -222,8 +224,10 @@ function replySeed(
     return {
         mode: "reply",
         threadId,
-        // The bare address: the To field is type="email", and "Name <a@b>" fails its validation.
-        to: to.match(/<([^>]+)>/)?.[1]?.trim() ?? to.trim(),
+        // The address the mail is really from, read as Core reads it: the display name is the sender's to write, so
+        // `"<ceo@…>" <mallory@…>` prefills mallory, never the first <…>, and a From that names no single mailbox
+        // prefills nothing. Bare, because the To field is type="email" and "Name <a@b>" fails its validation.
+        to: bareAddress(to),
         subject: replySubject(subject),
         body,
     };
@@ -637,7 +641,8 @@ function EmailPageInner() {
     // Preview sample content only before a mail provider is connected.
     // Sample mail only for a mailbox that is KNOWN not to be connected: not while the first answer is still on its way (that flashed
     // demo data for as long as the server took), and not when the service could not be reached.
-    const usingPreview = !connected && !loading && !loadFailed;
+    // Off for good: invented mail (names, subjects, counts) is never shown. A mailbox that is not connected shows its connect prompt and an empty list.
+    const usingPreview = false as boolean;
 
 
     // Greeting resolves after mount: the server has no clock for the user's
@@ -762,7 +767,8 @@ function EmailPageInner() {
         : pageThreads.map((t) => ({
               id: t.thread_id,
               initials: initialsOf(t.from),
-              from: cleanName(t.from),
+              // a name written to look like an address is listed beside the address the mail is really from
+              from: listSender(t.from, cleanName(t.from)),
               subject: t.subject || "(no subject)",
               preview: t.snippet,
               time: shortTime(t.date, locale === "ja" ? "ja" : "en"),
@@ -781,11 +787,13 @@ function EmailPageInner() {
         if (!thread || !readerMsg) return null;
         const real = threads.find((t) => t.thread_id === thread.thread_id);
         const why = real?.smart?.reasons?.[real.smart.primary];
+        // The sender's real address beside the name (the LAST <…> once quoted names are out), never one the name holds.
+        const sender = headerSender(readerMsg.from, cleanName(readerMsg.from));
         return {
             threadId: thread.thread_id,
             subject: thread.subject || "(no subject)",
-            from: cleanName(readerMsg.from),
-            email: readerMsg.from.match(/<([^>]+)>/)?.[1] ?? "",
+            from: sender.name,
+            email: sender.email,
             initials: initialsOf(readerMsg.from),
             dateLabel: shortTime(readerMsg.date, locale === "ja" ? "ja" : "en"),
             ...(why ? { reason: why } : {}),
@@ -846,6 +854,7 @@ function EmailPageInner() {
         <div className="relative h-full overflow-y-auto text-slate-800">
             <PageJapanBackdrop />
         <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+            {connected && <GoogleReconnectBanner apiOpts={apiOpts} locale={locale} className="mb-4" />}
             <PageHeader
                 eyebrow={locale === "ja" ? "メール · 今日の全体像" : "Mail · メール · Day at a glance"}
                 title={usingPreview ? "Inbox, quieted." : greetingTitle}

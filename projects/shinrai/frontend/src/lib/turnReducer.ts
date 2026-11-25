@@ -8,11 +8,27 @@
 import type { TraceTurn, ToolRow } from "@/components/trace/AgentThread";
 import { parseApprovalDraft } from "@/components/trace/AgentThread";
 import type { AnswerCitation, CitationVerification, PlanStep } from "@core-events";
+import { parseRunStats } from "@/lib/runStats";
+import { newTrajectory, trajectoryReduce } from "@core-trajectory";
 
 export type AnyEvent = Record<string, unknown>;
 
 /** Apply one event to the streaming assistant turn (pure — returns a new turn). */
 export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
+    const next = reduceTurnFields(turn, ev);
+    // The same frame also extends the turn's trajectory. Core builds one from these frames with the same function
+    // and stores it with the answer, so the Trajectory view shows the same rows live and after a reload.
+    const before = turn.trajectory ?? newTrajectory();
+    const stamped = typeof ev.ts === "string" ? Date.parse(ev.ts) : Number.NaN;
+    // Every frame Core emits carries its time. One that does not is placed at the last known moment of the run,
+    // and skipped when the run has no moment yet (the reducer ignores a frame with no time).
+    const at = Number.isFinite(stamped) ? stamped : before.t.started > 0 ? before.t.started + before.t.ms : Number.NaN;
+    const trajectory = trajectoryReduce(before, ev, at);
+    return trajectory === before ? next : { ...next, trajectory };
+}
+
+/** Everything a frame changes in the turn other than its trajectory. */
+function reduceTurnFields(turn: TraceTurn, ev: AnyEvent): TraceTurn {
     const type = ev.type;
     switch (type) {
         case "text_delta":
@@ -153,8 +169,11 @@ export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
                 error: typeof ev.message === "string" ? ev.message : "run error",
                 streaming: false,
             };
-        case "run_finished":
-            return { ...turn, streaming: false };
+        case "run_finished": {
+            // The runtime's token usage and context reading ride the closing frame when it reports them.
+            const runStats = parseRunStats(ev);
+            return runStats ? { ...turn, streaming: false, runStats } : { ...turn, streaming: false };
+        }
         default:
             return turn;
     }

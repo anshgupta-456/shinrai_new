@@ -25,6 +25,7 @@ import {
     parseSenderName,
     senderInitial,
     formatInboxDate,
+    formatLocalDateTime,
 } from "../../src/lib/emailFormat.ts";
 
 // ---------------------------------------------------------------------------
@@ -464,4 +465,45 @@ test("formatInboxDate: deterministic across repeated calls (pinned now)", { skip
     const b = formatInboxDate("2026-06-15T09:00:00Z", "en");
     assert.equal(a, b);
     assert.equal(a, "Mon");
+});
+
+// ===========================================================================
+// formatLocalDateTime — a stored UTC instant shown in the user's own zone
+// (2026-11-22: the Email page's "Today's context" showed a 15:00 IST meeting as
+// "09:30", the UTC clock, because it cut the string instead of converting it.)
+// Each case names its zone, so these run under any TZ.
+// ===========================================================================
+
+test("formatLocalDateTime: converts a UTC instant to the given zone (EN)", () => {
+    assert.equal(formatLocalDateTime("2026-11-22T09:30:00.000Z", "en", "Asia/Kolkata"), "Nov 22, 3:00 PM");
+    assert.equal(formatLocalDateTime("2026-11-22T09:30:00.000Z", "en", "Asia/Tokyo"), "Nov 22, 6:30 PM");
+});
+
+test("formatLocalDateTime: Japanese uses a 24-hour clock", () => {
+    assert.equal(formatLocalDateTime("2026-11-22T09:30:00.000Z", "ja", "Asia/Kolkata"), "11月22日 15:00");
+});
+
+test("formatLocalDateTime: the date moves with the zone, not only the time", () => {
+    // 20:30Z is 02:00 the next day in India.
+    assert.equal(formatLocalDateTime("2026-11-18T20:30:00Z", "en", "Asia/Kolkata"), "Nov 19, 2:00 AM");
+});
+
+test("formatLocalDateTime: an instant with its own offset is the same instant", () => {
+    assert.equal(formatLocalDateTime("2026-11-22T15:00:00+05:30", "en", "Asia/Kolkata"), "Nov 22, 3:00 PM");
+    assert.equal(formatLocalDateTime("2026-11-22T15:00:00+05:30", "en", "UTC"), "Nov 22, 9:30 AM");
+});
+
+test("formatLocalDateTime: a bare date (all-day event) is shown unchanged, never shifted", () => {
+    // Through new Date() this would be UTC midnight, i.e. Nov 21 west of Greenwich.
+    assert.equal(formatLocalDateTime("2026-11-22", "en", "America/Los_Angeles"), "2026-11-22");
+});
+
+test("formatLocalDateTime: another year shows the year", () => {
+    // "now" is pinned to 2026-06-17 above.
+    assert.equal(formatLocalDateTime("2027-01-05T03:00:00Z", "en", "UTC"), "Jan 5, 2027, 3:00 AM");
+});
+
+test("formatLocalDateTime: empty and unreadable input fail soft", () => {
+    assert.equal(formatLocalDateTime("", "en"), "");
+    assert.equal(formatLocalDateTime("not a date", "en"), "not a date");
 });

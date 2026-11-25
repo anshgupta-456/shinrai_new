@@ -33,6 +33,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FileDocViewer } from "@/components/files/FileDocViewer";
+import { AddToProject } from "@/components/projects/AddToProject";
 
 const RENDERABLE = /\.(pdf|png|jpe?g|gif|webp|tiff?)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|tiff?)$/i;
@@ -415,6 +416,7 @@ export function FileViewer({
                             </button>
                         </nav>
                     )}
+                    {product === "corporate" && <AddToProject kind="file" id={row.file_id} title={row.name} />}
                     <button
                         type="button"
                         aria-label={messages.close}

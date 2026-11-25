@@ -28,30 +28,38 @@ export interface LiveCaptionsProps {
     token: string;
     product: string;
     locale?: "ja" | "en";
-    /** Called once a segment settles, so the parent can refresh the transcript. */
+    /** Called once a segment settles. */
     onFinal?: (caption: LiveCaption) => void;
+    /** Called after captioning stopped: the server has then kept the captions as the meeting's transcript. */
+    onStopped?: () => void;
 }
 
 const COPY = {
     en: {
         start: "Start captions",
         stop: "Stop captions",
+        stopping: "Saving the last words…",
         connecting: "Connecting…",
+        live: "Live",
         degraded: "Captioning temporarily unavailable — the meeting continues.",
         error: "Captions stopped. The meeting and recording are unaffected.",
         micDenied: "Microphone permission is required for live captions.",
         empty: "Captions will appear here as people speak.",
+        hint: "Captions use this computer's microphone. When you stop, they are saved as the meeting's transcript (a recording of the meeting replaces them).",
         size: "Caption size",
         speaker: "Speaker",
     },
     ja: {
         start: "字幕を開始",
         stop: "字幕を停止",
+        stopping: "最後の発言を保存しています…",
         connecting: "接続中…",
+        live: "ライブ",
         degraded: "字幕を一時的に利用できません。会議は続行しています。",
         error: "字幕を停止しました。会議と録音には影響ありません。",
         micDenied: "ライブ字幕にはマイクの許可が必要です。",
         empty: "発言があるとここに字幕が表示されます。",
+        hint: "字幕はこのパソコンのマイクを使います。停止すると会議の文字起こしとして保存されます（会議の録音があればそちらが優先されます）。",
         size: "文字サイズ",
         speaker: "話者",
     },
@@ -64,14 +72,18 @@ export function LiveCaptions({
     product,
     locale = "en",
     onFinal,
+    onStopped,
 }: LiveCaptionsProps) {
     const [captions, setCaptions] = useState<LiveCaption[]>([]);
     const [status, setStatus] = useState<CaptionStatus>("idle");
+    const [stopping, setStopping] = useState(false);
     const [note, setNote] = useState<string | null>(null);
     const [fontSize, setFontSize] = useState(18);
     const sessionRef = useRef<CaptionSession | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const seenFinals = useRef<Set<string>>(new Set());
+    const onStoppedRef = useRef(onStopped);
+    onStoppedRef.current = onStopped;
     const t = COPY[locale] ?? COPY.en;
 
     // Auto-scroll only the caption list, never the page.
@@ -90,16 +102,24 @@ export function LiveCaptions({
         }
     }, [captions, onFinal]);
 
-    // A live session must not outlive the component.
+    // A live session must not outlive the component, nor the meeting it captions: switching to another meeting ends it
+    // (its captions are kept as that meeting's transcript) instead of filing the next meeting's words under the last one.
     useEffect(
         () => () => {
-            void sessionRef.current?.stop();
+            const running = sessionRef.current;
+            sessionRef.current = null;
+            if (running) void running.stop().then(() => onStoppedRef.current?.());
+            setCaptions([]);
+            setStatus("idle");
+            setNote(null);
         },
-        [],
+        [meetingId],
     );
 
     const start = useCallback(async () => {
         setNote(null);
+        setCaptions([]);
+        seenFinals.current = new Set();
         try {
             sessionRef.current = await startCaptionSession({
                 apiBase,
@@ -128,9 +148,18 @@ export function LiveCaptions({
     }, [apiBase, token, product, meetingId, locale, t]);
 
     const stop = useCallback(async () => {
-        await sessionRef.current?.stop();
-        sessionRef.current = null;
-        setStatus("idle");
+        const running = sessionRef.current;
+        if (!running) return;
+        setStopping(true);
+        try {
+            // Waits for the server to transcribe the last words and keep the captions as the meeting's transcript.
+            await running.stop();
+        } finally {
+            if (sessionRef.current === running) sessionRef.current = null;
+            setStopping(false);
+            setStatus("idle");
+            onStoppedRef.current?.();
+        }
     }, []);
 
     const running = status !== "idle" && status !== "error";
@@ -144,22 +173,23 @@ export function LiveCaptions({
                 <button
                     type="button"
                     onClick={running ? stop : start}
+                    disabled={stopping}
                     aria-pressed={running}
-                    className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm font-medium hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                    className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm font-medium hover:bg-[var(--surface-2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-60"
                 >
-                    {running ? t.stop : t.start}
+                    {stopping ? t.stopping : running ? t.stop : t.start}
                 </button>
 
                 {status === "connecting" && (
                     <span className="text-sm text-[var(--muted)]">{t.connecting}</span>
                 )}
-                {status === "live" && (
+                {status === "live" && !stopping && (
                     <span className="flex items-center gap-1.5 text-sm text-[var(--muted)]">
                         <span
                             aria-hidden
                             className="inline-block h-2 w-2 rounded-full bg-emerald-500"
                         />
-                        live
+                        {t.live}
                     </span>
                 )}
 
@@ -196,7 +226,10 @@ export function LiveCaptions({
                 aria-atomic="false"
             >
                 {captions.length === 0 ? (
-                    <p className="text-sm text-[var(--muted)]">{t.empty}</p>
+                    <p className="text-sm text-[var(--muted)]">
+                        {t.empty}
+                        <span className="mt-1 block text-xs">{t.hint}</span>
+                    </p>
                 ) : (
                     <ul className="flex flex-col gap-2">
                         {captions.map((c) => (
@@ -208,13 +241,7 @@ export function LiveCaptions({
                                 <span className="mr-2 font-mono text-xs text-[var(--muted)]">
                                     {ts(c.start_time)}
                                 </span>
-                                <span className="mr-2 text-sm font-medium">
-                                    {c.speaker
-                                        ? locale === "ja"
-                                            ? `${c.speaker} が話しています`
-                                            : `${c.speaker} is saying`
-                                        : `${t.speaker}:`}
-                                </span>
+                                <span className="mr-2 text-sm font-medium">{`${c.speaker || t.speaker}:`}</span>
                                 <span>{c.text}</span>
                             </li>
                         ))}
