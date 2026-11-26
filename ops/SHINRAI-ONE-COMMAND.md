@@ -109,6 +109,10 @@ wrapper around the one command above. On every logon it:
 Everything is written to **`%USERPROFILE%\.shinrai\stack\boot.log`**. Read that first if the app looks wrong after
 a restart; the latest verification is in `verify-latest.log` beside it.
 
+**After a change to the page (frontend):** `bash ops/shinrai-fe-build-on-box.sh` builds it on the GPU box and swaps the
+result in (the laptop only serves it; the previous build is kept at `%USERPROFILE%\.shinrai\stack\next-previous`,
+`--restore` puts it back). Tests run there too: `bash ops/shinrai-box-tests.sh sync`, then `run '<command>'`.
+
 The task fires twice: at logon and again five minutes later. The second run is the retry for a first run that was
 killed before it could start (2026-11-25: with memory at its limit, PowerShell died at logon before writing a line and
 the stack stayed down for five hours). It is dropped while the first run is still going, and it ends at once when the

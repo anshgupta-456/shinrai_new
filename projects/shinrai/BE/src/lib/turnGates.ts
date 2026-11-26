@@ -60,7 +60,10 @@ export const GROUNDED_TASK_DIRECTIVE = [
         "Copy distinctive modifiers from the cited excerpt. Do not drop them.",
         "If the question names a region, year, person, or entity, answer from the excerpt that names that same thing, even when it is not [1].",
         "Do not open with a table or a shinrai-viz block.",
-    "If no excerpt answers the question, say so plainly. Do not invent.",
+    // 2026-11-26: asked about an interview no excerpt mentioned, the Assistant said so and then listed the excerpts it had been
+    // shown instead, each cited ("NIT BHOPAL PLACEMENT STATS 2026 [1]", "Instagram chat leak discussion [3]") — sources that
+    // answer nothing, shown as if they did. Measured before keeping it: see testdata/evals/corporate_rag_result.md.
+    "If no excerpt answers the question, say so plainly in one sentence. Do not list, summarise or cite excerpts that do not answer it. Do not invent.",
 ].join(" ");
 
 export function groundedTaskDirective(grounded: boolean): string | null {

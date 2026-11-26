@@ -483,6 +483,7 @@ if [[ "$RUNTIMES_LOCAL" != 1 ]]; then
   done
   { for p in CORPORATE EDUCATION FACTORY; do printf 'RT_KEY_%s=%q\n' "$p" "$(be_env_val "SHINRAI_AGENT_RUNTIME_KEY_$p")"; done
     printf 'RT_SERVICE_KEY=%q\n' "$(be_env_val SHINRAI_RUNTIME_SERVICE_KEY)"
+    printf 'RT_TIME_ZONE=%q\n' "$(be_env_val SHINRAI_DEFAULT_TZ)"   # empty -> the box's own zone, as for the gateway
     tr -d '\r' <"$ROOT/ops/shinrai-box-runtimes.sh"
   } | ssh -o BatchMode=yes -o ConnectTimeout=10 ${SHINRAI_SSH_OPTS:-} "${SHINRAI_MODEL_HOST:-$(cat "$HOME/.shinrai/model-host" 2>/dev/null)}" \
       'bash -s -- up' 2>&1 | sed 's/^/  /'

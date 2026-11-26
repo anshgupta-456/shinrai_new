@@ -509,6 +509,31 @@ test("a reboot brings Corporate back even with Docker down or a laptop that slep
     );
 });
 
+test("the page server is built on the box; the laptop only serves it", () => {
+    // User rule 2026-11-26: every processing task on the server. On the laptop the build took ~5 min and three tries.
+    const sh = read("ops/shinrai-fe-build-on-box.sh");
+    assert.match(sh, /shinrai-box-tests\.sh" run \\\n\s+'cd frontend && rm -rf \.next && node node_modules\/next\/dist\/bin\/next build/, "built in the box's copy");
+    assert.match(sh, /--exclude=\.\/cache --exclude=\.\/standalone/, "only the output comes back");
+    const ps = psCode(read("ops/shinrai-fe-swap.ps1"));
+    assert.match(ps, /\$Previous = Join-Path \$env:USERPROFILE "\.shinrai\\stack\\next-previous"/, "the previous build is kept outside the repo");
+    assert.match(ps, /putting the previous build back/, "a build that does not answer is replaced by the previous one");
+    assert.match(ps, /\$start = Join-Path \$Repo "ops\\shinrai-start\.ps1"/, "started through the one command...");
+    assert.match(ps, /-File `"\$start`" -Mode up -NoRemote"/, "...without touching the box");
+    assert.match(ps, /Invoke-CimMethod Win32_Process -MethodName Create/, "...detached from the calling session");
+    assert.match(ps, /function Move-WithRetry/, "moves are retried (a fresh folder can be held open)");
+});
+
+test("the Hermes runtimes are told the same zone as the gateway", () => {
+    // 2026-11-26: Hermes's read tools write local times (shinrai_read/tools/_time.py); the zone must be the one the
+    // gateway uses, or the two runtimes would tell the model different clocks.
+    const plane = read("ops/shinrai-laptop-plane-up.sh");
+    const hermes = plane.slice(plane.indexOf('if [[ "$RUNTIMES_LOCAL" != 1 ]]; then'), plane.indexOf('if [[ "$HARNESS_CORP" == 1 ]]; then'));
+    assert.match(hermes, /printf 'RT_TIME_ZONE=%q\\n' "\$\(be_env_val SHINRAI_DEFAULT_TZ\)"/, "the Hermes block passes Core's zone");
+    const box = read("ops/shinrai-box-runtimes.sh");
+    assert.match(box, /if \[\[ "\$\{RT_TIME_ZONE:-\}" =~ \^\[A-Za-z_\]\+/, "only a zone name is accepted");
+    assert.match(box, /SHINRAI_TIME_ZONE="\$tz" bash "\$AGENTS\/runtime\/run-api-server\.sh"/, "and it reaches the runtime");
+});
+
 test("a logon run killed before it starts is tried again, and a finished one is not repeated", () => {
     // 2026-11-25: the laptop booted at 10:02; the task started at 10:02:57 and its PowerShell was killed before the
     // engine started (0xC000013A, no log line). One trigger, no retry: the stack stayed down until 15:05.

@@ -19,7 +19,9 @@ export function dockContextBanner(context: string, page: string, messages: Messa
                         ? messages.exams
                       : page === "sketch"
                       ? messages.sketch
-                      : page;
+                      : page.startsWith("project-")
+                        ? messages.projects // never the internal key ("project-prj_…")
+                        : page;
 
     const line = context.split("\n")[0].trim();
     let detail = line;
@@ -74,6 +76,9 @@ export function dockContextBanner(context: string, page: string, messages: Messa
         ) ||
         pick(/^User is searching the knowledge base for: "(.+?)"/, (m) =>
             messages.dockContextBrainSearch.replace("{query}", m[1]),
+        ) ||
+        pick(/^Project page: (.+)\. (\d+) items\b/, (m) =>
+            messages.dockContextProject.replace("{name}", m[1]).replace("{n}", m[2]),
         )
     ) {
         /* matched */

@@ -68,6 +68,8 @@ import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
 import { inferCitations, repairCitationMarkers, verifyCitations } from "./citationLadder.ts";
+import { withDateCheck } from "./dateClaims.ts";
+import { userTimeZone } from "./relativeDates.ts";
 import { runtimeStateless } from "./runtimeStateless.ts";
 import { productContext } from "./productContext.ts";
 import type { AnswerCitation, CitationVerificationEvent, RunContext, RunUsage } from "../../../events/protocol.ts";
@@ -1087,6 +1089,9 @@ ${note}` : ""),
                             grounding && grounding.citations.length > 0
                                 ? verifyCitations(content, grounding.citations, {
                                       numbersByRef: grounding.numbersByRef,
+                                      // Each claim's words are looked for in its passage — not when a tool ran, whose results
+                                      // are numbered on their own (the same reason the repair above is skipped).
+                                      ...(toolSeq === 0 && grounding.textByRef ? { textByRef: grounding.textByRef } : {}),
                                   })
                                 : [];
                         // The model wrote no [n] marker although the turn was grounded: show the passages its answer is made of
@@ -1096,10 +1101,17 @@ ${note}` : ""),
                                 ? inferCitations(content, grounding.citations, grounding.textByRef)
                                 : explicit;
                         for (const v of verifications) emitter.emit(v);
+                        // A relative day the answer's own date contradicts ("today, Sunday 22 November" on the 25th) gets
+                        // one line under it (lib/dateClaims.ts). The canonical message is what the page shows and stores.
+                        const finalContent = withDateCheck(content, new Date(), userTimeZone(), grounding?.textByRef ? { textByRef: grounding.textByRef } : undefined);
+                        if (finalContent !== content) {
+                            // eslint-disable-next-line no-console
+                            console.log(`[date-check] run ${run_id}: a relative day contradicted its own date — note added`);
+                        }
                         emitter.emit({
                             type: "message",
                             role: "assistant",
-                            content,
+                            content: finalContent,
                             persona: persona.key,
                         });
                         // Terminate FIRST so a store-side preview failure can never
@@ -1111,7 +1123,7 @@ ${note}` : ""),
                         terminate({ type: "run_finished", run_id, ...stats });
                         try {
                             onAssistantFinal?.(
-                                content,
+                                finalContent,
                                 grounding && grounding.citations.length > 0
                                     ? { citations: grounding.citations, verifications }
                                     : undefined,

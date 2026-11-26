@@ -31,8 +31,11 @@ sync)
         --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' --exclude='*.sqlite' --exclude='__pycache__' \
         --exclude='.venv' --exclude='dist' --exclude='out' --exclude='release' --exclude='data' \
         ops SHINRAI-START.cmd $P/agents/runtime $P/package.json $P/package-lock.json $P/tsconfig.base.json $P/tsconfig.json \
-        $P/BE $P/frontend $P/shared $P/moat $P/events $P/desktop $P/brain $P/extension $P/agents/shinrai/personas \
+        $P/BE $P/frontend $P/shared $P/moat $P/events $P/desktop $P/brain $P/extension $P/agents/shinrai $P/agents/shinrai_read \
         | ssh -o BatchMode=yes "$BOX" "tar -xzf - -C $ROOT && find $ROOT -name '.env*' -not -name '.env.example' -not -path '*/node_modules/*' | head -3"
+    # Hermes and its Python environment already live on the box (the rollback runtime's own copy): tests that mint
+    # through it (moat-loop) use it read-only through a link. Removing the link on the next sync never touches it.
+    ssh -o BatchMode=yes "$BOX" "[ -d ~/temp_data/src/projects/shinrai/agents/hermes/.venv ] && ln -sfn ~/temp_data/src/projects/shinrai/agents/hermes $APP/agents/hermes; true"
     echo "synced"
     ;;
 run)

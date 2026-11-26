@@ -31,6 +31,22 @@ test("each item says when it happened, counted in the user's zone", () => {
     assert.doesNotMatch(user, /\(2026-11-2\d\)/, "no bare UTC day");
 });
 
+test("a date written inside an item says how far it is from today", () => {
+    // Live 2026-11-25: rewritten on the 25th, the note still said "Confirm attendance for the Korinno Technologies
+    // meeting" — whose date (16 November) was only in the mail's text, which the note-writer could not place.
+    const mail = {
+        kind: "email_thread", id: "t3", title: "Interview Invitation – KorInno", at: "2026-11-15T09:00:00Z", people: [], parent: null, brainDocIds: [],
+        text: "Your interview is scheduled on 16th November 2026 at 11:30 AM. Please also keep 1 December free.",
+    };
+    const { user, system } = summaryPrompt(project as never, [mail] as never, "en", NOW, "Asia/Kolkata");
+    assert.match(user, /16th November 2026 \[= 9 days ago\] at 11:30 AM/);
+    assert.match(user, /1 December \[= in 6 days\] free/, "a year-less date takes the year nearest the day the mail was written");
+    assert.match(system, /\[= 9 days ago\]/, "the note-writer is told what the marks mean");
+    // written on 1 Feb 2026, "20 December" is the December before it, not the coming one
+    const old = { ...mail, id: "t4", at: "2026-02-01T09:00:00Z", text: "Final report due 20 December." };
+    assert.match(summaryPrompt(project as never, [old] as never, "en", NOW, "Asia/Kolkata").user, /20 December \[= 340 days ago\]/);
+});
+
 test("a past event is never a next step, and an item's own 'today' is the day it was sent", () => {
     const { system } = prompt();
     assert.match(system, /already happened/);

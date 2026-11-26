@@ -109,6 +109,12 @@ import type {
 } from "../types/shinraiDb.d.ts";
 
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
+/**
+ * The form of the text the Brain holds for a mail thread (lib/google/emailBrainIndex.ts buildEmailIndexArgs). Raise it when
+ * that text changes for mail already indexed: every thread indexed in an older form is then indexed again by the catch-up,
+ * newest first, after the new mail.
+ */
+export const EMAIL_BRAIN_TEXT_FORMAT = 1;
 const OPERATOR_BOOTSTRAP_EMAIL_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL";
 /** The operator's display name: SHINRAI_OPERATOR_DISPLAY_NAME (trimmed, at most 80 characters), else "Operator". */
 function operatorDisplayName(): string {
@@ -607,6 +613,29 @@ function ensureSchema(db: Database.Database): void {
         db.exec(`ALTER TABLE inbox_messages ADD COLUMN headers TEXT NOT NULL DEFAULT ''`);
     } catch {
         /* column exists */
+    }
+    // Additive: the form of the text the Brain holds for each thread (EMAIL_BRAIN_TEXT_FORMAT). A thread indexed in an
+    // older form is pending again, so a change to how mail becomes Brain text also reaches the mail indexed before it:
+    // a thread was indexed again only when a new message arrived, and most never get one.
+    let brainTextFormatAdded = false;
+    try {
+        db.exec(`ALTER TABLE email_brain_index ADD COLUMN text_format INTEGER NOT NULL DEFAULT ${EMAIL_BRAIN_TEXT_FORMAT}`);
+        brainTextFormatAdded = true;
+    } catch {
+        /* column exists */
+    }
+    if (brainTextFormatAdded) {
+        // Once, when the column arrives. A "plain text" part that is really an HTML page (Reddit's digests, for one) went
+        // into the Brain tag for tag — `<!DOCTYPE html PUBLIC …` and a screen of blank lines over the words — until such
+        // text was read as HTML. Its threads hold format 0, so the catch-up indexes them again. Measured 2026-11-26 on the
+        // operator's mailbox: 1,509 of 6,897 threads, most indexed on 20 Oct.
+        db.exec(`
+            UPDATE email_brain_index SET text_format = 0
+            WHERE EXISTS (SELECT 1 FROM inbox_messages m
+                          WHERE m.tenant_id = email_brain_index.tenant_id AND m.product = email_brain_index.product
+                            AND m.thread_id = email_brain_index.thread_id
+                            AND ltrim(m.body_text, ' ' || char(9, 10, 13)) LIKE '<%')
+        `);
     }
 
     // Global identity layer (users + cross-ns memberships). Not inside any Handle.
@@ -1839,24 +1868,25 @@ class Handle implements ShinraiHandle {
                  LEFT JOIN email_brain_index s
                    ON s.tenant_id = t.tenant_id AND s.product = t.product AND s.thread_id = t.thread_id
                  WHERE t.tenant_id = ? AND t.product = ?
-                   AND (s.thread_id IS NULL OR s.indexed_through <> t.last_message_at)
+                   AND (s.thread_id IS NULL OR s.indexed_through <> t.last_message_at OR s.text_format < ?)
                    AND EXISTS (SELECT 1 FROM inbox_messages m
                                WHERE m.tenant_id = t.tenant_id AND m.product = t.product AND m.thread_id = t.thread_id)
                  ORDER BY t.last_message_at DESC
                  LIMIT ?`,
             )
-            .all(...this.ns, limit) as Array<{ thread_id: string; subject: string; last_message_at: string }>;
+            .all(...this.ns, EMAIL_BRAIN_TEXT_FORMAT, limit) as Array<{ thread_id: string; subject: string; last_message_at: string }>;
     }
 
     markThreadBrainIndexed(threadId: string, indexedThrough: string): void {
         this.db
             .prepare(
-                `INSERT INTO email_brain_index (tenant_id, product, thread_id, indexed_through, indexed_at)
-                 VALUES (?, ?, ?, ?, ?)
+                `INSERT INTO email_brain_index (tenant_id, product, thread_id, indexed_through, indexed_at, text_format)
+                 VALUES (?, ?, ?, ?, ?, ?)
                  ON CONFLICT (tenant_id, product, thread_id) DO UPDATE SET
-                     indexed_through = excluded.indexed_through, indexed_at = excluded.indexed_at`,
+                     indexed_through = excluded.indexed_through, indexed_at = excluded.indexed_at,
+                     text_format = excluded.text_format`,
             )
-            .run(...this.ns, threadId, indexedThrough, new Date().toISOString());
+            .run(...this.ns, threadId, indexedThrough, new Date().toISOString(), EMAIL_BRAIN_TEXT_FORMAT);
     }
 
     queueBrainForget(threadId: string, documentId: string, dueAt: string): void {

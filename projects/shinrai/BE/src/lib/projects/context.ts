@@ -10,6 +10,7 @@
 import type Database from "better-sqlite3";
 import { llmComplete } from "../llm.ts";
 import { describeSent, describeToday, userTimeZone } from "../relativeDates.ts";
+import { markDatesInText } from "../dateClaims.ts";
 import { readCatalog, type CatalogItem } from "./catalog.ts";
 import { DOC_IDS_PER_CALL } from "./brainMatch.ts";
 import { getProject, listItems, type ItemKind, type Ns, type Project } from "./store.ts";
@@ -119,6 +120,7 @@ export function summaryPrompt(
         "rather than guess. Markdown with exactly these headings: ## Where it stands, ## Recent activity, ## Open questions, " +
         "## Next steps. Under 220 words. Each item gives the day it happened and how long before today that was. " +
         "Words like \"today\" or \"tomorrow\" inside an item are relative to the day it was sent, not to the current date. " +
+        "A date written inside an item is followed by how far it is from today, for example [= 9 days ago] or [= in 3 days]. " +
         "Anything dated before today has already happened: report it as done or as awaiting an outcome, and it is never a " +
         "next step. Name dates as actual days (for example Sunday, 22 Nov).";
     const user = [
@@ -127,7 +129,7 @@ export function summaryPrompt(
         project.description ? `Description: ${project.description.slice(0, 400)}` : "",
         `This note is based on the ${used} most recent of the project's ${items.length} items.`,
         "<items>",
-        ...items.slice(0, SUMMARY_ITEMS).map((i) => `[${KIND[i.kind]}] ${i.title.slice(0, 150)} (${describeSent(i.at, now, zone) ?? i.at.slice(0, 10)})\n${i.text.slice(0, 600)}`),
+        ...items.slice(0, SUMMARY_ITEMS).map((i) => `[${KIND[i.kind]}] ${i.title.slice(0, 150)} (${describeSent(i.at, now, zone) ?? i.at.slice(0, 10)})\n${markDatesInText(i.text.slice(0, 600), now, zone, new Date(i.at))}`),
         "</items>",
     ]
         .filter((l) => l !== "")

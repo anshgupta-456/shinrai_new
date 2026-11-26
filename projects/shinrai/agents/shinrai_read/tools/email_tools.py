@@ -5,8 +5,11 @@ Every byte of email content the model sees through these tools is fenced
 UNTRUSTED + threat-prescanned by the read core. Drafting/sending stays
 mint-only (the moat) — these tools have no write surface at all.
 """
+from shinrai_read.tools import _time
 from shinrai_read.tools._read import ReadChannelError, core_read, fence
 from tools.registry import registry, tool_error, tool_result
+
+# Times go to the model in the user's zone with each mail's age (_time.py): Core's UTC value is never sent beside them.
 
 
 def _email_list(limit: int = 10, **_kw) -> str:
@@ -14,18 +17,20 @@ def _email_list(limit: int = 10, **_kw) -> str:
         data = core_read("inbox/threads", {"limit": max(1, min(int(limit or 10), 25))})
     except (ReadChannelError, ValueError) as e:
         return tool_error(str(e))
+    tz, at = _time.user_zone(), _time.now()
     threads = [
         {
             "thread_id": t["thread_id"],
             "subject": fence(t.get("subject", ""), cap=200),
             "snippet": fence(t.get("snippet", ""), cap=300),
-            "last_message_at": t.get("last_message_at", ""),
+            "last_message_at": _time.local_iso(t.get("last_message_at", ""), tz),
+            "last_message": _time.sent_day(t.get("last_message_at", ""), at, tz),
             "unread": t.get("unread", 0),
             "message_count": t.get("message_count", 0),
         }
         for t in data.get("threads", [])
     ]
-    return tool_result({"threads": threads, "count": len(threads)})
+    return tool_result({"threads": threads, "count": len(threads), "dates": _time.EMAIL_DATES})
 
 
 def _email_search(query: str, limit: int = 8, **_kw) -> str:
@@ -36,17 +41,19 @@ def _email_search(query: str, limit: int = 8, **_kw) -> str:
         data = core_read("inbox/search", {"q": q[:200], "limit": max(1, min(int(limit or 8), 25))})
     except (ReadChannelError, ValueError) as e:
         return tool_error(str(e))
+    tz, at = _time.user_zone(), _time.now()
     messages = [
         {
             "message_id": m["message_id"],
             "thread_id": m["thread_id"],
             "from": fence(m.get("from_addr", ""), cap=120),
-            "sent_at": m.get("sent_at", ""),
+            "sent_at": _time.local_iso(m.get("sent_at", ""), tz),
+            "sent": _time.sent_day(m.get("sent_at", ""), at, tz),
             "snippet": fence(m.get("snippet", "") or m.get("body_text", "")[:300], cap=300),
         }
         for m in data.get("messages", [])
     ]
-    return tool_result({"messages": messages, "count": len(messages)})
+    return tool_result({"messages": messages, "count": len(messages), "dates": _time.EMAIL_DATES})
 
 
 def _email_read(thread_id: str, **_kw) -> str:
@@ -58,12 +65,14 @@ def _email_read(thread_id: str, **_kw) -> str:
     except (ReadChannelError, ValueError) as e:
         return tool_error(str(e))
     thread = data.get("thread", {})
+    tz, at = _time.user_zone(), _time.now()
     messages = [
         {
             "message_id": m["message_id"],
             "from": fence(m.get("from_addr", ""), cap=120),
             "to": fence(m.get("to_addrs", ""), cap=300),
-            "sent_at": m.get("sent_at", ""),
+            "sent_at": _time.local_iso(m.get("sent_at", ""), tz),
+            "sent": _time.sent_day(m.get("sent_at", ""), at, tz),
             "body": fence(m.get("body_text", "")),
         }
         for m in data.get("messages", [])
@@ -73,6 +82,7 @@ def _email_read(thread_id: str, **_kw) -> str:
             "thread_id": thread.get("thread_id", tid),
             "subject": fence(thread.get("subject", ""), cap=200),
             "messages": messages,
+            "dates": _time.EMAIL_DATES,
         }
     )
 

@@ -29,7 +29,8 @@ import { currentProduct } from "../lib/product.ts";
 import { applyAutoDecision, coreProjectsDb } from "../lib/projects/store.ts";
 import { projectScopeInstruction, projectTurnContext, withProjectContext, type ProjectTurnContext } from "../lib/projects/context.ts";
 import { projectActions, projectFactFilter } from "../lib/projects/turnMemory.ts";
-import { RELATIVE_DATES_RULE } from "../lib/relativeDates.ts";
+import { RELATIVE_DATES_RULE, userTimeZone } from "../lib/relativeDates.ts";
+import { calendarMatchesBlock, calendarMatchWindow } from "../lib/calendarMatches.ts";
 import { mintReadScope } from "../lib/projects/readScope.ts";
 import { followUpRetrievalQuery } from "../lib/followUpQuery.ts";
 import { runtimeStateless } from "../lib/runtimeStateless.ts";
@@ -687,6 +688,21 @@ export function chatsRouter(): Router {
             actionCtx = null; // grounding is additive; never break the turn
         }
 
+        // The calendar events the message names, with their local times (lib/calendarMatches.ts). A turn is grounded in the
+        // Brain — files and mail, not the calendar — and the model opened the calendar only when told to: "When is my
+        // Arkadhi interview?" was answered "I cannot find any information" beside the event (2026-11-26). Corporate only; a
+        // project turn reads its own project and nothing else.
+        let calendarCtx: ReturnType<typeof calendarMatchesBlock> = null;
+        if (product === "corporate" && !turnProject) {
+            try {
+                const now = new Date();
+                const { from, to } = calendarMatchWindow(now);
+                calendarCtx = calendarMatchesBlock(h.listCalendarEvents(from, to), typedByUser(message), now, userTimeZone());
+            } catch {
+                calendarCtx = null; // additive; never break the turn
+            }
+        }
+
         // §5.1 rubric learning — the teacher's own past corrections (E-005,
         // recorded ns-gated in edu_rubric_adjustments) calibrate the grading
         // persona: "correct the weighting in session 1; session 2 starts
@@ -896,7 +912,7 @@ export function chatsRouter(): Router {
                     // RELATIVE_DATES_RULE: an old mail's "today" is the day it was sent (lib/relativeDates.ts). A project
                     // turn also carries its scope as an INSTRUCTION — said only in the fenced page context, the model read
                     // an empty project search as "not in your inbox" (2026-11-24).
-                    extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, rubricGuidance?.block, connectorCtx?.block, actionCtx?.block, visionRead?.block, turnProject ? projectScopeInstruction(turnProject.project.name) : null, RELATIVE_DATES_RULE, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
+                    extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, rubricGuidance?.block, connectorCtx?.block, actionCtx?.block, calendarCtx?.block, visionRead?.block, turnProject ? projectScopeInstruction(turnProject.project.name) : null, RELATIVE_DATES_RULE, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
                     // The IRONCLAD half of the gate: ride web_enabled into the run body
                     // so the runtime overlay refuses web tools fail-closed when off
                     // (the instruction gate above is probabilistic; this is the wall).

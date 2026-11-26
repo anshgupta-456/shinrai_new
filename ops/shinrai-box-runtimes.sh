@@ -88,7 +88,10 @@ for spec in $PRODUCTS; do
   # Detached from this ssh session's stdin/stdout, so the session can end; its own process group, so stop can find it.
   # TMPDIR in the RAM home too: a temporary file (a page image for vision) never touches the disk either.
   mkdir -p "$home/tmp" && chmod 700 "$home/tmp"
-  ( setsid nohup env PATH="$VENV/bin:$PATH" HERMES_HOME="$home" TMPDIR="$home/tmp" bash "$AGENTS/runtime/run-api-server.sh" "$home" \
+  # The zone the read tools write times in (shinrai_read/tools/_time.py): Core's SHINRAI_DEFAULT_TZ when the bring-up
+  # passes one (a zone name, nothing else), otherwise the tools use this machine's — the gateway's rule.
+  tz=""; if [[ "${RT_TIME_ZONE:-}" =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$ ]]; then tz="$RT_TIME_ZONE"; fi
+  ( setsid nohup env PATH="$VENV/bin:$PATH" HERMES_HOME="$home" TMPDIR="$home/tmp" SHINRAI_TIME_ZONE="$tz" bash "$AGENTS/runtime/run-api-server.sh" "$home" \
       </dev/null >"$RT_ROOT/$product.log" 2>&1 & echo $! >"$RT_ROOT/$product.pid" )
   for _ in $(seq 1 60); do up "$port" && break; sleep 1; done
   if up "$port"; then echo "  [ok] hermes-$product :$port (home in RAM: $home)"

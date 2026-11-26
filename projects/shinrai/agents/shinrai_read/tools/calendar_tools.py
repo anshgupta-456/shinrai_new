@@ -7,6 +7,7 @@ events, never invented by a model. Booking stays mint-only
 """
 from datetime import datetime, timedelta, timezone
 
+from shinrai_read.tools import _time
 from shinrai_read.tools._read import ReadChannelError, core_read, fence
 from tools.registry import registry, tool_error, tool_result
 
@@ -28,18 +29,21 @@ def _calendar_list(from_iso: str, to_iso: str, **_kw) -> str:
         data = core_read("calendar/events", {"from": from_iso, "to": to_iso})
     except ReadChannelError as e:
         return tool_error(str(e))
+    # Only the local form goes to the model: with the UTC value beside it, it could still pick that one (_time.py).
+    tz = _time.user_zone()
     events = [
         {
             "event_id": ev["event_id"],
             "title": fence(ev.get("title", ""), cap=200),
-            "starts_at": ev.get("starts_at", ""),
-            "ends_at": ev.get("ends_at", ""),
+            "weekday": _time.local_weekday(ev.get("starts_at", ""), tz),
+            "starts_at": _time.local_iso(ev.get("starts_at", ""), tz),
+            "ends_at": _time.local_iso(ev.get("ends_at", ""), tz),
             "location": fence(ev.get("location", ""), cap=200),
             "origin": ev.get("origin", ""),
         }
         for ev in data.get("events", [])
     ]
-    return tool_result({"events": events, "count": len(events)})
+    return tool_result({"events": events, "count": len(events), "times": _time.LOCAL_TIMES})
 
 
 def _calendar_propose(

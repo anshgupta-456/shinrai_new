@@ -155,6 +155,16 @@ the excerpt block opens with today's date, and each "today" / "tomorrow" / æœ¬æ—
 day it meant (`today [= Sunday, 22 Nov]`). Measured live: the model then always has the right date, but in 2 of 3 runs
 the Qwen3.5-9B still answered that a 22 November interview "is today" on 25 November. Correct inputs alone do not fix it.
 
+Hermes (the rollback runtime, and Education's and Factory's) follows the same rules since 2026-11-26
+(`agents/shinrai_read/tools/_time.py`): local ISO times with the weekday, each mail's `sent` age and the same note. Its
+zone is `SHINRAI_TIME_ZONE`, which the bring-up passes from Core's `SHINRAI_DEFAULT_TZ` exactly as it does for the
+gateway, otherwise the box's own zone, so both runtimes tell the model one clock.
+
+So Core checks the answer (`BE/src/lib/dateClaims.ts`, for every runtime): a "today" / "tomorrow" / "yesterday" that
+an explicit date in the answer contradicts, or an asserted "today" where a cited source's own "today" meant another
+day, gets one **Date check** line under the answer, carried in the final `message` frame and stored with the turn. The
+answer text is never changed, and quoted, negated or self-consistent uses are left alone.
+
 The gateway's test suite runs its gateway in `Asia/Tokyo` on purpose: the laptop and the server are both in India, and
 with the configured zone equal to the machine's own, a zone that was never passed to the tools would still pass.
 

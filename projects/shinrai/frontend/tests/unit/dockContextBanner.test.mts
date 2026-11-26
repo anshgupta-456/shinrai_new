@@ -714,3 +714,27 @@ test("files-selected: a single non-paren char name is extracted and trimmed", ()
     const out = dockContextBanner("Selected file: a(b)", "files", EN);
     assert.equal(out, "Files · a");
 });
+
+// --- a project page (2026-11-26: the header showed the internal key "project-prj_d0c9d4ae34ba10e4 · Project page: …") ---
+
+const PROJECT_CTX =
+    "Project page: Internship applications. 103 items (98 emails, 4 files, 0 meetings, 1 chats).\nProject: Internship applications";
+const EN_P = { ...EN, projects: "Projects", dockContextProject: "{name} · {n} items" } as typeof EN;
+const JA_P = { ...JA, projects: "プロジェクト", dockContextProject: "{name} · {n} 件" } as typeof JA;
+
+test("project page: the label is Projects and the detail is the project's name and item count, never its key", () => {
+    const out = dockContextBanner(PROJECT_CTX, "project-prj_d0c9d4ae34ba10e4", EN_P);
+    assert.equal(out, "Projects · Internship applications · 103 items");
+    assert.equal(dockContextBanner(PROJECT_CTX, "project-prj_d0c9d4ae34ba10e4", JA_P), "プロジェクト · Internship applications · 103 件");
+});
+
+test("project page: a name with a full stop in it is kept whole", () => {
+    const ctx = "Project page: Q4. Budget review. 12 items (10 emails, 2 files, 0 meetings, 0 chats).";
+    assert.equal(dockContextBanner(ctx, "project-prj_0000000000000001", EN_P), "Projects · Q4. Budget review · 12 items");
+});
+
+test("project page: context in another shape still never shows the internal key", () => {
+    const out = dockContextBanner("Something else", "project-prj_0000000000000001", EN_P);
+    assert.equal(out, "Projects · Something else");
+    assert.ok(!out.includes("prj_"));
+});

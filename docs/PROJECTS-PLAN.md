@@ -55,6 +55,10 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · wri
 > it was, and that a past event is never a next step (`summaryPrompt`, `tests/unit/projectSummaryDates.test.mts`) — live,
 > the 22 Nov interview moved to Recent activity, though a meeting dated only inside an email's text can still be offered;
 > dock history shows what was typed, not the page-context block Core adds for the model (`GET /chats/:id/turns`).
+> **2026-11-26:** every date written inside an item now reaches the note with its distance from today ("16th November
+> 2026 [= 9 days ago]"); live, "confirm attendance" for the past KorInno meeting is gone, though the model still hedges
+> "prepare for or follow up". The dock header names the project ("Projects · Internship applications · 103 items")
+> instead of its internal key.
 
 ## What it is
 

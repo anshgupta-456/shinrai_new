@@ -61,7 +61,119 @@ export type { CitationVerificationEvent };
 export type CitationFaithfulness = {
     /** ref → chunk ``meta.numbers``. Absent or empty → skip the numeric check. */
     numbersByRef?: Record<number, string[]>;
+    /**
+     * ref → the passage text the model was shown. Present → each marker's claim must be found in its passage by its words
+     * (claimSupport); absent → only the marker and the numbers are checked, as before. Leave it out when the answer's numbers
+     * may name a tool's results rather than the turn's sources.
+     */
+    textByRef?: Record<number, string>;
 };
+
+// ── does the passage hold the claim? ─────────────────────────────────────────────────────────────────────────────────────────────
+// A marker used to be "supported" when its number named a source of the turn and no figure beside it was missing from that source,
+// so every sentence without a figure passed at 100%. Live 2026-11-26: an answer that could not find what was asked listed the mail it
+// had been shown instead — "Instagram chat leak discussion [3]" beside a Telugu Reddit post — and the chip read "Supported 100%". The
+// claim's own words are now looked for in its passage: its distinctive words (5+ letters; a shared 5-letter start counts, so
+// "termination" finds "terminate") and, in Japanese, its pairs of adjacent characters that are not both hiragana. A claim with fewer
+// than two such words is not judged by words, nor is one written in another script than its passage (an English answer from a
+// Japanese document): those keep the marker and figure checks alone.
+
+/**
+ * Share of a claim's words a passage must hold for "supported", and for "partial"; below that the claim is "unsupported". Measured
+ * 2026-11-26 on stored eval answers (testdata/evals/corporate_rag_eval.mts): a correct answer's claims against the e-mail that holds
+ * them, and the same claims against the best-ranked OTHER document in that answer's sources (the closest wrong source). Dev set, 191
+ * citations / 172: right e-mail below 0.4 9.9%, below 0.2 2.1%; other document 89.5% and 66.9%. Held-out set, 114 / 94: 7.9% and
+ * 1.8%; 88.3% and 58.5%. Before, every one of them was "supported", 100%.
+ */
+export const SUPPORTED_SHARE = 0.4;
+export const PARTIAL_SHARE = 0.2;
+// Words that describe the source rather than state anything it says.
+const CLAIM_STOP = new Set(
+    "email emails e-mail e-mails message messages thread threads mention mentions mentioned states stated retrieved regarding".split(" "),
+);
+const CJK_CHAR = /[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]/;
+const CJK_RUN = /[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]+/g;
+const HIRAGANA_PAIR = /^[぀-ゟ]{2}$/;
+
+/** The share of `text`'s letters that are Japanese characters (0 when it has no letters). */
+function cjkShare(text: string): number {
+    let cjk = 0;
+    let latin = 0;
+    for (const ch of text) {
+        if (CJK_CHAR.test(ch)) cjk++;
+        else if ((ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z")) latin++;
+    }
+    return cjk + latin === 0 ? 0 : cjk / (cjk + latin);
+}
+
+/**
+ * The share of the claim's words found in the passage, or null when its words cannot judge it (see above). Its figures count as
+ * words too (a phone number, "$217.00"), years and page numbers excepted.
+ */
+export function claimSupport(claim: string, passage: string): number | null {
+    const figures = [...new Set(extractNumbers(claim.replace(URL_OR_EMAIL_RE, " ")))];
+    const words = [...distinctiveWords(claim)].filter((w) => !CLAIM_STOP.has(w));
+    const pairs = new Set<string>();
+    for (const m of claim.matchAll(CJK_RUN)) {
+        const run = m[0];
+        for (let i = 0; i + 1 < run.length; i++) {
+            const pair = run.slice(i, i + 2);
+            if (!HIRAGANA_PAIR.test(pair)) pairs.add(pair);
+        }
+    }
+    if (words.length + pairs.size < 2 || !passage.trim()) return null;
+    const passageCjk = cjkShare(passage);
+    if (pairs.size === 0 && passageCjk > 0.5) return null; // an English claim about a Japanese passage
+    if (words.length === 0 && passageCjk < 0.1) return null; // a Japanese claim about an English passage
+    const have = distinctiveWords(passage);
+    const starts = new Set([...have].map((w) => w.slice(0, 5)));
+    const passageFigures = new Set(extractNumbers(passage));
+    let found = 0;
+    for (const w of words) if (have.has(w) || starts.has(w.slice(0, 5))) found++;
+    for (const p of pairs) if (passage.includes(p)) found++;
+    for (const f of figures) if (passageFigures.has(f)) found++;
+    return found / (words.length + pairs.size + figures.length);
+}
+
+const LIST_ITEM_RE = /^\s*(?:[-*•]|\d{1,2}[.)])\s+/;
+
+/**
+ * For each ref, the claims its markers stand for — the source is judged by the one it holds best. A marker in a list item stands for
+ * that item alone. Otherwise for the sentence it ends and for everything written since the previous marker: the sentence before a
+ * marker is often only a pointer ("These details are found in the email forwarded by…") and the facts are above it, sometimes in the
+ * paragraph before. A marker that opens its line stands for the rest of the line ("[1] Revenue rose 12%").
+ */
+export function claimsByRef(answer: string): Map<number, string[]> {
+    const out = new Map<number, string[]>();
+    const hasText = (s: string) => s.replace(/[\s*_>"'“”•-]/g, "").length > 0;
+    let previousEnd = 0;
+    for (const m of answer.matchAll(REF_RE)) {
+        const refs = refsInMarker(m[0]);
+        if (refs.length === 0) continue;
+        const start = m.index ?? 0;
+        const end = start + m[0].length;
+        const lineStart = answer.lastIndexOf("\n", start - 1) + 1;
+        const line = answer.slice(lineStart, start);
+        const claims: string[] = [];
+        if (LIST_ITEM_RE.test(line)) {
+            claims.push(line.replace(LIST_ITEM_RE, "").replace(REF_RE, " ").trim());
+        } else {
+            const sentence = claimAround(answer, start, end).before.replace(REF_RE, " ").trim();
+            if (hasText(sentence)) claims.push(sentence);
+            const since = answer.slice(previousEnd, start).replace(REF_RE, " ").trim().slice(-1500);
+            if (hasText(since) && since !== sentence) claims.push(since);
+        }
+        if (!claims.some(hasText)) {
+            const rest = (answer.slice(end).split("\n")[0] ?? "").replace(REF_RE, " ").trim();
+            if (hasText(rest)) claims.push(rest);
+        }
+        previousEnd = end;
+        for (const r of refs) out.set(r, [...(out.get(r) ?? []), ...claims.filter(hasText)]);
+    }
+    return out;
+}
+
+const STATUS_RANK: Record<CitationVerification, number> = { supported: 2, partial: 1, unsupported: 0 };
 
 /**
  * verifyCitations — default-ON second pass (no LLM). Maps each [n] in the
@@ -78,6 +190,8 @@ export function verifyCitations(
     const byRef = new Map(citations.map((c) => [c.ref, c]));
     const refs = extractCitationRefs(answer);
     const numbersByRef = faithfulness?.numbersByRef;
+    const textByRef = faithfulness?.textByRef;
+    const claims = textByRef ? claimsByRef(answer) : null;
     const out: CitationVerificationEvent[] = [];
     for (const ref of refs) {
         const hit = byRef.get(ref);
@@ -90,12 +204,28 @@ export function verifyCitations(
             });
             continue;
         }
-        const status = numericStatus(answer, ref, numbersByRef?.[ref]);
+        let status = numericStatus(answer, ref, numbersByRef?.[ref]);
+        let trust = status === "supported" ? 1 : status === "partial" ? 0.5 : 0;
+        const passage = textByRef?.[ref];
+        if (claims && passage) {
+            // A source cited for several claims is judged by the claim it holds best.
+            let best: number | null = null;
+            for (const claim of claims.get(ref) ?? []) {
+                const share = claimSupport(claim, passage);
+                if (share !== null && (best === null || share > best)) best = share;
+            }
+            if (best !== null) {
+                const byWords: CitationVerification =
+                    best >= SUPPORTED_SHARE ? "supported" : best >= PARTIAL_SHARE ? "partial" : "unsupported";
+                if (STATUS_RANK[byWords] < STATUS_RANK[status]) status = byWords;
+                trust = Math.min(trust, Math.round(best * 100) / 100);
+            }
+        }
         out.push({
             type: "citation_verification",
             ref,
             status,
-            trust_score: status === "supported" ? 1 : status === "partial" ? 0.5 : 0,
+            trust_score: trust,
         });
     }
     return out;

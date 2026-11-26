@@ -70,43 +70,58 @@ const WORD_DAYS: Record<string, number> = {
     今日: 0, 本日: 0, 今夜: 0, 明日: 1, 昨日: -1,
 };
 
-/** "Sunday, 22 Nov" — the day `days` after the day `iso` falls on in `zone`. */
-function shortSentDay(iso: string, days: number, zone: string): string {
-    const key = dayKey(new Date(Date.parse(iso)), zone);
+/** "Sunday, 22 Nov" for a YYYY-MM-DD day. */
+function shortDay(key: string): string {
     const parts = Object.fromEntries(
         new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "short" })
-            .formatToParts(new Date(Date.parse(`${key}T12:00:00Z`) + days * 86_400_000))
+            .formatToParts(new Date(`${key}T12:00:00Z`))
             .map((p) => [p.type, p.value]),
     );
     return `${parts.weekday}, ${parts.day} ${parts.month}`;
 }
 
+/** A relative day in a message, where it is, and the day it meant (YYYY-MM-DD, the user's zone). */
+export type RelativeDayMention = { at: number; word: string; meant: number; day: string };
+
 /**
- * Each "today", "tomorrow", 本日 … followed by the day it meant, counted from its own message's Date line (the nearest
- * one above it; the subject and anything above the first Date line count from the first). Three live runs on
- * 2026-11-25 still called a three-day-old "your interview today" today with the day stated on the Date line; the day
- * now sits next to the word. A quoted line ("> …") belongs to an older message and is left as written.
+ * Each "today", "tomorrow", 本日 … in an email excerpt with the day it meant, counted from its own message's Date line
+ * (the nearest one above it; the subject and anything above the first Date line count from the first). A quoted line
+ * ("> …") belongs to an older message and is skipped. No Date line: nothing to count from, nothing returned. Used to
+ * write the day beside the word (below) and to check an answer against what its cited mail meant (dateClaims.ts).
  */
-function annotateRelativeDays(text: string, zone: string): string {
+export function relativeDayMentions(text: string, zone: string): RelativeDayMention[] {
     const dates = [...text.matchAll(EMAIL_DATE_LINE)].map((m) => ({ at: m.index ?? 0, iso: m[1]! }));
-    if (dates.length === 0) return text;
-    let out = "";
+    if (dates.length === 0) return [];
+    const out: RelativeDayMention[] = [];
     let pos = 0;
     for (const line of text.split(/(?<=\n)/)) {
         const start = pos;
         pos += line.length;
-        if (/^\s*>/.test(line)) {
-            out += line;
-            continue;
-        }
-        out += line.replace(RELATIVE_DAY_WORD, (word: string, offset: number) => {
+        if (/^\s*>/.test(line)) continue;
+        for (const m of line.matchAll(RELATIVE_DAY_WORD)) {
+            const at = start + (m.index ?? 0);
+            const meant = WORD_DAYS[m[0].toLowerCase().replace(/\s+/g, " ")] ?? WORD_DAYS[m[0]];
+            if (meant === undefined) continue;
             let owner = dates[0]!;
-            for (const d of dates) if (d.at < start + offset) owner = d;
-            const days = WORD_DAYS[word.toLowerCase().replace(/\s+/g, " ")] ?? WORD_DAYS[word];
-            if (days === undefined) return word;
-            const day = shortSentDay(owner.iso, days, zone);
-            return /^[\x00-\x7f]+$/.test(word) ? `${word} [= ${day}]` : `${word}[= ${day}]`;
-        });
+            for (const d of dates) if (d.at < at) owner = d;
+            const sent = dayKey(new Date(Date.parse(owner.iso)), zone);
+            const day = new Date(Date.parse(`${sent}T12:00:00Z`) + meant * 86_400_000).toISOString().slice(0, 10);
+            out.push({ at, word: m[0], meant, day });
+        }
+    }
+    return out;
+}
+
+/**
+ * Each "today", "tomorrow", 本日 … followed by the day it meant. Three live runs on 2026-11-25 still called a
+ * three-day-old "your interview today" today with the day stated on the Date line; the day now sits next to the word.
+ */
+function annotateRelativeDays(text: string, zone: string): string {
+    let out = text;
+    for (const m of relativeDayMentions(text, zone).reverse()) {
+        const end = m.at + m.word.length;
+        const tag = /^[\x00-\x7f]+$/.test(m.word) ? ` [= ${shortDay(m.day)}]` : `[= ${shortDay(m.day)}]`;
+        out = out.slice(0, end) + tag + out.slice(end);
     }
     return out;
 }
