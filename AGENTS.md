@@ -193,6 +193,54 @@
 > passing drawing and differ only on the two known gaps, where .53 is nearer the stated counts; .53 is ~2× faster
 > (KS-452 162 s vs 337 s). RULE: when a model's answer improves and the part gets worse, look downstream — a rule
 > tuned on one model's habits is a rule about that model.
+> **SAME DAY, LATER — "FIX THESE ERRORS": HT, KS-452's PLATES, AND WHAT THE HAND SKETCH STILL NEEDS.**
+> (1) 4586-HT, two plates `6ᵗ-1` / `4ᵗ-1`: each child read its own note (44 → 6, 25 → 4) but the joined part shipped
+> 6 / 6 — the note was written as a bare `thickness`, the join prefixed it to `p1b_thickness` (names no part), and
+> `resolve` gave every plate the larger. `page_catalog._own_thickness`: a page's bare `thickness`/`t` becomes
+> `<its one flat part>.t` before the join (rect/circle only; a formed part's extrude is its length). The model read
+> HT's `4-5φ` spacings 90 and 56, parked them on `plate.d1`/`plate.d2` and placed the holes 60 × 30 apart
+> ("estimated"): `hole_normalize.reconcile_grid_pitches` centres one model-placed 2 × 2 grid at exactly two values
+> parked on the plate under non-geometry names, only when one axis assignment fits (or, both fitting, the one keeping
+> the model's own wider/narrower order). A group named as a pattern (`h2` for `h2_1..h2_4`) is no longer an undeclared
+> hole to locate (`ir_self_consistency.names_a_group`: it was placed as a 5th Ø5 in the bore). The note re-read prompt
+> now names material notes with a raised t (`SUS304 (2B) 6t-1`): 6 / 4 on HT twice, still 9 / 9 on 3d_3_2 / 3d_4_1.
+> HT's expectation corrected: the second plate is 170 × 125 (the sheet's 7, drawn 1.4:1; the note says so too).
+> (2) KS-452 page 1, two plates dimensioned ONLY by chains: the model read 290 × 145 (no total of anything printed)
+> with no holes, and 308 × 308 with one Ø25 "hole" (a chain's 25). NEW `vision/plate_face.py`, the plate version of
+> the bar's face view: PIXELS find the outline (two horizontal + two vertical drawn lines; a hand-ruled side is kept
+> as short straight runs — asked for runs as long as the side, KS-452's 308 plate had no outline) and the hole marks
+> inside it (straight lines removed, NO gap-closing: closed, a leftover of the slanted top side joined the 7th hole
+> and both were removed); THE MODEL reads the four chains on a crop of the PAGE around the plate (the part crop cut
+> the top chain: 300 for 308); the stitch: a side's total is believed when two chains agree (or one agrees with the
+> model's own side — a lone chain may run between holes, HT's 90), each mark takes the chain place nearest it as a
+> SHARE of the drawn outline (sketches are not to scale), clearly nearest (≤ 0.8 of the next), no two marks on one
+> place; the hole size from the crop, else asked once of the whole sheet (`穴は13φ`). Holes stamped
+> `margin_pitch_chain`, sizes `chain_sum`; the model's guessed holes go, read ones stay. Runs first in
+> `_read_plate_from_page`; where it settles the size nothing after re-tests it against the ink; switch
+> `FACTORY_PLATE_CHAINS`; operator note `plate_from_chains_note` (carried through the join). MEASURED on the real
+> crops, twice: 308 × 170 + 7 holes, 308 × 308 + 12, Ø13 from the sheet — exactly the sheet. Thickness: the OCR read
+> the chain `74 80 80 74` as `n4 80 8t 14`; `t 14` was a "gauge" (a `t` glued to a number is now its suffix, it
+> prefixes the next number only when nothing separates them) and `8t` a stock gauge (a bare `Nt` with no material
+> word is now refused when it is one number of a row of numbers); a part CROP that read no thickness of its own now
+> takes the one its SHEET's note states (asked once per page; a part's own note or a printed gauge always wins):
+> both plates t3.2.
+> (3) normaldrawing_2 page 2: two Ø4 holes laid out on the model's 130 plate stayed at y = 116 / 125 after the chain
+> cross-check shrank it to 110 (`holes_off_plate`). The normalizer's off-plate re-lay is now its own step
+> (`relay_off_plate_holes`) and runs again after any resize. The hand sketch's real gaps are shapes (chamfer, notch,
+> diagonal slots, a stepped triangle, R corners) and two hole sizes on one plate — not built.
+> FOUND, NOT FIXED: HT part 2's `10φ` read as Ø100 (the φ after a handwritten number reads as a 0; OCR reads none of
+> the handwriting and the ink fit cannot size hand-drawn circles); HT part 1 is a channel (44 mm flanges, no bend word
+> on the sheet) and is built flat.
+> RESULT, full sweep on .53 after deploy: RK ok 4 · 7131 ok 6 · 7013 ok 12 · 1823 ok 14 · HT ok 6, no errors (6 / 4 mm,
+> grid 90 × 56) · KS-452 ok — 308 × 170 + 308 × 308, 42 holes (7 + 12 + 7 + 16), plates t3.2 · saddle photo ok 7 (it
+> had timed out earlier today) · hand sketch gap 7 of 14 (`holes_off_plate` gone). KS-452's expectation now counts its 42
+> holes. Tests (all on .53): kernel 1892/0, vision 1324/0 + 4; 21 + 3 mutants red (the first pass had 4 survivors: two
+> were stale tests in the image, two were rules the real crops showed redundant — outline-growing and piece-joining —
+> and were removed; the rule that mattered, short straight runs, got its test). RULES: a number written as one
+> dimension (`thickness`) must name its part before parts are joined; the model's PARKED readings (`plate.d1`) are
+> evidence — tie them to what they measure before calling a position a guess; a size the sheet writes once for every
+> part on it reaches each part crop, or the crops lose it; when a step resizes a part, everything laid out on the old
+> size must be looked at again. NOT COMMITTED.
 
 > 🟢 **2026-11-23 (night) PROJECTS: ONE FOLDER PER PROJECT ACROSS MAIL, FILES, MEETINGS AND CHATS — BUILT AND LIVE.**
 > Plan and measured results: `docs/PROJECTS-PLAN.md`. Corporate only (403 elsewhere). Own tables (`projects`,
