@@ -1166,7 +1166,7 @@ async def _plate_from_chains(
     """The plate's size and holes from its drawn view and the chains printed around it (`plate_face`), or the IR
     as it was. ``sheet``/``origin``: the whole page and where ``page`` sits on it, when ``page`` is a part crop."""
     try:
-        from plate_face import apply_to_ir, plate_chains_enabled, read_plate
+        from plate_face import NO_RECT_OUTLINE, apply_to_ir, plate_chains_enabled, read_plate
 
         if not plate_chains_enabled():
             return ir_dict
@@ -1178,6 +1178,9 @@ async def _plate_from_chains(
                                  model_size=model_size)
         if isinstance(found, str):
             print(f"[factory] plate chains: {found}", flush=True)
+            if found == NO_RECT_OUTLINE:
+                # no RECTANGLE drawn: the model may have squared off a plate with a cut corner (normaldrawing_2 ③)
+                return await _plate_outline_from_chains(ir_dict, page=page, sheet=sheet, origin=origin)
             return ir_dict
         out = apply_to_ir(ir_dict, found)
         rec = (out.get("metadata") or {}).get("plate_from_chains") or {}
@@ -1199,6 +1202,50 @@ async def _plate_from_chains(
         return ir_dict
 
 
+def _one_traced_plate(ir_dict: dict[str, Any]) -> bool:
+    """One outline the model traced corner by corner (a path or polygon), extruded once, nothing formed or turned:
+    the flat plate `_read_plate_from_page` offers the cut-corner lane (`plate_outline`)."""
+    ents = [e for e in ir_dict.get("entities") or [] if isinstance(e, dict)]
+    ops = [o for o in ir_dict.get("ops") or [] if isinstance(o, dict)]
+    if len(ents) != 1 or ents[0].get("kind") not in ("path", "polygon"):
+        return False
+    if any(o.get("kind") in ("sheet_bend", "revolve", "loft", "sheet_tray") for o in ops):
+        return False
+    adds = [o for o in ops if o.get("kind") == "extrude" and str(o.get("op") or "add").lower() == "add"]
+    return len(adds) == 1 and str(adds[0].get("profile") or "") == str(ents[0].get("id") or "")
+
+
+async def _plate_outline_from_chains(
+    ir_dict: dict[str, Any], *, page: Path, sheet: "Path | None" = None,
+    origin: "tuple[int, int] | None" = None,
+) -> dict[str, Any]:
+    """A plate with a CUT CORNER (a chamfer, a notch) from its drawn outline and the chains around it
+    (`plate_outline`), or the IR as it was. Asked only where no rectangle is drawn."""
+    try:
+        from plate_outline import apply_to_ir, model_extent, outline_entity, read_outline
+
+        ent = outline_entity(ir_dict)
+        if ent is None:
+            return ir_dict
+        found = await read_outline(page, sheet=sheet or page, origin=origin if sheet is not None else None,
+                                   model_size=model_extent(ent))
+        if isinstance(found, str):
+            print(f"[factory] plate outline: {found}", flush=True)
+            return ir_dict
+        out = apply_to_ir(ir_dict, found)
+        rec = (out.get("metadata") or {}).get("plate_from_chains") or {}
+        print(f"[factory] plate outline: {len(found['corners'])} corners on the printed ticks, "
+              f"{found['width']:g} x {found['height']:g}; "
+              + (f"{rec.get('holes')} hole(s) placed on them ({'/'.join(f'Ø{d:g}' for d in rec.get('diameters') or [])})"
+                 if rec.get("holes") else f"no holes placed ({rec.get('why_no_holes') or 'none on the ticks'})")
+              + (f", {rec.get('unplaced')} drawn where no printed tick places them" if rec.get("unplaced") else ""),
+              flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- an outline we cannot read this way stays as it was
+        print(f"[factory] plate outline skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir_dict
+
+
 async def _thickness_from_sheet_note(
     ir_dict: dict[str, Any], *, sheet: Path, cache: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1216,6 +1263,10 @@ async def _thickness_from_sheet_note(
         if not note_reread_enabled() or meta.get("size_note_reread"):
             return ir_dict
         rects = [e for e in ir_dict.get("entities") or [] if isinstance(e, dict) and e.get("kind") == "rect"]
+        if not rects and (meta.get("plate_from_chains") or {}).get("outline") == "polygon":
+            # a flat plate with a cut corner, built by `plate_outline` (any other polygon is a bent section, whose
+            # extrude is a length): its sheet's gauge reaches it as it reaches a rectangle (normaldrawing_2 ③: t3.2)
+            rects = [e for e in ir_dict.get("entities") or [] if isinstance(e, dict) and e.get("kind") == "polygon"]
         adds = [o for o in ir_dict.get("ops") or [] if isinstance(o, dict) and o.get("kind") == "extrude"
                 and str(o.get("op") or "add").lower() == "add"]
         if len(rects) != 1 or len(adds) != 1 or str(adds[0].get("profile") or "") != str(rects[0].get("id") or ""):
@@ -1285,6 +1336,10 @@ async def _read_plate_from_page(
         # MEASURED 2026-11-26 (1823-NAM page 1): the same model wrote the same 80 x 80 plate as a `rect` on one
         # GPU and as a closed four-line `path` on another, and every step below stepped aside for the path.
         ir_dict = canonical_rects(ir_dict)
+        if page is not None and _one_traced_plate(ir_dict):
+            # A PLATE THE MODEL TRACED CORNER BY CORNER (normaldrawing_2 ①: its notch and chamfer). Every step below
+            # works on a rectangle; the cut-corner lane reads this one from its drawn outline and printed chains.
+            return await _plate_outline_from_chains(ir_dict, page=Path(page), sheet=sheet, origin=origin)
         if page is None or not is_flat_plate(_without_relief(ir_dict)):
             print(f"[factory] plate-from-page: not a lone flat plate "
                   f"({[e.get('kind') for e in ir_dict.get('entities') or []]}, "
@@ -1293,6 +1348,8 @@ async def _read_plate_from_page(
         # THE PLATE'S PRINTED CHAINS FIRST: where they settle its size, nothing below may re-test that size against
         # the ink (a hand sketch is not to scale), and where they place its holes, nothing below re-places them.
         chained = await _plate_from_chains(ir_dict, page=Path(page), sheet=sheet, origin=origin)
+        if ((chained.get("metadata") or {}).get("plate_from_chains") or {}).get("outline") == "polygon":
+            return chained                       # a cut-corner outline: every step below reads a rectangle
         settled = chained is not ir_dict
         ir_dict = chained
         holes_placed = settled and bool(((ir_dict.get("metadata") or {}).get("plate_from_chains") or {}).get("holes"))
@@ -1733,6 +1790,35 @@ def _text_inside_crop(
         ).strip()
     except Exception:  # noqa: BLE001 -- a panel with no text of its own keeps what it had
         return ""
+
+
+async def _split_numbered_stack(
+    page_img: Path, index: int, reads: list[tuple[int, Path]], crop_on: dict[Path, Any],
+    panel_text: dict[Path, str], payload: dict[str, Any], image_path: Path,
+) -> None:
+    """Cut a page into the parts its circled numbers label, one above another (`stacked_parts`); replaces the page's
+    entry in ``reads`` with one crop per part. Fail-soft: the page stays whole."""
+    try:
+        from stacked_parts import numbered_stacked_parts, stacked_parts_enabled
+
+        if not stacked_parts_enabled():
+            return
+        bands, why = await numbered_stacked_parts(Path(page_img))
+        print(f"[factory] page {index} numbered parts: {why}", flush=True)
+        if len(bands) < 2:
+            return
+        crops: list[Path] = []
+        for n, (top, bottom) in enumerate(bands, start=1):
+            made = crop_part(page_img, (0.0, top, 1.0, bottom), part_id=f"p{index}-{n}")
+            if made is None:
+                return
+            crops.append(made[0])
+            crop_on[made[0]] = (page_img, made[1])
+            panel_text[made[0]] = _text_inside_crop(payload, made, index, image_path)
+        reads[-1:] = [(index, c) for c in crops]
+        print(f"[factory] page {index} draws {len(crops)} numbered parts one above another — reading each", flush=True)
+    except Exception as exc:  # noqa: BLE001 -- a split we cannot make leaves the page whole
+        print(f"[factory] page {index} numbered parts skipped: {type(exc).__name__}: {exc}", flush=True)
 
 
 def _parts_on_page(page_img: Any, looked_parts: int | None = None) -> list[Any]:
@@ -2754,8 +2840,13 @@ async def _fill_holes_the_model_named(
     repaired = _normalize_vision_ir(dumped, ocr_text=sizing)
     parsed = parse_sketch_ir(repaired)
     if parsed.ir is not None:
+        # Said as it happened: this line used to report every id it TRIED as filled. MEASURED 2026-11-26 on
+        # normaldrawing_2 part ①: "filled (9 ids)" with no hole made, the page's `φ8.2穴` OCR'd as `5$827`.
+        named = len(_dangling_hole_ids(dumped))
+        filled = named - len(_dangling_hole_ids(repaired))
         print(
-            f"[factory] named holes filled from page OCR ({len(_dangling_hole_ids(dumped))} ids)",
+            f"[factory] named holes filled from page OCR: {filled} of {named} ids"
+            + ("" if filled else " (the page's OCR states no size for them)"),
             flush=True,
         )
         return parsed, ocr_text, payload
@@ -3325,6 +3416,11 @@ async def _run_factory_fugu_pipeline(
                     _reads.append((index, page_img))
                     _parts = _parts_on_page(page_img, _parts_seen.get(index))
                     if len(_parts) < 2:
+                        # PARTS THE SHEET NUMBERS, ONE ABOVE ANOTHER (`stacked_parts`): asked only when the page
+                        # look counted several parts and nothing above found them (normaldrawing_2).
+                        if (_parts_seen.get(index) or 0) >= 2:
+                            await _split_numbered_stack(
+                                page_img, index, _reads, _crop_on, _panel_text, payload, image_path)
                         continue
                     # THE NUMBERS ARE DRAWN OUTSIDE THE PART. A part's bounding box is
                     # the part; its dimension chains, its `x 4` and its hole callouts

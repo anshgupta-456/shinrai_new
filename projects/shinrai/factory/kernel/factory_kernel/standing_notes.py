@@ -506,17 +506,26 @@ def _decisions_the_reader_made(ir: dict[str, Any], meta: dict[str, Any]) -> list
         size_txt = ", ".join(f"{float(s[0]):g} × {float(s[1]):g}" for s in sizes if s)
         dia_txt = "/".join(f"Ø{float(d):g}" for d in dias)
         from_sheet = chained.get("diameter_from") == "sheet"
+        cut = _int(chained.get("cut_corner_plates")) or (1 if chained.get("outline") == "polygon" else 0)
+        unplaced = _int(chained.get("unplaced"))
         out.append(_note(
             "plate_from_chains_note",
             f"{len(sizes)} plate(s) were sized from the dimension chains printed around them ({size_txt} mm)."
+            + (f" {cut} of them has a cut corner or a notch: its outline's corners were placed on the ticks of "
+               "those chains." if cut else "")
             + (f" {n_holes} hole(s) were counted from the drawing's own pixels and placed where those chains put "
                f"them, {dia_txt}" + (" (the size the sheet states once for its parts)" if from_sheet else "")
                + "." if n_holes else "")
+            + (f" {unplaced} more hole(s) are called out but drawn where no printed dimension places them; they are "
+               "not modelled." if unplaced else "")
             + " The chains were read by the vision model — confirm the sizes"
             + (", the hole positions and the hole size" if n_holes else "") + " before quoting.",
             f"板 {len(sizes)} 枚の寸法は、周囲に記載された寸法チェーンから求めました（{size_txt} mm）。"
+            + (f"そのうち {cut} 枚は角の切り欠き・面取りがあり、輪郭の角をチェーンの目盛り位置に配置しました。" if cut else "")
             + (f"穴 {n_holes} 個は図面の画素から数え、そのチェーンが示す位置に配置しました（{dia_txt}"
                + ("、図面に一度だけ記載された穴径" if from_sheet else "") + "）。" if n_holes else "")
+            + (f"他に穴 {unplaced} 個が指示されていますが、寸法で位置が示されていないためモデル化していません。"
+               if unplaced else "")
             + "寸法チェーンは画像モデルが読み取りました。見積前に寸法"
             + ("・穴位置・穴径" if n_holes else "") + "をご確認ください。",
         ))

@@ -592,9 +592,14 @@ def _carry_child_evidence(carried: dict[str, Any], meta: Any) -> None:
         into = carried.setdefault("plate_from_chains", {"plates": 0, "holes": 0, "diameters": [], "sizes": []})
         into["plates"] = int(into.get("plates") or 0) + 1
         into["holes"] = int(into.get("holes") or 0) + int(chained.get("holes") or 0)
-        if chained.get("diameter"):
-            into["diameters"] = sorted({*into.get("diameters", []), float(chained["diameter"])})
+        if chained.get("diameter") or chained.get("diameters"):
+            into["diameters"] = sorted({*into.get("diameters", []),
+                                        *(float(d) for d in chained.get("diameters") or [chained["diameter"]])})
         into["sizes"] = [*into.get("sizes", []), list(chained["to"])]
+        if chained.get("outline") == "polygon":
+            into["cut_corner_plates"] = int(into.get("cut_corner_plates") or 0) + 1
+        if chained.get("unplaced"):
+            into["unplaced"] = int(into.get("unplaced") or 0) + int(chained["unplaced"])
         if chained.get("diameter_from") == "sheet":
             into["diameter_from"] = "sheet"
     # Corners rounded from the ink add up across parts the same way.

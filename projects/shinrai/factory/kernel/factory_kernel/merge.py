@@ -1136,7 +1136,13 @@ def _apply_ocr_to_ir(
             _outranks_guess(dimensions, f"{rects[0]['id']}.w")
             or _outranks_guess(dimensions, f"{rects[0]['id']}.h")
         )
-        if profile_vals and rect_is_read and len(profile_vals) == 1:
+        # NOR IS AN OUTLINE THE READER DREW CORNER BY CORNER. MEASURED 2026-11-26 on normaldrawing_2's part ①, read
+        # from a crop of its own: the model saw the plate's notch and answered a `path`, and the OCR read the
+        # handwritten chain `20 | 70` as `2O 70` -- "Ø70". The rectangle rule above did not cover a path, so one
+        # misread number replaced the part's drawn outline with a 70 mm disk (the whole page, read as rectangles, kept
+        # them). A path or polygon is a shape someone traced; a lone φ is one number.
+        drawn_outline = any(e.get("kind") in ("path", "polygon") for e in entities)
+        if profile_vals and (rect_is_read or drawn_outline) and len(profile_vals) == 1:
             profile_vals = []
         if profile_vals:
             if not circles:

@@ -106,11 +106,17 @@ def _facts(job: dict) -> dict:
                            "turns": o.get("turns_deg") or [o.get("angle_deg")],
                            "length": o.get("length"), "thickness": o.get("thickness")})
     sections = []
+    heights = {str(o.get("profile")): float(o.get("height") or 0) for o in ir.get("ops") or []
+               if o.get("kind") == "extrude" and str(o.get("op") or "add") == "add"}
     for e in ir.get("entities") or []:
         if e.get("kind") == "polygon" and e.get("points"):
             xs = [float(p[0]) for p in e["points"]]
             ys = [float(p[1]) for p in e["points"]]
-            sections.append([round(max(xs) - min(xs), 1), round(max(ys) - min(ys), 1)])
+            size = [round(max(xs) - min(xs), 1), round(max(ys) - min(ys), 1)]
+            # A polygon extruded by a sheet's gauge is a FLAT plate with a cut corner (`plate_outline`); one extruded
+            # by a length is a bent section (KS-452's bars, 2582 mm; HT's channel, 90 mm on a 44 mm section).
+            t = heights.get(str(e.get("id")), 0.0)
+            (plates if 0 < t <= 0.25 * min(size) else sections).append(size)
     issues = [i.get("code") for i in (job.get("verify_report") or {}).get("issues", []) if i.get("severity") == "error"]
     return {"plates": plates, "holes": len(holes) + len(slots) + len(side_holes), "errors": issues,
             "status": job.get("status"), "formed": formed, "sections": sections,

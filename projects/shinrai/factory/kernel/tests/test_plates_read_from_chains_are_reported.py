@@ -55,3 +55,20 @@ def test_a_plate_sized_without_holes_does_not_claim_any() -> None:
 
 def test_no_record_no_note() -> None:
     assert _note(_plate(308, 170, None)) is None
+
+
+#: normaldrawing_2 ③ (2026-11-26): a chamfered plate, Ø7.9 × 3 and Ø4.2 × 1 placed on its ticks, two Ø4.2 drawn mid-span.
+C = {"from": [110.0, 110.0], "to": [110.0, 110.0], "outline": "polygon", "corners": 5, "holes": 4,
+     "diameters": [4.2, 7.9], "diameter": 7.9, "diameter_from": "plate", "unplaced": 2, "printed_holes": 6}
+
+
+def test_a_cut_corner_plate_says_so_and_names_what_it_left_out() -> None:
+    note = _note(_plate(110, 110, C))
+    assert note is not None
+    assert "cut corner" in note["message_en"] and "Ø4.2/Ø7.9" in note["message_en"]
+    assert "2 more hole(s)" in note["message_en"] and "穴 2 個" in note["message_ja"]
+
+
+def test_the_join_carries_every_size_and_what_was_left_out() -> None:
+    rec = combine_page_irs([(1, _plate(110, 110, C)), (1, _plate(308, 308, B))])["metadata"]["plate_from_chains"]
+    assert rec["diameters"] == [4.2, 7.9, 13.0] and rec["cut_corner_plates"] == 1 and rec["unplaced"] == 2

@@ -326,6 +326,11 @@ def crop_b64(png: Path, box: Box) -> str | None:
         return None
 
 
+#: `read_plate`'s answer when no rectangle with hole marks is drawn (a plate with a cut corner has none:
+#: `plate_outline` reads those).
+NO_RECT_OUTLINE = "no plate outline with hole marks found"
+
+
 def plate_chains_enabled() -> bool:
     """On by default; ``FACTORY_PLATE_CHAINS=0`` never reads a plate this way."""
     from factory_kernel.switches import switch_on
@@ -347,7 +352,7 @@ async def read_plate(png: Path, *, sheet: Path | None = None, origin: tuple[int,
     gray = _gray(png)
     got = choose_plate(gray)
     if got is None:
-        return "no plate outline with hole marks found"
+        return NO_RECT_OUTLINE
     box, marks = got
     if sheet is not None and origin is not None:
         ox, oy = int(origin[0]), int(origin[1])

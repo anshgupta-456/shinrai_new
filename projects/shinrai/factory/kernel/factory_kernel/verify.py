@@ -1407,6 +1407,12 @@ def verify_sketch_ir(
         if str(row.get("id") or "") in conflicting_ids:
             return False
         target = str(row.get("target") or "").lower()
+        if not target.strip():
+            # A PARKED READING NAMES NOTHING (`*_superseded`: the chain cross-check and the chain lanes clear its
+            # target once the geometry it described is settled another way). There is nothing for it to disagree
+            # with. MEASURED 2026-11-26 on normaldrawing_2 ①: its nine parked hole dimensions read as "9 dimension(s)
+            # do not match resolved geometry" on a plate whose every hole and corner was placed by its chains.
+            return False
         # Conflicting OCR thickness pairs (0.25 vs 0.5) are review noise once a
         # sheet gauge is bound onto extrude — don't hard-block Generate on them.
         if (

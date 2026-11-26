@@ -189,6 +189,7 @@ services:
       FACTORY_FACE_VIEW_STITCH: ${FACTORY_FACE_VIEW_STITCH:-}
       FACTORY_PLATE_CHAINS: ${FACTORY_PLATE_CHAINS:-}
       FACTORY_DRAWN_HOLE_SIZE: ${FACTORY_DRAWN_HOLE_SIZE:-}
+      FACTORY_STACKED_PARTS: ${FACTORY_STACKED_PARTS:-}
       # A printed radius cut drawn as an arc is placed where the ink draws it (vision/factory_pipeline._arc_from_ink); 0 = off.
       FACTORY_ARC_FROM_INK: ${FACTORY_ARC_FROM_INK:-}
       # Holes a sheet states but the reader did not place are put on the rings the page draws (engineering_parser/drawn_rings.py); 0 = off.

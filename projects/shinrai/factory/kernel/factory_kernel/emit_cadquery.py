@@ -69,6 +69,14 @@ AP242_METRICS = (
     "'ap242': 'AP242' in (step_schema or '').upper()"
 )
 
+#: The part's top face as a workplane whose origin is the DRAWING's origin, so `.center(x, y)` is a position on the
+#: drawing. A bare `workplane()` starts at the previous workplane's origin -- after the first hole, at that hole's
+#: centre -- so every hole after the first was cut at the sum of the offsets. MEASURED 2026-11-26 on the box's
+#: CadQuery 2.4: a 100 × 50 × 5 plate with Ø10 at x = 20, 50, 80 built as 24,214.6 mm³ (two holes, one of them in
+#: the wrong place) instead of 23,821.9; a cut-corner plate with three Ø8.2 cut one.
+TOP_FACE = "faces('>Z').workplane(centerOption='ProjectedOrigin', origin=(0, 0, 0))"
+
+
 def _var_name(prefix: str, eid: str) -> str:
     safe = "".join(c if c.isalnum() else "_" for c in eid)
     return f"{prefix}_{safe}"
@@ -82,7 +90,7 @@ def _fmt_num(value: float) -> str:
 
 def _emit_semantic_features(lines: list[str], model, pcx: str, pcy: str, ehn: str) -> None:
     """Append fail-soft CadQuery ops for realized engineering features on the top
-    face. Positions are relative to the extruded profile centre (pcx/pcy). Each op
+    face (`TOP_FACE`: positions on the drawing, less ``pcx``/``pcy``, which are "0"). Each op
     is wrapped in try/except so one un-applicable feature never breaks the solid."""
     for sf in model.semantic_features:
         if not getattr(sf, "realized", False):
@@ -95,25 +103,25 @@ def _emit_semantic_features(lines: list[str], model, pcx: str, pcy: str, ehn: st
         try:
             if ft == "counterbore":
                 op = (
-                    f"part.faces('>Z').workplane().center({cx}, {cy}).cboreHole("
+                    f"part.{TOP_FACE}.center({cx}, {cy}).cboreHole("
                     f"{_fmt_num(float(p['thru_dia']))}, {_fmt_num(float(p['cbore_dia']))}, "
                     f"{_fmt_num(float(p['cbore_depth']))})"
                 )
             elif ft == "countersink":
                 op = (
-                    f"part.faces('>Z').workplane().center({cx}, {cy}).cskHole("
+                    f"part.{TOP_FACE}.center({cx}, {cy}).cskHole("
                     f"{_fmt_num(float(p['thru_dia']))}, {_fmt_num(float(p['csk_dia']))}, "
                     f"{_fmt_num(float(p.get('csk_angle', 82)))})"
                 )
             elif ft in ("slot", "obround"):
                 op = (
-                    f"part.faces('>Z').workplane().center({cx}, {cy}).slot2D("
+                    f"part.{TOP_FACE}.center({cx}, {cy}).slot2D("
                     f"{_fmt_num(float(p['length']))}, {_fmt_num(float(p['width']))}, "
                     f"{_fmt_num(float(p.get('angle', 0)))}).cutThruAll()"
                 )
             elif ft == "pocket":
                 op = (
-                    f"part.faces('>Z').workplane().center({cx}, {cy}).rect("
+                    f"part.{TOP_FACE}.center({cx}, {cy}).rect("
                     f"{_fmt_num(float(p['width']))}, {_fmt_num(float(p['height']))})"
                     f".cutBlind(-{_fmt_num(float(p['depth']))})"
                 )
@@ -497,8 +505,7 @@ def emit_cadquery(ir: SketchIR) -> str:
                 f"    part = cq.Workplane('XY').center({xn} + {wn} / 2, {yn} + {hn} / 2)"
                 f".rect({wn}, {hn}).extrude({ehn})"
             )
-            pcx = f"{xn} + {wn} / 2"
-            pcy = f"{yn} + {hn} / 2"
+            pcx, pcy = "0", "0"            # the top face's workplane is the drawing's (TOP_FACE)
         elif circle:
             dn = _var_name("diameter", circle.id)
             cxn = _var_name("cx", circle.id)
@@ -506,7 +513,7 @@ def emit_cadquery(ir: SketchIR) -> str:
             lines.append(
                 f"    part = cq.Workplane('XY').center({cxn}, {cyn}).circle({dn} / 2).extrude({ehn})"
             )
-            pcx, pcy = cxn, cyn
+            pcx, pcy = "0", "0"
         elif poly:
             lines.append(f"    part = {_section_wire_expr(ir, poly)}.extrude({ehn})")
             pcx, pcy = "0", "0"
@@ -524,7 +531,7 @@ def emit_cadquery(ir: SketchIR) -> str:
                     cxn = _var_name("hcx", h.id)
                     cyn = _var_name("hcy", h.id)
                     lines.append(
-                        f"    part = part.faces('>Z').workplane().center({cxn} - ({pcx}), {cyn} - ({pcy})).hole({hdn})"
+                        f"    part = part.{TOP_FACE}.center({cxn} - ({pcx}), {cyn} - ({pcy})).hole({hdn})"
                     )
             for cut in model.cutouts:
                 cwn = _var_name("cut_w", cut.id)
@@ -532,7 +539,7 @@ def emit_cadquery(ir: SketchIR) -> str:
                 cxn = _var_name("cut_x", cut.id)
                 cyn = _var_name("cut_y", cut.id)
                 lines.append(
-                    f"    part = part.faces('>Z').workplane().center({cxn} + {cwn} / 2 - ({pcx}), "
+                    f"    part = part.{TOP_FACE}.center({cxn} + {cwn} / 2 - ({pcx}), "
                     f"{cyn} + {chn} / 2 - ({pcy})).rect({cwn}, {chn}).cutBlind(-{ehn})"
                 )
             # Realized engineering features (counterbore/countersink/slot/obround/pocket).

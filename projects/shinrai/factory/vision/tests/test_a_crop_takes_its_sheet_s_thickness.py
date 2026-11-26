@@ -98,3 +98,24 @@ def test_the_input_is_not_changed(monkeypatch) -> None:
 def test_the_child_loop_asks_only_for_crops() -> None:
     src = Path(FP.__file__).read_text(encoding="utf-8")
     assert "if page_img in _crop_on:" in src and "_thickness_from_sheet_note(" in src
+
+
+def _chamfered(t: float, *, ours: bool) -> dict:
+    ir = _plate(t)
+    ir["entities"] = [{"kind": "polygon", "id": "plate", "points": [[90, 110], [0, 110], [0, 0], [110, 0], [110, 90]]}]
+    if ours:
+        ir["metadata"]["plate_from_chains"] = {"outline": "polygon", "to": [110.0, 110.0]}
+    return ir
+
+
+def test_a_cut_corner_plate_takes_the_sheet_s_gauge_too(monkeypatch) -> None:
+    """normaldrawing_2 ③: a chamfered plate the chain lane built as a polygon, its sheet note t3.2."""
+    out, calls = _run(_chamfered(1.0, ours=True), monkeypatch)
+    assert out["ops"][0]["height"] == 3.2 and calls == ["sheet.png"]
+
+
+def test_a_polygon_that_is_a_bent_section_is_left_alone(monkeypatch) -> None:
+    """A polygon the chain lane did not build is a section, whose extrude is a length (KS-452's 2582 mm bars)."""
+    ir = _chamfered(2582.0, ours=False)
+    out, calls = _run(ir, monkeypatch)
+    assert out is ir and calls == []
