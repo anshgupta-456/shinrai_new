@@ -271,7 +271,82 @@
 > NOT DONE — the hand sketch (normaldrawing_2): page 1 stacks parts ① and ② vertically and the splitter only splits
 > side-by-side parts (so ② is set aside); ① has a chamfer and a notch (not rectangles: the outline finder needs
 > rectangles); part ③'s Ø4.2 holes are not dimensioned at all; the slots are diagonal. Each is a lane of its own.
-> NOT COMMITTED.
+> (Committed and pushed as d749cd24 / 881a1c7c.)
+> **THEN — THE HAND SKETCH'S STACKED PARTS: SPLIT CORRECTLY, READ WORSE; BUILT, MEASURED, LEFT OFF.** The page look
+> counts its parts right (page 1: 2, page 2: 3) but nothing rules them apart and the OCR reads no circled number.
+> NEW `vision/stacked_parts.py`: the model reads the circled numbers (how many, in what order — its "how far down"
+> put ⑤ between ④'s header and ④'s drawing, so positions are NOT used), pixels find rows of white across the page
+> (the photo's dark page edge, down every row, is left out — page 1 had no white row until it was), and the cuts are
+> the white bands that leave a part in every piece (never a lone header line: `MIN_PART` 4 %) through the most
+> white. Asked only for pages the look counted ≥ 2 parts and no other splitter split. MEASURED live: cuts right on
+> both pages (① | ②; ③ | ④ | ⑤), twice; KS-452 (no numbered parts) never split. BUT the parts built from the crops
+> came back worse than the whole page: ① became a Ø70 disk, no crop got one hole (the whole page had ①'s three),
+> ②'s stepped outline had an impossible arc — sweep 7 holes → 0. So `FACTORY_STACKED_PARTS` defaults OFF (back to 7
+> holes, checked live). Known limit, in the code: a header can still be cut off when the white under it is the widest.
+> Tests: 10 for the splitter (3/3 mutants red).
+> **WHY THE CROPS CAME BACK WORSE — DIAGNOSED FROM THE STORED ANSWERS, AND IT WAS NOT THE CROPS.** (I first wrote that
+> ①'s crop got an empty answer; wrong — that was ⑤, correctly: it draws no part.) The model read each crop as well as or
+> BETTER than the page: ③ 110 × 110 (the page: 130 × 130), ④ 12.9 × 12.9 t3.2 + M8 (the page never read ④), ⑤ "no
+> geometry", ① its notch (a `path`). What it did on ①, ③ AND on the whole page 2 alike: it measured holes (`8 → h1`,
+> `20/70 → h1..h9`) and never listed them; on whole page 1 it happened to list three (at guessed diagonal positions —
+> the "7 holes" were mostly wrong). Then three things after the model: (1) every answer carries the skill's
+> `hole_position` clarify, so `ok` is false and the child takes the degraded route through the hybrid merge, where
+> (2) a φ > 50 in the OCR "promotes" the part to a disk unless a READ RECTANGLE stands against it — the OCR read ①'s
+> handwritten `20 | 70` as `2O 70` ("Ø70"), ①'s traced path had no protection, and the disk replaced it (the page,
+> read as rectangles, was protected). FIXED in `merge._apply_ocr_to_ir`: a path or polygon the reader traced is a
+> reading too, and a lone φ does not replace it (`test_a_traced_outline_is_not_a_disk.py`, 3 tests, the mutant red).
+> Measured: of every stored job on both boxes, only that split run had a disk built over a model's outline. Re-run
+> alone, ① now keeps its outline (still 110 × 121 where the sheet says 110 × 110). (3) The holes can be placed by
+> nothing: the OCR garbles `φ8.2穴` as `5$827`, so no size; the re-ask (`undeclared_features`) refuses an id the model
+> sized only with a LINEAR number (the 7098-TN rule); and the chain lane (`plate_face`) finds no outline, because it
+> takes only a plain rectangle and ① and ③ have a chamfered corner (① a notch too) — and their plates are full of
+> text whose φ glyphs are circles the size of ③'s Ø4.2 holes. The log line "named holes filled from page OCR (9 ids)"
+> printed though nothing was filled; it now says how many were (0 of 9 here). The split stays OFF. NEXT: the chain
+> lane for a plate with cut corners and text inside it (① 3 holes and ③ 4 of 6 stand on printed chain places; ③'s
+> other two Ø4.2 sit mid-span, undimensioned), then ②'s arc, then ④'s centred M8.
+> **THEN (user: "Yes, build it") — A PLATE WITH A CUT CORNER IS READ FROM ITS CHAINS; AND EVERY SINGLE PART'S STEP
+> HAD ITS HOLES OFFSET.** (1) NEW `vision/plate_outline.py`, asked only where `plate_face` finds no rectangle
+> (`NO_RECT_OUTLINE`) or the model traced the outline (`_one_traced_plate`; every rect-only step is skipped after it).
+> PIXELS: the outline is the white its lines enclose (`outline_faces`: ink thickened 1 px, `approxPolyDP` 1.2 % — exactly
+> ③'s 5 and ①'s 7 corners, a 4-corner face is `plate_face`'s and refused); each side's dimension line is the course of
+> line pieces nearest it that COVERS 60 % of the side with drawn line (first measured by extent: two 40 px extension
+> stubs 900 px apart beside ① were taken for its right dimension line), and its ticks are the strokes across it.
+> THE MODEL reads the four chains and the hole callouts with counts (one question, `plate_outline_chains`; asked "exactly
+> as written with its decimals", ①'s φ8.2 came back 8.2, not 8). THE STITCH: a chain whose ticks (both ends within 6 % of
+> the edges, or the interior ones only) number its terms gives each tick its millimetres; every corner and hole takes the
+> tick it LINES UP WITH, clearly nearer (≤ 0.5×) than any tick of another value, within 6 % of the side — nothing by
+> proportion: ①'s top chain puts `20` at 360 px and its bottom chain `11` at 335 px, so a corner on the bottom edge is
+> read against the bottom chain (`_corner_values`: corners sharing a vertical edge share x, and a group on the top or
+> bottom side uses that side's chain). A hole is a drawn ring on a crossing of two tick lines: Hough in a window round
+> each crossing, the circle refined within 3 px to the ink (③'s lower Ø7.9 was fitted 0.82 inked; refined, 1.0), ≥ 0.85
+> of it inked, the OUTERMOST at the crossing (the ⊕ hole's crossed lines make a half-size false circle inked 1.0 — without
+> this ① got no holes); text sits beside the holes, off that grid. Sizes: the rings fall into drawn sizes (a step over
+> 1.4×) and each takes the printed diameter that keeps every size at one drawing scale; a diameter repeated beside its
+> holes is the same holes (largest count, not the sum: the model listed `φ4.2 ×3` and `φ4.2` again), a callout no ring
+> matches is recorded (`callouts_not_matched`: ③'s `φ7.9` misread as 2.9), a printed hole no tick places is counted
+> (`unplaced`), never laid out. The model's one outline becomes a polygon of the placed corners (same id), `chain_sum`
+> w/h, the model's guessed holes go, its hole dimensions are parked. LIVE, twice each: ① 110 × 110 with the 11 × 11
+> notch and the 20 × 20 chamfer, 3 × Ø8.2 at (20, 90), (90, 90), (90, 20); ③ the chamfer, 3 × Ø7.9 + 1 × Ø4.2 exact, 2 Ø4.2
+> unplaced. (2) 🔴 **`emit_cadquery`: `part.faces('>Z').workplane()` starts at the PREVIOUS workplane's origin — after
+> the first `.center(...).hole()`, that hole's centre — so every hole after the first was cut at the sum of the offsets.**
+> Measured on td-compile (CadQuery 2.4): a 100 × 50 × 5 plate with Ø10 at x = 20, 50, 80 → 24,214.6 mm³ (two holes) vs
+> 23,821.9; a Ø100 disk with four Ø8 lost one; on the corpus the saddle photo's STEP carried 2,548.5 mm³ of uncut holes.
+> Every single-part flat plate with more than one top-face hole or countersink/slot/pocket (RK, 7131, the saddle) had a
+> wrong STEP; joined documents cut at absolute positions and were right; the sweep counts IR holes, so it never saw it.
+> Fixed: `TOP_FACE` = `workplane(centerOption='ProjectedOrigin', origin=(0, 0, 0))` and absolute positions. After: all
+> exact, the saddle's new STEP = its IR to 0.0 mm³. (3) `verify`: a parked reading (target cleared, `*_superseded`)
+> names no shape and is no longer a `dimension_mismatch` (① had 9). (4) `_thickness_from_sheet_note` also reaches a
+> polygon this lane built (any other polygon is a bent section whose extrude is a length). (5) The operator note and the
+> join carry cut corners, every hole size and the holes left unplaced. (6) `eval/box_sweep.py` counts a polygon extruded
+> by a gauge (≤ ¼ of its size) as a flat plate. RESULT, full sweep on .53 (split still OFF): RK, 7131, 7013, 1823, HT,
+> saddle, KS-452 unchanged; hand sketch 7 → 9 holes and NO errors (verify 1.0): ① exact, ③ chamfered with its 4
+> dimensioned holes — still a gap (14 stated: ② and ④ not read whole-page, ③'s 2 mid-span). Tests on .53: kernel 1835 +
+> 74 repo-layout / 0, vision 1393 + 3 / 0; 17/17 mutants red (5 survived first: two tests drew the wrong shape —
+> redrawn; the corner-wobble filter and a group-count guard proved redundant on the real crops and were removed).
+> FOUND, NOT FIXED: the OCR reads ③'s handwritten corner mark `R5` as `1t p5`, a bare `1t` the last-resort stock-gauge
+> scan takes as 1 mm and the size-note re-read then defers to (the real jobs still ship 3.2 via the sheet note).
+> RULES: a check that counts what the IR says cannot see what the CAD script builds — measure the solid; read a sketch's
+> positions off its own ticks, not as shares of a drawing that is not to scale. (Committed as ab412170.)
 
 > 🟢 **2026-11-23 (night) PROJECTS: ONE FOLDER PER PROJECT ACROSS MAIL, FILES, MEETINGS AND CHATS — BUILT AND LIVE.**
 > Plan and measured results: `docs/PROJECTS-PLAN.md`. Corporate only (403 elsewhere). Own tables (`projects`,
