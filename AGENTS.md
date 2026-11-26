@@ -108,6 +108,46 @@
 > guard places nothing; (b) a JOINED document drops every `sheet_bend` forming record (`combine_page_irs`, written when a
 > bend op owned the whole solid; `emit_dxf` still develops only ONE) — the solids are right, but the joined DXF has no
 > flat pattern for the bars and the sweep's `formed` is always [] on KS-452.
+> **2026-11-26 — A BAR'S HOLES ARE READ FROM ITS FACE VIEW: CROPPED, COUNTED IN PIXELS, PLACED BY ITS PRINTED CHAINS
+> (KS-452's Z, live).** MEASURED on page 2 (twice per setting): the model keeps every pixel it is sent (one token per
+> ~32 × 32 px: 1150 × 1600 → 1,815 tokens), so detail is lost only where we shrink the page to 1,600 px. Whole page:
+> 12 holes counted (16 drawn), wrong face. Face view alone at native resolution: both chains read exactly (17 along,
+> 20/49/56/70 across), 16 counted. Enlarged 2×: 14. A later live run counted 14 on the same crop. So
+> `vision/bar_face.py` gives each reader only what it does reliably. PIXELS find the face view (two long sides joined
+> by drawn ends; an end is the line where the sides END, not a dimension line drawn beyond; nested boxes are inner
+> lines), its hole marks (compact, 4–20 % of the box height, after long and dashed lines are removed), reject boxes
+> that are text (other solid blobs > half the marks: the real header table had 144 per 155 marks) or bunched (spread
+> < half the width), deskew by the sides' slope, and group the marks into columns and rows. THE MODEL reads only the
+> two chains, on a native-resolution crop. THE STITCH: the along chain must place exactly one position per column
+> (`_hole_positions`), the across chain must add up to the section's height (a side view), and the rows take its
+> heights in order (monotone match). THE KERNEL (`bend_build._bar_hole_placements`) drills each row through the ONE
+> vertical leg whose flat band holds the hole, and refuses ALL when none or two could. The whole-page answer is kept
+> raw for its hole size (`穴は13φ` sits outside the crop); the stitch runs only when that answer says holes are drawn
+> and its own placement is refused. Switch `FACTORY_FACE_VIEW_STITCH`. LIVE: KS-452 holes 8 → 24 (L 7, Z 16, plate
+> 1), the 16 exactly where drawn (lower, upper, upper, lower per group); STEP without vs with holes 2,126,573.6 −
+> 2,119,777.7 = 6,795.9 mm³ = 16 · π · 6.5² · 3.2. Tests: 21 new; 18/18 mutants red (clutter and specks survived
+> first; the median-size rule proved redundant and was removed, as was a spacing rule that would reject dense
+> perforation). RULE: show a vision model ONE view at the page's own resolution and ask it to READ printed numbers;
+> never build from its counts — count from the pixels; never enlarge.
+> **SAME DAY — THE FACTORY'S PROCESSING MOVED TO saveenas@192.168.30.53 (RTX A5000 24 GB; user: "it has a better
+> gpu").** Its OS (Ubuntu 20.04, glibc 2.31) and CUDA 11.1 toolkit cannot run .206's venvs or build current llama.cpp,
+> so everything is a container: `ops/shinrai-box-docker-services.sh` (llama.cpp commit 992cb503, the same as .206,
+> built static for sm_86 in `nvidia/cuda:12.2.2-devel`; the Qwen files copied from .206 through the laptop, sha256
+> equal; 3 OCR replicas + balancer and ingest from the repo's Dockerfiles; published on 172.17.0.1 only), then
+> `ops/shinrai-factory-on-box.sh` as before. `--gpus` alone gave "Failed to initialize NVML: Unknown Error" (cgroupfs
+> v1) and llama.cpp ran silently on the CPU at 5 tok/s; naming `/dev/nvidia*` fixed it: 95 tok/s vs 55 on .206,
+> KS-452 152 s vs 278 s. 🔴 FOUND: THE SAME MODEL READS THE SAME PAGE DIFFERENTLY ON ANOTHER GPU — page 3 came back a
+> 258 × 53.5 plate instead of a 66.5 × 70 outline, and the bar-like gate (≥ 8:1, made for page 2's 650 × 20 strip)
+> never asked the section question: the L shipped flat. Gate removed (the section answer guards itself); test added,
+> the old gate in a mutant is red. RULE: a gate on the SHAPE of a model's first reading is a gate on its noise —
+> move the work to new hardware, re-run the corpus. Suites on .53 (throwaway td-api container): kernel 1759, vision
+> 1286 (+ the tests that read repo files outside /app, green locally). Corporate's plane and the laptop's Factory
+> tunnel still point at .206. 🔴 THE CORPUS SWEEP ON .53 IS NOT YET EQUAL TO .206 (same code): RK ok 4 holes, 7131 ok
+> 6, KS-452 24 (same) — but 7013 FAIL 7 holes (.206: 12), 1823 FAIL 11 (.206: 14), HT 7 holes / 1 error (.206: 4 / 2),
+> hand sketch 6 (.206: 2). OCR code and paddle versions are identical (OpenCV 5.1 vs 5.0); .53's ingest is the working
+> tree's (hardening only: zip-bomb guard, pages closed, pixel cap), .206's an older copy. Suspected: the model's
+> readings on another GPU (seen on KS-452 page 3). NOT YET DIAGNOSED — compare the two boxes' OCR text and VLM answers
+> page by page before relying on .53 for the corpus.
 
 > 🟢 **2026-11-23 (night) PROJECTS: ONE FOLDER PER PROJECT ACROSS MAIL, FILES, MEETINGS AND CHATS — BUILT AND LIVE.**
 > Plan and measured results: `docs/PROJECTS-PLAN.md`. Corporate only (403 elsewhere). Own tables (`projects`,
@@ -179,6 +219,36 @@
 > of "When is my tndrr interview? Is it today?": the date is right every time, but 2 of 3 still say "it is today" and
 > the third "it was yesterday" (3 days). RULE: when every input is correct and the answer is still wrong, more input
 > will not fix it — the next step is a deterministic check of the ANSWER (a stated "today" whose date is not today).
+> **BUILT THE SAME NIGHT — THE DATE CHECK** (`BE/src/lib/dateClaims.ts`, called in `agentRuntime.ts` beside the citation
+> check). When the answer's "today / tomorrow / yesterday / 本日 / 明日 / 昨日" and an explicit date in it disagree, or the
+> answer asserts "today" while a source it cites [n] meant another day by its own "today", ONE line is added under the
+> answer (`> **Date check:** today is Wednesday, 25 Nov 2026. Sunday, 22 Nov was 3 days ago, not today.` / `The "today"
+> in source [1] means the day it was sent, Sunday, 22 Nov — 3 days ago.`; Japanese for a Japanese answer). The answer is
+> never rewritten; the note rides the canonical `message` frame, so the page shows it and the stored turn keeps it.
+> Never flagged: quoted or negated words, "today is <today>", a date beside the word that agrees, a neighbouring
+> sentence's date about something else (it must share a word), sources the answer does not cite. Tests: unit 5 (all live
+> answers + 11 correct ones), `date-check.smoke` 3 through the real route (in the chain); 10/10 mutants red (one survived
+> first — reading uncited sources — case added). Server: Core unit 2,900/0, moat-loop and the other smokes green
+> (`ops/shinrai-box-tests.sh` now links the box's own Hermes for the moat test). LIVE, 7 runs: every "Yes, it is today"
+> answer got the note (incl. "today, Wednesday 25 Nov" via its source), both correct answers got none; seen rendered as
+> a quote block in the project dock. NOT COMMITTED.
+> **2026-11-26 — THREE LEFTOVERS FIXED, AND NO PROCESSING ON THE LAPTOP ANY MORE** (user: "make sure every processing
+> task is done on server only"). (1) Hermes's read tools gave the model Core's UTC: now local ISO + weekday + each mail's
+> `sent` age + the "today means the day it was sent" note (`shinrai_read/tools/_time.py`; zone = `SHINRAI_TIME_ZONE`,
+> which the bring-up now passes from Core's `SHINRAI_DEFAULT_TZ` exactly as for the gateway, else the box's zone). LIVE
+> on :8801: `sent_at 2026-11-22T11:56+05:30`, `sent: Sunday, 22 Nov 2026 — 4 days before today`. Tests 31 (3 new; the
+> test's import guard was narrowed — it had read our own missing module as "Hermes unavailable" and SKIPPED), 5/5
+> mutants red. (2) The status note's items carry the distance of every date written in them ("16th November 2026 [= 9
+> days ago]", `markDatesInText`; a year-less date counts from the day the mail was written). Live: "confirm attendance"
+> is gone, but the 9B still writes "prepare for or follow up on the KorInno interview" from a mail whose own text says
+> only "a meeting scheduled for now" — inputs right, model hedging. 3/3 mutants red. (3) The dock header said
+> `project-prj_…`; now "Projects · <name> · N items" (EN/JA). 2/2 mutants red.
+> 🔁 **THE PAGE SERVER IS BUILT ON THE BOX:** `bash ops/shinrai-fe-build-on-box.sh` (sync code → `next build` in the box's
+> copy, ~70 s vs ~5 min + failures here → fetch only the output → `ops/shinrai-fe-swap.ps1` stops :3137, keeps the old
+> build at `~/.shinrai/stack/next-previous`, swaps, starts via the one command, restores if /login does not answer;
+> `--restore` puts it back). Proven twice end to end, 2 min each. Mutation runs too: `ops/shinrai-box-mutate.py` (spec
+> in base64, run with the box's Hermes Python 3.12 — its system python3 is 3.5; matches CRLF files). Server results:
+> Core unit 2,901/0, page unit 717 (19 skipped)/0, Hermes 31/0, bring-up 29/0, all smokes green. NOT COMMITTED.
 
 > 🟢 **2026-11-23 THE MEET RECORDER WENT SILENT ON A WORD; EMAIL TIMES WERE UTC.** (1) The extension took ANY page text
 > mentioning "transcript" (a menu item, a tab, a tooltip) for Google's "Transcription started" notice and then stayed quiet
