@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calendarMatchesBlock, eventWords } from "../../src/lib/calendarMatches.ts";
+import { calendarMatchesBlock, eventWords, namedWords } from "../../src/lib/calendarMatches.ts";
 import type { CalendarEventRow } from "../../src/types/shinraiDb.d.ts";
 
 const ZONE = "Asia/Kolkata";
@@ -40,17 +40,32 @@ const CALENDAR = [
     ev("Lunch", "2026-11-26T07:30:00Z", "2026-11-26T08:30:00Z"),
 ];
 
-test("the Arkadhi question gets the Arkadhi event first, in local time, and the other interview after it", () => {
+test("the Arkadhi question gets the Arkadhi event, in local time, and not the other interview", () => {
     const got = calendarMatchesBlock(CALENDAR, "When is my Arkadhi interview?", NOW, ZONE);
     assert.ok(got);
     const lines = got.block.split("\n").filter((l) => l.startsWith("- "));
-    assert.deepEqual(lines, [
-        "- Arkadhi MTS Interview (Ansh Gupta): Wednesday, 2 Dec 2026, 19:30–20:00 — in 6 days · Google Meet",
-        "- Interview: Sunday, 22 Nov 2026, 15:00–15:30 — 4 days ago",
-    ]);
+    assert.deepEqual(lines, ["- Arkadhi MTS Interview (Ansh Gupta): Wednesday, 2 Dec 2026, 19:30–20:00 — in 6 days · Google Meet"]);
     assert.match(got.block, /today is Thursday, 26 Nov 2026/);
     assert.match(got.block, /^<<<BEGIN-UNTRUSTED-CALENDAR-DATA>>>/);
     assert.match(got.block, /<<<END-UNTRUSTED-CALENDAR-DATA>>>$/);
+});
+
+test("a name no event title holds gives no block, not the other events that share a word", () => {
+    // Live 2026-11-26: given both interviews, the model answered "Yes, you have a Google interview".
+    assert.equal(calendarMatchesBlock(CALENDAR, "Do I have a Google interview scheduled?", NOW, ZONE), null);
+});
+
+test("a name that opens the question is not taken for one; the words still match, best first", () => {
+    const got = calendarMatchesBlock(CALENDAR, "Arkadhi interview: when?", NOW, ZONE);
+    assert.ok(got);
+    assert.equal(got.count, 2);
+    assert.match(got.block.split("\n")[2]!, /^- Arkadhi MTS Interview/);
+});
+
+test("names are capitalised words that do not open a sentence", () => {
+    assert.deepEqual(namedWords("When is my Arkadhi MTS interview? Is it on Google Meet?"), ["arkadhi", "mts", "google", "meet"]);
+    assert.deepEqual(namedWords("When is my interview?"), []);
+    assert.deepEqual(namedWords("Do I have anything on Friday?"), []);
 });
 
 test("an upcoming match comes before a past one with as many words in common", () => {

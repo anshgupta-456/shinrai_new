@@ -295,6 +295,42 @@ settings). 15 mutants, all caught. GBrain suite 729 pass (+1 Windows-only `chmod
   preview took Core's 404 for a format problem. It now says "Document not found" / 「文書が見つかりません」
   (`frontend/src/lib/citations/previewMode.ts`, tested, 3 mutants caught).
 
+## Round 4 (2026-11-26) — a citation must hold its claim; a refusal should not list what it found
+Live, asked about an interview no excerpt mentioned, the Assistant said so and then listed the mail it had been shown, each
+line cited, every chip "Supported 100%". Two separate faults.
+
+**1. The verifier checked only the number.** A marker was *supported* whenever its number named a source of the turn and
+no figure beside it was missing from that source, so every claim without a figure passed at 100%. Now the claim's own words
+must be in its source (`citationLadder.claimSupport`, `claimsByRef`). Measured offline on the stored answers (no model run):
+each correct answer's claims against the e-mail that holds them, and the same claims against the best-ranked *other*
+document in that answer's sources — the closest wrong source.
+
+| Share of the claim's words in the source | Dev, right e-mail (191) | Dev, other document (172) | Held-out, right (114) | Held-out, other (94) |
+|---|---|---|---|---|
+| below 0.2 → *unsupported* | 2.1% | 66.9% | 1.8% | 58.5% |
+| below 0.4 → at most *partial* | 9.9% | 89.5% | 7.9% | 88.3% |
+
+The first version judged only the sentence before a marker and called 32% of correct citations less than supported: the
+sentence before a marker is often a pointer (*"These details are found in the email forwarded by…"*) with the facts above
+it. The claim is now that sentence or everything written since the previous marker (a list item stands alone), and figures
+count as words. The thresholds were picked on the dev set and held on the held-out set. Not judged by words: claims with
+fewer than two words to check, an English claim about a Japanese source or the reverse, turns that used a tool.
+
+**2. The no-answer wording.** The grounded task's last line became *"If no excerpt answers the question, say so plainly in
+one sentence. Do not list, summarise or cite excerpts that do not answer it."* Held-out, 37 of the 44 questions the corpus
+cannot answer (the VPN dropped before the other 7 and before the 132 answerable ones). The judge model is not a stable
+measure here: two refusals that were *abstained* before came back *incorrect* with the same meaning. Counted
+deterministically (the opening-sentence refusal test of `citationLadder.isRefusal`):
+
+| Same 37 questions | Refusals | …that go on to list | …that cite [n] | Characters after the refusal |
+|---|---|---|---|---|
+| Before | 32 | 10 | 12 | 373 |
+| After | 32 | 5 | 9 | 284 |
+
+It halves the listing and does not change how often the model refuses; it does not stop it summarising in prose. **Not yet
+measured: the 132 answerable questions** (a wording change once cost ~2 points there, round 3). Results:
+`.dev-data/evals/corporate-rag-ho/results-directive-base/` (complete) and `results-directive-new/` (absent only).
+
 ## Retrieval vs a plain keyword search
 A BM25 keyword search over the same files (what "search the mailbox yourself" does) scored hit@1 **97.7%** on the dev
 set; SHINRAI now scores **97.7%** too (96.8% in the first run), and on the held-out set **96.2% vs 93.9%** for BM25.

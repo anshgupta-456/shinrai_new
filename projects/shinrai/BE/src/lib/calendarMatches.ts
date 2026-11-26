@@ -76,6 +76,25 @@ export function eventWords(text: string): string[] {
     return [...out];
 }
 
+/**
+ * The names in a question: Latin words written with a capital that do not open a sentence ("Arkadhi", "Google", "MTS"), as
+ * event words. A question that names something is about that thing: live 2026-11-26, "Do I have a Google interview scheduled?"
+ * was given the two interviews in the calendar (neither is Google's) and answered "Yes, you have a Google interview".
+ */
+export function namedWords(text: string): string[] {
+    const out = new Set<string>();
+    for (const m of text.matchAll(LATIN_WORD)) {
+        const raw = m[0].replace(/^['’-]+|['’-]+$/g, "");
+        if (!/^\p{Lu}/u.test(raw) || raw.length < 2) continue;
+        const before = text.slice(0, m.index ?? 0).replace(/[\s"'“”‘’(*_]+$/u, "");
+        if (before === "" || /[.!?:\n]$/.test(before)) continue; // opens a sentence: capitalised for that alone
+        const s = stem(raw);
+        if (s.length < 2 || STOP_EN.has(raw.toLowerCase()) || STOP_EN.has(s)) continue;
+        out.add(s);
+    }
+    return [...out];
+}
+
 /** How many of the question's words the event's title holds. */
 function matchedWords(question: string[], title: string): number {
     const titleWords = new Set<string>();
@@ -125,10 +144,17 @@ export function calendarMatchesBlock(
 ): { block: string; count: number } | null {
     const words = eventWords(question);
     if (words.length === 0) return null;
+    // A question that names something gets only the events whose title holds one of its names, or none at all.
+    const names = namedWords(question);
     const nowMs = now.getTime();
     const scored = events
-        .map((e) => ({ e, hits: matchedWords(words, e.title || ""), start: Date.parse(e.starts_at) }))
-        .filter((s) => s.hits > 0 && !Number.isNaN(s.start))
+        .map((e) => ({
+            e,
+            hits: matchedWords(words, e.title || ""),
+            named: names.length === 0 || matchedWords(names, e.title || "") > 0,
+            start: Date.parse(e.starts_at),
+        }))
+        .filter((s) => s.hits > 0 && s.named && !Number.isNaN(s.start))
         .sort((a, b) => {
             if (a.hits !== b.hits) return b.hits - a.hits;
             const aUp = a.start >= nowMs - 3_600_000;

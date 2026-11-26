@@ -216,7 +216,13 @@ one-shot call. The store records which version of each thread the Brain holds (`
 the thread's `last_message_at` when it was indexed). `catchUpEmailBrainIndex()` indexes every thread
 whose entry is missing or behind, newest first, 25 per pass, and stops at the first refusal. Both sync
 paths call it after a sync, and the poller calls it every tick, so threads synced during an outage are
-indexed when the Brain is back. A thread that has not changed is never indexed again. An attachment
+indexed when the Brain is back. A thread that has not changed is never indexed again — unless the form
+of its text has: `email_brain_index.text_format` records it, and a thread indexed in an older form than
+`EMAIL_BRAIN_TEXT_FORMAT` (`db/shinraiDb.ts`) is pending again, after the new mail. Raise that number
+whenever the text built for a thread changes. (2026-11-26: a "plain text" part that is really an HTML
+page was being read as HTML, but only for mail indexed after that fix; 1,532 of 6,916 threads still
+held `<!DOCTYPE html PUBLIC …` and a screen of blank lines as their Brain text, and the Assistant showed
+them that way. The column's arrival marked those threads once; 25 per tick, about three hours.) An attachment
 that met a down service is retried the same way (see [After a restart](#after-a-restart)).
 
 **What one thread's entry holds.** One Brain document per thread, and GBrain *replaces* a document

@@ -333,8 +333,27 @@ POST /agent/chats/:id/turn                                      [routes/chats.ts
     ├── workspaceBlock ........ cross-page workspace facts
     ├── briefing .............. connector facts (cached 60s per ns)
     ├── actionsBlock .......... open actions (read-only)
+    ├── calendarMatchesBlock .. calendar events the message names, local times
+    │                           (Corporate, not in a project turn; lib/calendarMatches.ts)
     └── episodic + handover ... prior turns, agent handovers
 ```
+
+The Brain holds files and mail, not the calendar, and the model opened the calendar only when told to: on
+2026-11-26 "When is my Arkadhi interview?" was answered "I cannot find any information" beside the event. So the
+synced calendar (90 days back to a year ahead) is searched for events whose **title** shares a distinctive word with
+the message (question words, weekdays, months and "meeting/call/event/calendar" do not count; Japanese by katakana and
+kanji runs). A capitalised name in the message ("Google", "Arkadhi") must be in the title: given both interviews for
+"Do I have a Google interview?", the model said "Yes". At most five events, upcoming first, each with its day, its
+times in the user's zone and how far that is from today.
+
+**Citations** (`lib/citationLadder.ts verifyCitations`). A marker is checked three ways: its number must name a source
+of this turn, a figure beside it must be in that source, and — new 2026-11-26 — its claim's words must be in that
+source (`claimSupport`: distinctive words, figures, Japanese character pairs; the claim is the sentence it ends and
+everything written since the previous marker, or its list item alone). Before, every claim without a figure was
+"supported, 100%". The share decides: ≥ 0.4 supported, ≥ 0.2 partial, below that unsupported, and it is the score
+shown. Not judged by words (marker and figures only): a claim with fewer than two words to check, an English claim
+about a Japanese source or the reverse, and any turn that used a tool (tool results number their own sources). The
+measurement behind the thresholds is in `testdata/evals/corporate_rag_result.md`.
 
 ### 4.2 GBrain `/search` — the retrieval funnel
 

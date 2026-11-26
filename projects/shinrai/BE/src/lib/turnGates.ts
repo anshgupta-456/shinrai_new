@@ -62,8 +62,10 @@ export const GROUNDED_TASK_DIRECTIVE = [
         "Do not open with a table or a shinrai-viz block.",
     // 2026-11-26: asked about an interview no excerpt mentioned, the Assistant said so and then listed the excerpts it had been
     // shown instead, each cited ("NIT BHOPAL PLACEMENT STATS 2026 [1]", "Instagram chat leak discussion [3]") — sources that
-    // answer nothing, shown as if they did. Measured before keeping it: see testdata/evals/corporate_rag_result.md.
-    "If no excerpt answers the question, say so plainly in one sentence. Do not list, summarise or cite excerpts that do not answer it. Do not invent.",
+    // answer nothing, shown as if they did. Measured on 37 held-out questions the corpus cannot answer: refusals that list
+    // excerpts 10 → 5, cite one 12 → 9, refusals unchanged (testdata/evals/corporate_rag_result.md round 4). NOT YET measured
+    // on the answerable questions: run the held-out answer phase and revert this line if accuracy drops.
+    "If no excerpt answers the question, say so plainly in one sentence and stop there: do not go on to describe the excerpts. Do not invent.",
 ].join(" ");
 
 export function groundedTaskDirective(grounded: boolean): string | null {
