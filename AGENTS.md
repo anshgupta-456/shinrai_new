@@ -240,7 +240,38 @@
 > dimension (`thickness`) must name its part before parts are joined; the model's PARKED readings (`plate.d1`) are
 > evidence — tie them to what they measure before calling a position a guess; a size the sheet writes once for every
 > part on it reaches each part crop, or the crops lose it; when a step resizes a part, everything laid out on the old
-> size must be looked at again. NOT COMMITTED.
+> size must be looked at again. (Committed and pushed to branch 2026-11-26 as 3eba67a7 / aa4d2430.)
+> **THEN (user: "fix the issues … make the pipeline much better") — HT's channel and Ø10, KS-452 error-free.**
+> (1) HT part 2's `10φ` read as Ø100: `plate_face.phi_read_as_zero` measures the ring DRAWN at the hole (Hough in two
+> radius bands, a ring counts only if ≥ 90 % of its circumference is on ink — a sketch also yields 200 px phantom
+> circles strung through its lines), at the scale of the plate's own outline (`outline_for`: the largest box within
+> 1.4× of the plate's proportions and under half the image — the page frame on 1823 p2 was taken first). Corrected
+> only for a size ending in 0, ≥ 20, taking ≥ 60 % of the plate's short side, when the size without its 0 agrees with
+> the drawn one within 2× (agreement makes the stated size ≥ 5× too big, so no separate "contradicted" rule — a mutant
+> showed it redundant). LIVE: "drawn about 10.2 mm" → Ø10; 1823's Ø30 bore never a suspect. Switch
+> `FACTORY_DRAWN_HOLE_SIZE`. (2) KS-452's `feature_count_underfit` ("~52 called out" vs 42) was ten of the model's
+> dimensions about hole ids it never made or that the chain lane replaced: once the chains place every drawn mark,
+> those are parked `_superseded` (the cross-check's convention). (3) KS-452 plate B still took `8t` as 8 mm: the OCR
+> also lists the chain a number per line (`n4 80` / `8t` / `14`); a token alone on its line between lines of bare
+> numbers is now a column of numbers. Measured on every stored job's text: only KS-452's 14 page texts change
+> (8 → none), 125 others identical. Both plates t3.2. (4) HT part 1 is a CHANNEL with no word for it: the bend look is
+> now also asked when the part's own note replaced a model "thickness" ≥ 3× the gauge and ≤ the short side (HT: 44
+> vs 6 — the flange height); the plan view's flange WALLS are found in pixels (`plate_face.drawn_bend_edges`: a second
+> line within 1.5 gauges inside an edge, measured from the hand-ruled outline itself; 3 gauges took HT's hole-row
+> centre lines for walls); two flanges are built when their walls are drawn (7013's bracket shows at most one), and
+> when the plan draws walls on ONE opposite pair the flanges go there at the height the model gave — the model said
+> one 44 mm flange on the BOTTOM edge. LIVE: 150 × 44 channel, 6 mm walls with bends, 90 long, its 5 holes through
+> the web. (5) Two bugs that appeared once a joined document held a formed part: the verifier took the FIRST
+> extrude (the channel's 150 mm length) as the material of the other plate's Ø10 (`hole_smaller_than_material`) —
+> now each hole is judged against the flat body it sits in; and `resolve`'s one-plate rule read the channel's own
+> OCR `.t` (6) as the drawing's reading for the other plate (4) — now another body's `.t` is not this one's.
+> RESULT, full sweep on .53: 7 / 8 as before (RK, 7131, 7013, 1823, HT, saddle, KS-452 ok; hand sketch gap) — KS-452
+> now with NO errors, HT formed correctly with no errors. Tests on .53: kernel 1824 + 87 repo-layout / 0, vision
+> 1365 + 1 / 0; 14 + 1 mutants red (3 survived first: one redundant rule removed, two tests sharpened).
+> NOT DONE — the hand sketch (normaldrawing_2): page 1 stacks parts ① and ② vertically and the splitter only splits
+> side-by-side parts (so ② is set aside); ① has a chamfer and a notch (not rectangles: the outline finder needs
+> rectangles); part ③'s Ø4.2 holes are not dimensioned at all; the slots are diagonal. Each is a lane of its own.
+> NOT COMMITTED.
 
 > 🟢 **2026-11-23 (night) PROJECTS: ONE FOLDER PER PROJECT ACROSS MAIL, FILES, MEETINGS AND CHATS — BUILT AND LIVE.**
 > Plan and measured results: `docs/PROJECTS-PLAN.md`. Corporate only (403 elsewhere). Own tables (`projects`,
