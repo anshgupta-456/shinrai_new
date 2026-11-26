@@ -15,6 +15,28 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-11-26 CORPORATE ANSWERS: THE CALENDAR REACHES THE TURN, A CITATION MUST HOLD ITS CLAIM, MAIL INDEXED AS RAW
+> HTML IS INDEXED AGAIN.** After the user reconnected Google, "When is my Arkadhi interview?" was answered "I cannot find
+> any information" beside the event in the synced calendar, then listed unrelated retrieved mail with [n] chips all reading
+> "Supported 100%", one showing `<!DOCTYPE html PUBLIC …` and a screen of blank lines as its text. (1) The Brain holds files
+> and mail, not the calendar, and the model opened the calendar only when told to: `lib/calendarMatches.ts` puts the events
+> whose TITLE shares a distinctive word with the message into the turn (fenced, local times, "in 6 days"), Corporate only,
+> never in a project turn; a capitalised name in the message must be in the title (given both interviews for "Do I have a
+> Google interview?", the 9B said "Yes"). LIVE: both questions answered right. (2) `verifyCitations` checked only that the
+> number named a source: now the claim's words must be in it (`claimSupport`, ≥ 0.4 supported, ≥ 0.2 partial), measured on
+> stored eval answers — right e-mail 1.8–2.1% unsupported, closest wrong document 58–67% (was 100% supported for both);
+> not when a tool ran. (3) A text part that is really an HTML page was converted only for mail indexed after that fix:
+> `email_brain_index.text_format` (+ `EMAIL_BRAIN_TEXT_FORMAT`) re-queued 1,532 of 6,916 threads once; 25 per tick (~3 h),
+> re-indexed ones checked clean. (4) The grounded task's no-answer line now says not to list, summarise or cite excerpts
+> that do not answer: on 37 held-out no-answer questions listing 10 → 5, refusals unchanged — **the 132 answerable
+> questions are NOT measured yet (the VPN dropped mid-run): run `corporate_rag_eval.mts --phase answer --results
+> results-directive-new` on corporate-rag-ho and compare with `results-directive-base` (91.7% correct); revert that one
+> line in `turnGates.ts` if it drops.** RULES: a check that can only say yes is not a check — measure it on a known-wrong
+> case (here: the same claim against another document); an eval judge model is not a stable refusal counter — count
+> refusals deterministically; a fix to how data is stored must also reach the data stored before it. Tests (all on the
+> box): unit 2,932/0, tsc clean, `calendar-citations.smoke` 4 (in the chain) + 10 related smokes green, 17/17 mutants red.
+> NOT COMMITTED.
+
 > 🟢 **2026-11-24 FACTORY: A FORMED PART IS ANY SECTION, NOT AN L — ONE GENERAL SHEET-METAL BUILDER (`kernel/factory_kernel/sheet_form.py`).**
 > Every bent part was hard-wired as a single 90° L at every layer: the constraint graph wrote a fixed six-point polygon,
 > the bend look asked for ONE flange, `bend_build` made one L and **dropped every hole of the plate**, and both emitters
@@ -148,6 +170,29 @@
 > tree's (hardening only: zip-bomb guard, pages closed, pixel cap), .206's an older copy. Suspected: the model's
 > readings on another GPU (seen on KS-452 page 3). NOT YET DIAGNOSED — compare the two boxes' OCR text and VLM answers
 > page by page before relying on .53 for the corpus.
+> **DIAGNOSED AND FIXED THE SAME DAY — EVERY LOSS ON .53 WAS A DETERMINISTIC STEP UNDOING A CORRECT MODEL ANSWER.**
+> The model's answers differ between the two GPUs (numerics flip greedy near-ties), and on .53 they were as good or
+> better; three rules downstream were too narrow for a reading they had never seen. (1) 1823 page 1: the model wrote
+> the 80 × 80 plate as a closed four-line `path`; the stated-hole search, hole marks, corner radii and bend look all
+> require ONE `rect`, so they stepped aside (4 Ø5 holes, R5 corners lost). `kernel/factory_kernel/outline_rect.py`
+> `canonical_rects`: a path/polygon whose corners are exactly its bounding box becomes a `rect` (same id), applied
+> where `_bend_from_look` and `_read_plate_from_page` begin. (2) 7013's 18 × 500 strip: the model listed all 7 holes;
+> the sheet's text says only `φ7 φ10`, so `feature_cap` expected 2, allowed 6 and cut 7 to 2 — blind to the `80`
+> pitch chain the model read (and the pitch layout trusts). `_pitch_chain_count`: a linear value read ≥ 2× on the
+> holes implies k + 1 holes, never more than fit ((n − 1) × pitch ≤ the plate's LONGEST span), so a runaway list is
+> still cut. (3) 1823 page 2: the pitch layout laid a Ø30 bore + four Ø5.5 corner holes, all placed right, onto a
+> 2-cell "chain" of the small numbers bound to h1/h2 and deleted three; its guard against shrinking read holes only
+> recognised holes with NO position source, and the shared normalizer stamps every model hole `vlm_proposed` (the
+> guard was dead). Now `""` and `vlm_proposed` both count as a reading; only `midline_default` stand-ins may be
+> re-laid. Found by replaying the stored raw answer through the post-model steps one by one inside the container
+> (`trace/extractions/*.json` keep `parsed`; stage traces keep no IR versions). RESULT on .53: RK ok 4 · 7131 ok 6 ·
+> 7013 ok 12 (was 7) · 1823 ok 14 (was 11) · KS-452 24 · HT gap 7 holes (6 stated) · hand sketch gap 7 (14 stated).
+> Tests: 16 new (kernel); 2 + 4 mutants red (one survived first: a single value counted as a chain — test sharpened).
+> Suites on .53: kernel 1775, vision 1288 (+ the container-only file tests). The SAME code on .206: RK 4, 7131 6, 7013
+> 12, 1823 14, KS-452 24, HT 4 / 2 errors, hand sketch 2 — identical to before the fixes. The boxes now agree on every
+> passing drawing and differ only on the two known gaps, where .53 is nearer the stated counts; .53 is ~2× faster
+> (KS-452 162 s vs 337 s). RULE: when a model's answer improves and the part gets worse, look downstream — a rule
+> tuned on one model's habits is a rule about that model.
 
 > 🟢 **2026-11-23 (night) PROJECTS: ONE FOLDER PER PROJECT ACROSS MAIL, FILES, MEETINGS AND CHATS — BUILT AND LIVE.**
 > Plan and measured results: `docs/PROJECTS-PLAN.md`. Corporate only (403 elsewhere). Own tables (`projects`,
