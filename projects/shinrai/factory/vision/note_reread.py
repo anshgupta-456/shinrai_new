@@ -61,14 +61,19 @@ def note_reread_enabled() -> bool:
 
 
 #: The question. One region, one answer, an explicit way to say no.
+#: MEASURED 2026-11-26 on 013-260303-4586-HT (two parts, handwritten `SUS304 (2B) 6ᵗ-1` and `4ᵗ-1`, the t small and
+#: raised): asked only about size notes like '9t x 100 x 360', the model found no note on part 1 and read part 2 as
+#: 10 mm, 270 wide; told that a material note carries the thickness with a raised t and a quantity after it, it read
+#: 6 and 4 (and 150 x 90, 170 x 125) twice each, and still 9 / 9 on the 3d_3_2 and 3d_4_1 notes this was made for.
 PROMPT = (
-    "This is part of a Japanese engineering drawing or steel order form. Somewhere in it "
-    "a note or a table row states the MATERIAL SIZE: a plate thickness and the two "
-    "outline dimensions, for example '9t x 100 x 360' or a row under a header like "
-    "'A x B x a x b ... 板厚 数量'.\n"
+    "This is part of a Japanese engineering drawing or steel order form. Somewhere in it a note states the "
+    "MATERIAL and its THICKNESS, often with the quantity: for example '9t x 100 x 360', a row under a header like "
+    "'A x B x a x b ... 板厚 数量', 'SS400 t3.2', or 'SUS304 (2B) 6t-1' where 6t means 6 mm thick and -1 means one "
+    "piece. In handwriting the t is often written small and raised after the number, like a superscript.\n"
     "Reply with ONLY a JSON object: "
     '{"thickness_mm": <number or null>, "span_a_mm": <number or null>, '
     '"span_b_mm": <number or null>}\n'
+    "thickness_mm is the number the t belongs to -- never a dimension drawn on the part, never the quantity. "
     "Use only digits that are actually written. Do not infer, do not convert, do not "
     "guess a decimal point. If you cannot read the note, reply {} and nothing else."
 )

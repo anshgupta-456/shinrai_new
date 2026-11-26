@@ -1159,8 +1159,113 @@ def _without_relief(ir: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+async def _plate_from_chains(
+    ir_dict: dict[str, Any], *, page: Path, sheet: "Path | None" = None,
+    origin: "tuple[int, int] | None" = None,
+) -> dict[str, Any]:
+    """The plate's size and holes from its drawn view and the chains printed around it (`plate_face`), or the IR
+    as it was. ``sheet``/``origin``: the whole page and where ``page`` sits on it, when ``page`` is a part crop."""
+    try:
+        from plate_face import apply_to_ir, plate_chains_enabled, read_plate
+
+        if not plate_chains_enabled():
+            return ir_dict
+        rects = [e for e in ir_dict.get("entities") or [] if isinstance(e, dict) and e.get("kind") == "rect"]
+        if len(rects) != 1:
+            return ir_dict
+        model_size = (float(rects[0].get("width") or 0), float(rects[0].get("height") or 0))
+        found = await read_plate(page, sheet=sheet or page, origin=origin if sheet is not None else None,
+                                 model_size=model_size)
+        if isinstance(found, str):
+            print(f"[factory] plate chains: {found}", flush=True)
+            return ir_dict
+        out = apply_to_ir(ir_dict, found)
+        rec = (out.get("metadata") or {}).get("plate_from_chains") or {}
+        if not rec.get("holes"):
+            # the model's holes stay; any the new size leaves off the part are laid out on it again
+            from factory_kernel.hole_normalize import relay_off_plate_holes
+
+            out, relaid = relay_off_plate_holes(out)
+            if relaid:
+                out = {**out, "clarify": [*(out.get("clarify") or []), *relaid]}
+        print(f"[factory] plate chains: {model_size[0]:g} x {model_size[1]:g} -> {found['width']:g} x "
+              f"{found['height']:g} from the printed chains; "
+              + (f"{rec.get('holes')} hole mark(s) placed on them, Ø{rec.get('diameter'):g} "
+                 f"(size from the {rec.get('diameter_from')})" if rec.get("holes")
+                 else f"no holes placed ({rec.get('why_no_holes') or 'none drawn'})"), flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- a plate we cannot read this way stays as it was
+        print(f"[factory] plate chains skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir_dict
+
+
+async def _thickness_from_sheet_note(
+    ir_dict: dict[str, Any], *, sheet: Path, cache: dict[str, Any]
+) -> dict[str, Any]:
+    """A part crop that read no thickness of its own takes the one its SHEET's note states for its parts.
+
+    MEASURED 2026-11-26 on KS-452 page 1: `・t3.2 切板 (ミガキ) 穴は13φ` is written once above both plates and is in
+    neither crop, so each plate's own note re-read found nothing and the model's chain numbers (16, 25) shipped as
+    the thickness. Only for a lone flat plate, only when its own reading found no note and the text no gauge (a
+    part's own note -- 4586-HT's `6ᵗ` and `4ᵗ` -- always wins); the sheet is asked once (``cache``).
+    """
+    try:
+        from note_reread import note_reread_enabled, read_size_note
+
+        meta = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+        if not note_reread_enabled() or meta.get("size_note_reread"):
+            return ir_dict
+        rects = [e for e in ir_dict.get("entities") or [] if isinstance(e, dict) and e.get("kind") == "rect"]
+        adds = [o for o in ir_dict.get("ops") or [] if isinstance(o, dict) and o.get("kind") == "extrude"
+                and str(o.get("op") or "add").lower() == "add"]
+        if len(rects) != 1 or len(adds) != 1 or str(adds[0].get("profile") or "") != str(rects[0].get("id") or ""):
+            return ir_dict
+        pid = str(rects[0].get("id"))
+        dims = [d for d in ir_dict.get("dimensions") or [] if isinstance(d, dict)]
+
+        def _is_thickness(d: dict) -> bool:
+            tid, tgt = str(d.get("id") or "").lower(), str(d.get("target") or "").lower()
+            return tid in {"ocr_thickness", "thickness", "t"} or tgt in {"thickness", "t", f"{pid.lower()}.t"}
+
+        if any(_is_thickness(d) and str(d.get("source") or "") in ("ocr_callout", "operator", "ink_span")
+               for d in dims):
+            return ir_dict                                  # the text (or a person) gave one: not argued with
+        key = str(sheet)
+        if key not in cache:
+            cache[key] = await asyncio.to_thread(read_size_note, sheet)
+        note = cache[key] or {}
+        if "thickness_mm" not in note:
+            return ir_dict
+        t = float(note["thickness_mm"])
+        was = float(adds[0].get("height") or 0)
+        if abs(t - was) <= 1e-9:
+            return ir_dict                                  # already that gauge: nothing to say (7013: 4.5 -> 4.5)
+        out = dict(ir_dict)
+        out["ops"] = [{**o, "height": t} if o is adds[0] else o for o in ir_dict.get("ops") or []]
+        out["dimensions"] = [d for d in dims if not _is_thickness(d)] + [
+            {"type": "linear", "id": "note_thickness", "value": t, "target": f"{pid}.t", "source": "vlm"}]
+        meta = dict(meta)
+        meta["size_note_reread"] = {"thickness_mm": t, "was": was, "from": "sheet"}
+        meta["thickness_source"] = "size_note_vlm"
+        out["metadata"] = meta
+        out["clarify"] = [*(ir_dict.get("clarify") or []), {
+            "code": "thickness_from_size_note",
+            "message_en": (f"This part's thickness is the {t:g} mm the sheet's material note states for its parts "
+                           f"(the model was using {was:g}). Confirm against the sheet before quoting."),
+            "message_ja": (f"この部品の板厚は、図面の材料記載が部品に対して示す {t:g} mm としました"
+                           f"（従前は {was:g}）。見積前に図面でご確認ください。"),
+        }]
+        print(f"[factory] sheet note: thickness {was:g} -> {t:g} (the note written once for the sheet's parts)",
+              flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- a note we cannot read leaves the part as it was
+        print(f"[factory] sheet note skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir_dict
+
+
 async def _read_plate_from_page(
-    ir_dict: dict[str, Any], *, page: "Path | None", text: str
+    ir_dict: dict[str, Any], *, page: "Path | None", text: str,
+    sheet: "Path | None" = None, origin: "tuple[int, int] | None" = None,
 ) -> dict[str, Any]:
     """What a flat plate's page shows that its text does not: where a centred column of holes sits,
     and which corners are rounded.
@@ -1185,13 +1290,21 @@ async def _read_plate_from_page(
                   f"({[e.get('kind') for e in ir_dict.get('entities') or []]}, "
                   f"{[o.get('kind') for o in ir_dict.get('ops') or []]})", flush=True)
             return ir_dict
+        # THE PLATE'S PRINTED CHAINS FIRST: where they settle its size, nothing below may re-test that size against
+        # the ink (a hand sketch is not to scale), and where they place its holes, nothing below re-places them.
+        chained = await _plate_from_chains(ir_dict, page=Path(page), sheet=sheet, origin=origin)
+        settled = chained is not ir_dict
+        ir_dict = chained
+        holes_placed = settled and bool(((ir_dict.get("metadata") or {}).get("plate_from_chains") or {}).get("holes"))
         if not (switch_on("FACTORY_CORNER_RADII", default=True) or switch_on("FACTORY_HOLE_COLUMN", default=True)):
             return ir_dict
         proposed = await ask_callouts(Path(page)) or {}
-        out = await asyncio.to_thread(
+        if holes_placed:
+            return _apply_corner_radii(ir_dict, image_path=page, text=text, extra_radii=proposed.get("radii"))
+        out = ir_dict if settled else await asyncio.to_thread(
             _apply_extent_and_stated_holes, ir_dict, image_path=page, text=text,
             extra_numbers=proposed.get("numbers"))
-        extent_fixed = out is not ir_dict
+        extent_fixed = settled or out is not ir_dict
         completed = await asyncio.to_thread(
             _complete_stated_holes, out, image_path=page, text=text,
             extra_diameters=proposed.get("diameters"))
@@ -3134,6 +3247,10 @@ async def _run_factory_fugu_pipeline(
                 # see its docstring for what separates them from a frame or a view.
                 _reads: list[tuple[int, Path]] = []
                 _panel_text: dict[Path, str] = {}
+                # Where each part crop sits on its page: a plate's chains are read off the PAGE (`plate_face`),
+                # because the crop can cut through them.
+                _crop_on: dict[Path, tuple[Path, tuple[int, int]]] = {}
+                _sheet_notes: dict[str, Any] = {}
                 for index, page_img in enumerate(vision_images, start=1):
                     _reads.append((index, page_img))
                     _parts = _parts_on_page(page_img, _parts_seen.get(index))
@@ -3159,6 +3276,7 @@ async def _run_factory_fugu_pipeline(
                         )
                         if _made is not None:
                             _crops.append(_made[0])
+                            _crop_on[_made[0]] = (page_img, _made[1])
                             _panel_text[_made[0]] = _text_inside_crop(
                                 payload, _made, index, image_path
                             )
@@ -3246,12 +3364,19 @@ async def _run_factory_fugu_pipeline(
                         )
                         _bent_text = chr(10).join(t for t in (_own, _page_text) if t)
                         if _bent is None:
-                            _bent = await _read_plate_from_page(ir_d, page=page_img, text=_bent_text)
+                            _sheet_page, _origin = _crop_on.get(page_img, (None, None))
+                            _bent = await _read_plate_from_page(ir_d, page=page_img, text=_bent_text,
+                                                                sheet=_sheet_page, origin=_origin)
                             _bent = None if _bent is ir_d else _bent
                         if _bent is not None:
                             _pb = parse_sketch_ir(_bent)
                             if _pb.ir is not None:
                                 ir_d = _pb.ir.model_dump(mode="json")
+                        if page_img in _crop_on:
+                            _noted = await _thickness_from_sheet_note(
+                                ir_d, sheet=_crop_on[page_img][0], cache=_sheet_notes)
+                            if _noted is not ir_d and parse_sketch_ir(_noted).ir is not None:
+                                ir_d = _noted
                     if _own and ir_d:
                         from factory_kernel.merge import apply_printed_gauge, harvest_sheet_thickness
 
@@ -4735,7 +4860,19 @@ def apply_sheet_corrections(
     The chain also establishes the SHEET's scale, which is what lets the relief tell a
     real dimension stack from three numbers that happen to share an x.
     """
+    def _plate_size(doc: dict[str, Any]) -> tuple[Any, Any] | None:
+        rect = next((e for e in doc.get("entities") or [] if isinstance(e, dict) and e.get("kind") == "rect"), None)
+        return (rect.get("width"), rect.get("height")) if rect else None
+
+    size_before = _plate_size(ir)
     ir, notes = apply_chain_cross_check(ir, payload=payload)
+    if _plate_size(ir) != size_before:
+        # The holes were laid out on the plate the chains just replaced (normaldrawing_2 p2: 130 -> 110 left two
+        # holes at y = 116 and 125); the ones now off the part are laid out again on the plate that exists.
+        from factory_kernel.hole_normalize import relay_off_plate_holes
+
+        ir, relaid = relay_off_plate_holes(ir)
+        notes = [*notes, *relaid]
     ir_before_arc = ir
     try:
         linears, _ = _positioned_numbers(payload)
@@ -5391,6 +5528,7 @@ def apply_cv_and_bolt_repair(
     from factory_kernel.hole_normalize import (
         promote_flush_bosses_to_holes,
         promote_inner_circles_to_holes,
+        reconcile_grid_pitches,
         reconcile_pitch_bound_as_coordinate,
     )
     from factory_kernel.hole_pattern import parse_hole_pattern as _php
@@ -5403,6 +5541,8 @@ def apply_cv_and_bolt_repair(
     # divergence the docstring above describes. Idempotent, so the main route's own
     # normalize pass having already settled it costs nothing.
     ir, pitch_notes = reconcile_pitch_bound_as_coordinate(ir)
+    ir, grid_notes = reconcile_grid_pitches(ir)
+    pitch_notes = [*pitch_notes, *grid_notes]
     # A circle drawn inside the part that no op extrudes is a bore, and every emitter
     # ignores it -- so it becomes a hole here, once, where all of them can see it.
     ir, promoted_bores = promote_inner_circles_to_holes(ir, position_source="vlm_proposed")

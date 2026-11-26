@@ -488,9 +488,38 @@ def _shift_side_cut(cut: dict[str, Any], dx: float) -> dict[str, Any]:
     return out
 
 
+def _lone_flat_profile(ir: dict[str, Any]) -> str | None:
+    """The profile of this page's only flat part (a rect or circle built by one add extrude), else ``None``."""
+    kinds = {
+        str(e.get("id")): str(e.get("kind") or "").lower()
+        for e in ir.get("entities") or [] if isinstance(e, dict) and e.get("id")
+    }
+    adds = [
+        str(o.get("profile") or "") for o in ir.get("ops") or []
+        if isinstance(o, dict) and str(o.get("kind") or "").lower() == "extrude"
+        and str(o.get("op") or "add").lower() == "add"
+    ]
+    if len(adds) != 1 or kinds.get(adds[0]) not in ("rect", "circle"):
+        return None
+    return adds[0]
+
+
+def _own_thickness(dim: dict[str, Any], profile: str | None) -> dict[str, Any]:
+    """A page's bare ``thickness`` / ``t`` is the thickness of its one part: name that part.
+
+    MEASURED 2026-11-26 on 013-260303-4586-HT (two plates, `6ᵗ` and `4ᵗ`): each child read its own note and wrote
+    it as `thickness`. Joined, the two became `p1_thickness` and `p1b_thickness`, which name no part, so the per-part
+    rule in `resolve` found nothing and gave BOTH plates the larger, 6 mm. As `p1b_plate.t` it stays that plate's.
+    """
+    if profile is None or str(dim.get("target") or "").strip().lower() not in ("thickness", "t"):
+        return dim
+    return {**dim, "target": f"{profile}.t"}
+
+
 def _place_page_ir(ir: dict[str, Any], *, prefix: str, dx: float) -> dict[str, Any]:
     """Prefix this page's ids and translate it so it sits at ``dx``."""
     placed: dict[str, Any] = {}
+    lone = _lone_flat_profile(ir)
     for key in ("entities", "ops", "features", "dimensions"):
         items = ir.get(key) or []
         if not isinstance(items, list):
@@ -500,6 +529,8 @@ def _place_page_ir(ir: dict[str, Any], *, prefix: str, dx: float) -> dict[str, A
         for item in items:
             if not isinstance(item, dict):
                 continue
+            if key == "dimensions":
+                item = _own_thickness(item, lone)
             moved = _shift_geom(_rewrite_ids(item, prefix), dx)
             if key == "dimensions":
                 moved = _shift_x_dimension(moved, dx)
@@ -554,6 +585,18 @@ def _carry_child_evidence(carried: dict[str, Any], meta: Any) -> None:
                 into["count"] = int(into.get("count") or 0) + n
                 merged = [*into.get(listed, []), *(rec.get(listed) or [])]
                 into[listed] = sorted(set(merged)) if listed == "diameters" else merged
+    # Plates sized by their printed chains (and holed by their drawn marks) add up across parts: the operator is
+    # told how many plates and holes were read that way, not only about the first.
+    chained = meta.get("plate_from_chains")
+    if isinstance(chained, dict) and chained.get("to"):
+        into = carried.setdefault("plate_from_chains", {"plates": 0, "holes": 0, "diameters": [], "sizes": []})
+        into["plates"] = int(into.get("plates") or 0) + 1
+        into["holes"] = int(into.get("holes") or 0) + int(chained.get("holes") or 0)
+        if chained.get("diameter"):
+            into["diameters"] = sorted({*into.get("diameters", []), float(chained["diameter"])})
+        into["sizes"] = [*into.get("sizes", []), list(chained["to"])]
+        if chained.get("diameter_from") == "sheet":
+            into["diameter_from"] = "sheet"
     # Corners rounded from the ink add up across parts the same way.
     rounded = meta.get("corner_radii_from_ink")
     if isinstance(rounded, dict) and isinstance(rounded.get("corners"), dict) and rounded["corners"]:

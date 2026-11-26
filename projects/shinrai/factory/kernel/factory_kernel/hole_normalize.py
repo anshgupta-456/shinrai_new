@@ -613,6 +613,133 @@ def reconcile_pitch_bound_as_coordinate(ir: dict[str, Any]) -> tuple[dict[str, A
     return ir, notes
 
 
+#: Attributes of a rectangle that are its geometry, not a number the reader parked on it.
+_RECT_OWN_ATTRS = frozenset({
+    "w", "h", "t", "width", "height", "thickness", "x", "y", "cx", "cy", "corner", "corner.x", "corner.y",
+    "center", "center.x", "center.y", "r", "radius",
+})
+
+
+def _parked_linears(dims: list[Any], rect_id: str) -> list[tuple[dict[str, Any], float]]:
+    """Linear values the answer read and parked on the plate under a name that is not its geometry: `<rect>.d1`."""
+    out: list[tuple[dict[str, Any], float]] = []
+    for d in dims:
+        if not isinstance(d, dict) or str(d.get("type") or "linear") != "linear":
+            continue
+        target = str(d.get("target") or "").strip()
+        if not target or "," in target:
+            continue
+        root, _, attr = target.partition(".")
+        if root != rect_id or not attr or attr.lower() in _RECT_OWN_ATTRS:
+            continue
+        try:
+            v = float(d.get("value"))
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            out.append((d, v))
+    return out
+
+
+def reconcile_grid_pitches(ir: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Four holes the model laid out as a grid, at the two spacings it read and parked elsewhere.
+
+    MEASURED 2026-11-26 on 013-260303-4586-HT (a 150 x 90 plate, `4-5φ` at 90 x 56 around a Ø25.4 bore): the model
+    read 90 and 56, wrote them on `plate.d1` / `plate.d2` -- names of nothing -- and placed the four holes 60 x 30
+    apart, saying in its own clarify that the positions were estimated. Nothing downstream could tie the two numbers
+    to the holes, so the part shipped with its holes where the model guessed.
+
+    Fires only when every one of these is a fact about this answer: one rectangle; exactly one group of four
+    equal holes forming an axis-aligned 2 x 2 grid, all placed by the model (not read, not laid out); exactly two
+    values parked on the plate under names that are not its geometry, not already the grid's spacing; and exactly one way
+    to give them to the two axes -- the only one that fits the plate, or, when both fit, the one that keeps the
+    model's own order (wider spacing stays wider). The grid is then centred on the plate at those spacings, marked
+    `pitch_centred` (a centred lay-out on read spacings, not read positions), and the two values become its pitches.
+    """
+    entities = [e for e in ir.get("entities") or [] if isinstance(e, dict)]
+    rects = [e for e in entities if str(e.get("kind") or "") == "rect"]
+    if len(rects) != 1 or any(str(e.get("kind") or "") in ("polygon", "path") for e in entities):
+        return ir, []
+    rect = rects[0]
+    try:
+        x0, y0 = [float(v) for v in (rect.get("corner") or [0.0, 0.0])[:2]]
+        w, h = float(rect.get("width") or 0), float(rect.get("height") or 0)
+    except (TypeError, ValueError):
+        return ir, []
+    if w <= 0 or h <= 0:
+        return ir, []
+    features = [dict(f) if isinstance(f, dict) else f for f in (ir.get("features") or [])]
+    holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole" and f.get("center")]
+    by_dia: dict[float, list[dict[str, Any]]] = {}
+    for f in holes:
+        try:
+            by_dia.setdefault(round(float(f.get("diameter") or 0), 3), []).append(f)
+        except (TypeError, ValueError):
+            continue
+    grids = []
+    for dia, group in by_dia.items():
+        if len(group) != 4 or dia <= 0:
+            continue
+        try:
+            pts = [(float(f["center"][0]), float(f["center"][1])) for f in group]
+        except (TypeError, ValueError, IndexError):
+            continue
+        xs, ys = sorted({round(x, 3) for x, _ in pts}), sorted({round(y, 3) for _, y in pts})
+        if len(xs) == 2 and len(ys) == 2 and {(round(x, 3), round(y, 3)) for x, y in pts} == {
+                (x, y) for x in xs for y in ys}:
+            grids.append((dia, group, xs, ys))
+    if len(grids) != 1:
+        return ir, []
+    dia, group, xs, ys = grids[0]
+    if any(str(f.get("position_source") or "") not in ("", "vlm_proposed") for f in group):
+        return ir, []
+    px, py = xs[1] - xs[0], ys[1] - ys[0]
+    dims = [dict(d) if isinstance(d, dict) else d for d in (ir.get("dimensions") or [])]
+    # A parked value may equal a side (HT's 90 is the plate's height AND the holes' spacing across it): `fits`
+    # below is what decides which axis it can be a spacing on.
+    parked = _parked_linears(dims, str(rect.get("id") or ""))
+    if len(parked) != 2 or abs(parked[0][1] - parked[1][1]) <= 0.5:
+        return ir, []
+    values = sorted(v for _d, v in parked)
+    if abs(values[0] - min(px, py)) <= 0.5 and abs(values[1] - max(px, py)) <= 0.5:
+        return ir, []                                   # the grid already is the spacing read
+
+    def fits(vx: float, vy: float) -> bool:
+        return (w - vx) / 2.0 - dia / 2.0 > 0 and (h - vy) / 2.0 - dia / 2.0 > 0
+
+    options = [(a, b) for a, b in ((values[1], values[0]), (values[0], values[1])) if fits(a, b)]
+    if len(options) == 2:
+        if abs(px - py) <= 0.5:
+            return ir, []                               # a square guess says nothing about which is which
+        options = [options[0] if px > py else options[1]]
+    if len(options) != 1:
+        return ir, []
+    vx, vy = options[0]
+    cx, cy = x0 + w / 2.0, y0 + h / 2.0
+    for f in group:
+        fx, fy = float(f["center"][0]), float(f["center"][1])
+        f["center"] = [round(cx + (vx / 2.0 if fx > (xs[0] + xs[1]) / 2.0 else -vx / 2.0), 3),
+                       round(cy + (vy / 2.0 if fy > (ys[0] + ys[1]) / 2.0 else -vy / 2.0), 3)]
+        f["position_source"] = "pitch_centred"
+    ordered = sorted(group, key=lambda f: (f["center"][1], f["center"][0]))
+    ids = [str(f.get("id") or "") for f in ordered]
+    for d, v in parked:
+        d["type"], d["dim_type"] = "dimension", "pitch"
+        d["target"] = f"{ids[0]},{ids[1]}" if abs(v - vx) <= 0.5 else f"{ids[0]},{ids[2]}"
+    out = dict(ir)
+    out["features"], out["dimensions"] = features, dims
+    meta = dict(out.get("metadata") or {})
+    meta["hole_grid_reconciled"] = {"pitch_x": vx, "pitch_y": vy, "was": [round(px, 3), round(py, 3)]}
+    out["metadata"] = meta
+    return out, [{
+        "code": "hole_position",
+        "message_en": (f"The four Ø{dia:g} holes were placed {px:g} x {py:g} apart, but the drawing's spacings read "
+                       f"{vx:g} x {vy:g}; they were centred on the plate at those. Confirm the hole positions."),
+        "message_ja": (f"Ø{dia:g} の穴4個は {px:g} x {py:g} 間隔で配置されていましたが、図面の寸法は {vx:g} x {vy:g} です。"
+                       "その間隔で板の中心に配置しました。穴位置を確認してください。"),
+    }]
+
+
 def _hole_target_linears(dims: list[Any], hole_ids: set[str]) -> list[float]:
     values: list[float] = []
     for dim in dims:
@@ -1012,8 +1139,21 @@ def normalize_holes_in_plate(
     # the sheet's own spacing puts them, which may take them OFF the midline lay-out
     # below would otherwise impose.
     ir, pitch_notes = reconcile_pitch_bound_as_coordinate(ir)
+    ir, grid_notes = reconcile_grid_pitches(ir)
     ir, chain_notes = layout_placeholder_holes_from_pitch_dims(ir, ocr_text=ocr_text)
-    notes: list[dict[str, Any]] = list(pitch_notes) + list(chain_notes)
+    ir, relaid_notes = relay_off_plate_holes(ir)
+    return ir, list(pitch_notes) + list(grid_notes) + list(chain_notes) + list(relaid_notes)
+
+
+def relay_off_plate_holes(ir: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Holes that lie off the one plate are re-spaced on its midline (only the ones nothing on the sheet located,
+    unless every hole is off).
+
+    Also run after a step that RESIZES the plate (`apply_chain_cross_check`): MEASURED 2026-11-26 on normaldrawing_2
+    page 2, the model's 130 x 130 plate had its holes laid out, the sheet's chains then made it 110 x 110, and two Ø4
+    holes laid out at y = 116 and 125 were left off the part (`holes_off_plate`).
+    """
+    notes: list[dict[str, Any]] = []
     entities = list(ir.get("entities") or [])
     features = list(ir.get("features") or [])
     holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]

@@ -187,6 +187,7 @@ services:
       # A bar drawn by its cross-section (an L/Z outline + its length) is read by one small look (bend_look.py); 0 = off.
       FACTORY_SECTION_LOOK: ${FACTORY_SECTION_LOOK:-}
       FACTORY_FACE_VIEW_STITCH: ${FACTORY_FACE_VIEW_STITCH:-}
+      FACTORY_PLATE_CHAINS: ${FACTORY_PLATE_CHAINS:-}
       # A printed radius cut drawn as an arc is placed where the ink draws it (vision/factory_pipeline._arc_from_ink); 0 = off.
       FACTORY_ARC_FROM_INK: ${FACTORY_ARC_FROM_INK:-}
       # Holes a sheet states but the reader did not place are put on the rings the page draws (engineering_parser/drawn_rings.py); 0 = off.

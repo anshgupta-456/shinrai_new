@@ -45,6 +45,17 @@ def _declared_ids(doc: dict[str, Any]) -> set[str]:
     return out
 
 
+def names_a_group(root: str, known: set[str]) -> bool:
+    """Whether ``root`` is the shared name of declared ids (``h2`` for ``h2_1`` .. ``h2_4``).
+
+    MEASURED 2026-11-26 on 013-260303-4586-HT: the model declared a `4-5φ` pattern as `h2_1` .. `h2_4` and put the
+    printed `5` on `h2` -- the pattern's own name. Read as an undeclared hole, it was asked for and placed as a
+    fifth Ø5, in the middle of the plate's Ø25.4 bore.
+    """
+    root = str(root or "")
+    return bool(root) and any(k.startswith(root + "_") or k.startswith(root + "-") for k in known if k != root)
+
+
 def undeclared_reference_ids(doc: dict[str, Any]) -> dict[str, set[str]]:
     """Every id this answer refers to and never declared, with what referred to it.
 
@@ -66,7 +77,7 @@ def undeclared_reference_ids(doc: dict[str, Any]) -> dict[str, set[str]]:
         # `h1,h2`. Each is asked about separately; the joined string names nothing.
         for part in target.split(","):
             root = part.strip().split(".", 1)[0].strip()
-            if root and root not in known:
+            if root and root not in known and not names_a_group(root, known):
                 refs.setdefault(root, set()).add("dimension")
     for op in doc.get("ops") or []:
         if not isinstance(op, dict):

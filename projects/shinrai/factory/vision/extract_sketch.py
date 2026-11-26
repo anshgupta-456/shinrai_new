@@ -499,6 +499,10 @@ def _dangling_hole_ids(data: Any) -> list[str]:
         root = str(dim.get("target") or "").strip().split(".", 1)[0]
         if not _NAMED_HOLE_ID.match(root) or root in known or root in seen_set:
             continue
+        from ir_self_consistency import names_a_group
+
+        if names_a_group(root, set(known)):
+            continue                                  # `h2` naming h2_1..h2_4: the pattern, not a new hole
         seen.append(root)
         seen_set.add(root)
     return seen

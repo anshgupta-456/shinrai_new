@@ -497,6 +497,29 @@ def _decisions_the_reader_made(ir: dict[str, Any], meta: dict[str, Any]) -> list
             + (f"平らな輪郭で読んだ形状 {n_feat} 件は反映していません。長手方向の穴を図面でご確認ください。"
                if n_feat else ""),
         ))
+    chained = meta.get("plate_from_chains")
+    if isinstance(chained, dict) and (chained.get("to") or chained.get("sizes")):
+        # one plate's record, or the join's sum of them
+        sizes = chained.get("sizes") or [chained.get("to")]
+        n_holes = _int(chained.get("holes"))
+        dias = chained.get("diameters") or ([chained["diameter"]] if chained.get("diameter") else [])
+        size_txt = ", ".join(f"{float(s[0]):g} × {float(s[1]):g}" for s in sizes if s)
+        dia_txt = "/".join(f"Ø{float(d):g}" for d in dias)
+        from_sheet = chained.get("diameter_from") == "sheet"
+        out.append(_note(
+            "plate_from_chains_note",
+            f"{len(sizes)} plate(s) were sized from the dimension chains printed around them ({size_txt} mm)."
+            + (f" {n_holes} hole(s) were counted from the drawing's own pixels and placed where those chains put "
+               f"them, {dia_txt}" + (" (the size the sheet states once for its parts)" if from_sheet else "")
+               + "." if n_holes else "")
+            + " The chains were read by the vision model — confirm the sizes"
+            + (", the hole positions and the hole size" if n_holes else "") + " before quoting.",
+            f"板 {len(sizes)} 枚の寸法は、周囲に記載された寸法チェーンから求めました（{size_txt} mm）。"
+            + (f"穴 {n_holes} 個は図面の画素から数え、そのチェーンが示す位置に配置しました（{dia_txt}"
+               + ("、図面に一度だけ記載された穴径" if from_sheet else "") + "）。" if n_holes else "")
+            + "寸法チェーンは画像モデルが読み取りました。見積前に寸法"
+            + ("・穴位置・穴径" if n_holes else "") + "をご確認ください。",
+        ))
     details = meta.get("bracket_details_from_ink")
     if isinstance(details, dict) and any(
         k in details for k in ("web_corners", "flange_corners", "flange_hole")

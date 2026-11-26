@@ -44,8 +44,12 @@ _RE_RADIUS = re.compile(
 # never states, on a sheet whose real gauge (9t, handwritten) the OCR cannot see at all.
 # A false gauge is worse than none: it satisfies every "did we read a thickness" check
 # and blocks the lanes that exist to fill that hole.
+# A `t` GLUED TO THE END OF A NUMBER is that number's suffix (`9t`, `3.2t`), so it prefixes the next number only when
+# nothing separates them (`SS400t3.2`). MEASURED 2026-11-26 on KS-452 page 1: the chain `74 80 80 74` came back from
+# the OCR as `n4 80 8t 14`, and `t 14` was harvested as a 14 mm gauge on a sheet that says t3.2.
 _RE_THICKNESS = re.compile(
-    r"(?:(?<![A-Za-z])[tT]\s*[=:＝]?\s*|(?<![^\s(\[])[łⅠ†]\s*[=:＝]?\s*|厚\s*[=:＝]?\s*|板厚\s*[=:＝]?\s*)"
+    r"(?:(?<![A-Za-z0-9.])[tT]\s*[=:＝]?\s*|(?<=[0-9.])[tT][=:＝]?(?=\d)"
+    r"|(?<![^\s(\[])[łⅠ†]\s*[=:＝]?\s*|厚\s*[=:＝]?\s*|板厚\s*[=:＝]?\s*)"
     r"(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
@@ -438,7 +442,7 @@ def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> fl
         val
         for m in _RE_ANY_GAUGE_T.finditer(fw)
         for val in (_as_float(m.group(1)),)
-        if val is not None and is_stock(val)
+        if val is not None and is_stock(val) and not _in_a_row_of_numbers(fw, m.start(), m.end())
     ]
     if stock_hits:
         # `min`, matching the preference the reads above already use: on a sheet carrying
@@ -446,6 +450,22 @@ def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> fl
         # clarify either way.
         return min(stock_hits)
     return None
+
+
+_RE_LONE_NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
+
+
+def _in_a_row_of_numbers(text: str, start: int, end: int) -> bool:
+    """Whether the `Nt` at ``text[start:end]`` is one number of a row of them on its line -- a dimension chain.
+
+    MEASURED 2026-11-26 on KS-452 page 1: the chain `74 80 80 74` came back as `n4 80 8t 14`, and `8t` -- a garbled
+    80 -- was taken as an 8 mm stock gauge on a sheet that says t3.2. A gauge with no material word near it is
+    written ALONE (normaldrawing_1's `3.2t`), never between two other numbers.
+    """
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    line = text[line_start:start] + " " + text[end:line_end if line_end >= 0 else len(text)]
+    return len(_RE_LONE_NUMBER.findall(line)) >= 2
 
 
 def _as_float(raw: str) -> float | None:
