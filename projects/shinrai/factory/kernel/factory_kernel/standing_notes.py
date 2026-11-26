@@ -452,6 +452,8 @@ def _decisions_the_reader_made(ir: dict[str, Any], meta: dict[str, Any]) -> list
         n_feat = _int(section.get("features_not_carried"))
         n_holes = _int(section.get("holes_placed"))
         refused = section.get("holes_refused")
+        by_pixels = section.get("holes_from") == "face_view_pixels"
+        n_rows = _int(section.get("holes_rows"))
         how = "its printed length" if section.get("length_from") == "printed" else "the sum of its printed chain"
         how_ja = "記載の長さ" if section.get("length_from") == "printed" else "寸法チェーンの合計"
         out.append(_note(
@@ -469,7 +471,10 @@ def _decisions_the_reader_made(ir: dict[str, Any], meta: dict[str, Any]) -> list
             + (" Two of its legs look like ONE leg read on both faces and could not be settled — the "
                "section is probably wrong; check every leg." if section.get("legs_doubtful") else "")
             + (f" {n_holes} hole(s) along the bar were placed from the face view the model read — confirm "
-               "their size, the leg they are on and their positions." if n_holes else "")
+               "their size, the leg they are on and their positions." if n_holes and not by_pixels else "")
+            + (f" {n_holes} hole(s) in {n_rows} row(s) along the bar were counted from the drawing's own pixels "
+               "in its face view and placed by the chains printed along and across it — confirm their size and "
+               "positions." if n_holes and by_pixels else "")
             + (f" Holes along the bar were read but not placed ({refused}) — check the drawing for them."
                if refused else "")
             + (f" {n_feat} feature(s) read on the flat outline are not carried onto the bar — check the "
@@ -484,7 +489,9 @@ def _decisions_the_reader_made(ir: dict[str, Any], meta: dict[str, Any]) -> list
             + ("2本の脚が同じ脚の両面寸法と思われ、確定できませんでした。断面が誤っている可能性があります。全脚をご確認ください。"
                if section.get("legs_doubtful") else "")
             + (f"長手方向の穴 {n_holes} 個は画像モデルが読んだ面図から配置しました。径・面・位置をご確認ください。"
-               if n_holes else "")
+               if n_holes and not by_pixels else "")
+            + (f"長手方向の穴 {n_holes} 個（{n_rows} 列）は面図の画素から数え、長手・幅方向の記載寸法で配置しました。"
+               "径と位置をご確認ください。" if n_holes and by_pixels else "")
             + (f"長手方向の穴は読み取りましたが配置していません（{refused}）。図面をご確認ください。"
                if refused else "")
             + (f"平らな輪郭で読んだ形状 {n_feat} 件は反映していません。長手方向の穴を図面でご確認ください。"

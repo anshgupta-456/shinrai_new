@@ -1208,10 +1208,6 @@ async def _read_plate_from_page(
 
 #: The page-triage families (`page_triage.family_map`) that mean the model SAW a bent part.
 _BENT_FAMILIES = frozenset({"sheet_metal_bend", "l_profile", "tray"})
-#: A lone flat plate this many times longer than it is wide is how a BAR's face view reads -- KS-452
-#: page 2's Z bar came back as a 650 x 20 plate. Only such a plate is offered the section question
-#: when the flange question builds nothing.
-BAR_LIKE_ASPECT = 8.0
 
 #: What the page triage saw, by page, for the funnel that runs after the pipeline returns.
 _SEEN_FAMILY: ContextVar[dict[int, str | None]] = ContextVar("factory_seen_family", default={})
@@ -1220,17 +1216,6 @@ _SEEN_FAMILY: ContextVar[dict[int, str | None]] = ContextVar("factory_seen_famil
 def _seen_bent(family: str | None) -> bool:
     """Whether the page triage's answer for a page says it draws a bent part."""
     return str(family or "") in _BENT_FAMILIES
-
-
-def _bar_like(ir_dict: dict[str, Any]) -> bool:
-    ents = [e for e in (ir_dict.get("entities") or []) if isinstance(e, dict) and e.get("kind") == "rect"]
-    if len(ents) != 1:
-        return False
-    try:
-        w, h = float(ents[0].get("width") or 0), float(ents[0].get("height") or 0)
-    except (TypeError, ValueError):
-        return False
-    return min(w, h) > 0 and max(w, h) / min(w, h) >= BAR_LIKE_ASPECT
 
 
 async def _bend_from_look(
@@ -1289,10 +1274,14 @@ async def _bend_from_look(
             return None
 
         async def _as_a_bar(why: str) -> dict[str, Any] | None:
-            # A LONG THIN "PLATE" ON A BENT PAGE IS A BAR'S FACE VIEW. Asked about its section instead.
-            if named_form is not None or not _bar_like(ir_dict):
+            # A FLAT "PLATE" ON A BENT PAGE THAT NO FLANGE FITS may be a bar drawn by its section and face
+            # view. It is asked about its section whatever its proportions: MEASURED 2026-11-26, the same
+            # KS-452 page 3 read as a 66.5 x 70 outline on one GPU and as a 258 x 53.5 plate on another, and
+            # an aspect gate (>= 8, made for page 2's 650 x 20 strip) shut the second out. The section
+            # answer guards itself (it must agree with itself, be a bar, and add no error).
+            if named_form is not None:
                 return None
-            print(f"[factory] bend look: {why} — the plate is bar-like, asking about a section", flush=True)
+            print(f"[factory] bend look: {why} — asking whether a bar is drawn by its section", flush=True)
             return await _section_from_look(
                 ir_dict, page=page, text=text, ocr_text_for_verify=ocr_text_for_verify, seen_bent=True,
             )
@@ -1422,7 +1411,24 @@ async def _section_from_look(
                 facts = {**facts, "legs_doubtful": True}
         # THE HOLES ALONG IT: a second small question, about the face view, asked only once the
         # section is believed (it is told the legs and the length it must fit).
-        holes = await _bl.ask_bar_holes(Path(page), facts)
+        raw_holes = await _bl.ask_bar_holes_answer(Path(page), facts)
+        holes = _bl.clean_bar_holes(raw_holes, facts)
+        # When the page says holes are drawn but its reading cannot place them (KS-452's Z: two staggered
+        # rows, a count of 12 for 16), the face view is read the other way: cropped at full resolution and
+        # stitched with the hole marks its own pixels show (`bar_face`).
+        if holes is None and isinstance(raw_holes, dict) and raw_holes.get("has_holes") is True:
+            import bar_face as _bf
+
+            if _bf.face_view_enabled():
+                stitched = await _bf.holes_from_face_view(
+                    Path(page), facts, diameter=_bl._positive(raw_holes.get("hole_diameter_mm")))
+                if isinstance(stitched, dict):
+                    holes = stitched
+                    print(f"[factory] face view: {stitched['count']} hole mark(s) in {len(stitched['rows'])} "
+                          f"row(s) from its pixels, placed by the printed chains ({stitched['chain_from']}; "
+                          f"the model counted {stitched.get('model_count')})", flush=True)
+                else:
+                    print(f"[factory] face view: holes not placed — {stitched}", flush=True)
         built = form_bar_from_section(ir_dict, facts, holes=holes)
         said = (f"{' x '.join(f'{v:g}' for v in facts['legs'])} mm section ({facts.get('looks_like')}), "
                 f"t{facts['thickness']:g}, {facts['length']:g} mm long from the {facts['length_from']} length")

@@ -164,7 +164,7 @@ def _fake(monkeypatch, answer, calls=None):
 
     monkeypatch.setattr(BL, "ask_section", ask)
     monkeypatch.setattr(BL, "ask_bend_structure", ask_none)
-    monkeypatch.setattr(BL, "ask_bar_holes", ask_no_holes)
+    monkeypatch.setattr(BL, "ask_bar_holes_answer", ask_no_holes)
 
 
 async def ask_none(png):
@@ -290,9 +290,9 @@ def test_the_hook_asks_for_the_holes_and_builds_them(monkeypatch, page) -> None:
     _fake(monkeypatch, BL.clean_section(PAGE3))
 
     async def holes(png, facts):
-        return BL.clean_bar_holes(HOLES3, facts)
+        return HOLES3
 
-    monkeypatch.setattr(BL, "ask_bar_holes", holes)
+    monkeypatch.setattr(BL, "ask_bar_holes_answer", holes)
     out = asyncio.run(FP._bend_from_look(_drawn_as_a_plate(), page=page, text="も32 一曲げ"))
     assert out is not None and len(out["side_cuts"]) == 7
 
@@ -404,7 +404,7 @@ def test_a_page_the_triage_saw_bent_rebuilds_its_flat_strip_as_the_z(monkeypatch
     monkeypatch.setattr(BL, "ask_section", section)
     monkeypatch.setattr(BL, "ask_section_numbers", numbers)
     monkeypatch.setattr(BL, "ask_face_across", across)
-    monkeypatch.setattr(BL, "ask_bar_holes", ask_no_holes)
+    monkeypatch.setattr(BL, "ask_bar_holes_answer", ask_no_holes)
     out = asyncio.run(FP._bend_from_look(_strip_650(), page=page, text="no words here", seen_bent=True))
     assert out is not None
     bend = next(o for o in out["ops"] if o["kind"] == "sheet_bend")
@@ -524,3 +524,23 @@ def test_of_two_named_parts_the_longer_is_built_from_its_numbers(monkeypatch, tm
     monkeypatch.setattr(BL, "_ask_json", fake)
     facts = asyncio.run(BL.ask_section(tmp_path / "p.png"))
     assert facts["length"] == 2582.0 and facts["length_from"] == "chain"
+
+
+# ---- a bar whose first reading is not long and thin ----------------------------------------------------
+# MEASURED 2026-11-26: the same KS-452 page 3 read as a 66.5 x 70 outline on one GPU (.206) and as a
+# 258 x 53.5 plate on another (.53, the same model and weights). The second is 4.8:1, so a gate that
+# offered the section question only to plates 8:1 or longer never asked it, and the L bar shipped flat.
+
+def _plate_258() -> dict:
+    return {"units": "mm", "view": "front",
+            "entities": [{"kind": "rect", "id": "plate3", "corner": [0, 0], "width": 258.0, "height": 53.5}],
+            "ops": [{"kind": "extrude", "profile": "plate3", "height": 3.2, "op": "add"}],
+            "features": [], "dimensions": [], "clarify": [], "metadata": {}}
+
+
+def test_a_short_plate_on_a_bent_page_is_still_asked_about_its_section(monkeypatch, page) -> None:
+    _fake(monkeypatch, BL.clean_section(PAGE3))
+    out = asyncio.run(FP._bend_from_look(_plate_258(), page=page, text="t3.2 L曲げ"))
+    assert out is not None
+    assert next(o for o in out["ops"] if o["kind"] == "extrude")["height"] == 2582.0
+    assert next(o for o in out["ops"] if o["kind"] == "sheet_bend")["legs"] == [70.0, 66.5]

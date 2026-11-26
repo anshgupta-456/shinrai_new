@@ -280,6 +280,65 @@ def is_already_formed(ir: dict[str, Any]) -> bool:
     return False
 
 
+def _bar_hole_placements(
+    sec: "sheet_form.Section", holes: dict[str, Any], length: float,
+) -> list[tuple[int, float, float, float]] | str:
+    """``[(leg, a, z, diameter)]`` for every hole of a bar reading, or why none can be placed.
+
+    Two readings are accepted. One leg (`vision.bend_look.clean_bar_holes`): ``leg``, ``a`` across
+    it, ``z`` along the bar. Rows read off a SIDE view (`vision.bar_face`): ``rows`` of
+    ``{"from_top", "z"}``, each row's height measured down from the top of the face view, which is
+    the top of the section. A side view looks across the vertical legs, so a row is drilled through
+    the one vertical leg whose flat band holds its whole diameter at that height; a row no vertical
+    leg holds, or two could, is a reading the section does not explain. All or none: one hole that
+    would cut a bend or leave the bar means the reading is wrong somewhere.
+    """
+    frames = sheet_form.leg_frames(sec)
+    try:
+        d = float(holes["diameter"])
+    except (KeyError, TypeError, ValueError):
+        return "the hole reading has no diameter"
+    if d <= 0:
+        return "the hole reading has no diameter"
+    out: list[tuple[int, float, float, float]] = []
+    if holes.get("rows") is not None:
+        top = max(p[1] for p in sheet_form.outline(sec))
+        try:
+            rows = [(float(r["from_top"]), [float(z) for z in r["z"]]) for r in holes["rows"]]
+        except (KeyError, TypeError, ValueError):
+            return "the hole rows are unreadable"
+        if not rows:
+            return "the hole rows are unreadable"
+        for from_top, zs in rows:
+            y = top - from_top
+            hits = []
+            for f in frames:
+                if abs(f.direction[0]) > 1e-9:
+                    continue                              # not a vertical leg: a side view sees its edge
+                a = (y - f.origin[1]) / f.direction[1]
+                if f.flat_start - 1e-6 <= a - d / 2 and a + d / 2 <= f.flat_end + 1e-6:
+                    hits.append((f.index, a))
+            if len(hits) != 1:
+                return (f"no vertical leg holds a row {from_top:g} mm from the top" if not hits else
+                        f"two legs could hold the row {from_top:g} mm from the top")
+            leg_i, a = hits[0]
+            out.extend((leg_i, round(a, 3), z, d) for z in zs)
+    else:
+        try:
+            leg_i = int(holes["leg"])
+            a = float(holes["a"])
+            frame = frames[leg_i]
+            zs = [float(z) for z in holes["z"]]
+        except (KeyError, TypeError, ValueError, IndexError):
+            return "the hole reading names no leg of this section"
+        if not (frame.flat_start - 1e-6 <= a - d / 2 and a + d / 2 <= frame.flat_end + 1e-6):
+            return "a hole would cut a bend or leave the leg"
+        out = [(leg_i, a, z, d) for z in zs]
+    if not out or not all(d / 2 - 1e-6 <= z <= length - d / 2 + 1e-6 for _, _, z, _ in out):
+        return "a hole would cut a bend or leave the leg"
+    return out
+
+
 def form_bar_from_section(
     ir_dict: dict[str, Any],
     facts: dict[str, Any],
@@ -336,24 +395,21 @@ def form_bar_from_section(
     # reading is wrong somewhere, so none is placed and the record says why.
     cuts: list[dict[str, Any]] = []
     if holes:
-        try:
-            leg_i = int(holes["leg"])
-            a = float(holes["a"])
-            d = float(holes["diameter"])
-            zs = [float(z) for z in holes["z"]]
-            frame = sheet_form.leg_frames(sec)[leg_i]
-        except (KeyError, TypeError, ValueError, IndexError):
-            frame = None
-        if frame is None:
-            record["holes_refused"] = "the hole reading names no leg of this section"
-        elif not (frame.flat_start - 1e-6 <= a - d / 2 and a + d / 2 <= frame.flat_end + 1e-6) or not all(
-                d / 2 - 1e-6 <= z <= length - d / 2 + 1e-6 for z in zs):
-            record["holes_refused"] = "a hole would cut a bend or leave the leg"
+        placed = _bar_hole_placements(sec, holes, length)
+        if isinstance(placed, str):
+            record["holes_refused"] = placed
         else:
-            cuts = [sheet_form.leg_cut(frame, t, a=a, z=z, diameter=d, cut_id=f"bar_h{i + 1}",
-                                       source="vlm_section") for i, z in enumerate(zs)]
+            frames = sheet_form.leg_frames(sec)
+            source = "face_view_pixels" if holes.get("rows") is not None else "vlm_section"
+            cuts = [sheet_form.leg_cut(frames[leg_i], t, a=a, z=z, diameter=d, cut_id=f"bar_h{i + 1}",
+                                       source=source) for i, (leg_i, a, z, d) in enumerate(placed)]
             record["holes_placed"] = len(cuts)
             record["holes_chain_from"] = holes.get("chain_from")
+            if holes.get("rows") is not None:
+                record["holes_rows"] = len(holes["rows"])
+                record["holes_from"] = "face_view_pixels"
+                if holes.get("model_count") is not None:
+                    record["holes_model_count"] = holes["model_count"]
     sources = {name: "vlm" for name in ("leg_a", "leg_b", "leg_c", "leg_d", "leg_e", "leg_f", "width")}
     sources["thickness"] = "vlm"
     return sheet_form.formed_ir(

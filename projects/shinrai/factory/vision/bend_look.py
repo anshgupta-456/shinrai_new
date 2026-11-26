@@ -741,15 +741,16 @@ async def ask_section_numbers(png: Path, facts: dict) -> dict | None:
     return await _ask_json(png, _section_numbers_prompt(facts), _SECTION_NUMBERS_SCHEMA, "section_numbers", 400)
 
 
-async def _ask_json(png: Path, prompt: str, schema: dict, name: str, max_tokens: int) -> dict | None:
-    """One small structured question about one page image; the raw answer, or ``None``."""
+async def _ask_json(png: Path, prompt: str, schema: dict, name: str, max_tokens: int, *,
+                    image_b64: str | None = None) -> dict | None:
+    """One small structured question about one page image (or ``image_b64``, a crop of it); the raw answer."""
     try:
         import httpx
 
         from extract_sketch_qwen9b import DEFAULT_QWEN9B_MODEL, DEFAULT_QWEN9B_URL
 
         base = (DEFAULT_QWEN9B_URL or "").rstrip("/")
-        img = _b64(png)
+        img = image_b64 or _b64(png)
         if not base or img is None:
             return None
         body = {
@@ -949,45 +950,18 @@ def clean_bar_holes(data: object, facts: dict) -> dict | None:
     return {"leg": leg, "a": round(a, 3), "z": z, "diameter": d, "count": count, "chain_from": how}
 
 
+async def ask_bar_holes_answer(png: Path, facts: dict) -> dict | None:
+    """The model's raw answer about the holes along the bar ``facts`` describes (whole page), or ``None``.
+
+    Kept raw for the caller because its hole SIZE is needed even when its placement is refused: the size is
+    printed as a note (KS-452: `穴は13φ`) outside the face view that `bar_face` crops.
+    """
+    return await _ask_json(png, _bar_holes_prompt(facts), _BAR_HOLES_SCHEMA, "bar_holes", 700)
+
+
 async def ask_bar_holes(png: Path, facts: dict) -> dict | None:
     """The holes along the bar ``facts`` describes, or ``None`` (none drawn, inconsistent, unreadable, down)."""
-    try:
-        import httpx
-
-        from extract_sketch_qwen9b import DEFAULT_QWEN9B_MODEL, DEFAULT_QWEN9B_URL
-
-        base = (DEFAULT_QWEN9B_URL or "").rstrip("/")
-        img = _b64(png)
-        if not base or img is None:
-            return None
-        body = {
-            "model": DEFAULT_QWEN9B_MODEL,
-            "temperature": 0.0,
-            "max_tokens": 700,
-            "messages": [{"role": "user", "content": [
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{img}"}},
-                {"type": "text", "text": _bar_holes_prompt(facts)},
-            ]}],
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "bar_holes", "strict": True, "schema": _BAR_HOLES_SCHEMA},
-            },
-        }
-        headers = {}
-        try:
-            from factory_vlm_spark import openai_auth_headers
-
-            headers = openai_auth_headers() or {}
-        except Exception:  # noqa: BLE001
-            headers = {}
-        async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-            resp = await client.post(f"{base}/chat/completions", json=body, headers=headers)
-        if resp.status_code >= 400:
-            return None
-        content = resp.json()["choices"][0]["message"].get("content") or ""
-        return clean_bar_holes(json.loads(content), facts)
-    except Exception:  # noqa: BLE001 -- holes nobody could read leave the bar plain
-        return None
+    return clean_bar_holes(await ask_bar_holes_answer(png, facts), facts)
 
 
 _CALLOUT_SCHEMA = {
