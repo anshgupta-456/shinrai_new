@@ -346,6 +346,52 @@ def _is_dup(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return abs(da - db) / max(da, db) <= DUP_DIAMETER_REL
 
 
+def _outline_longest(outline: dict[str, Any] | None, kind: str | None) -> float | None:
+    """The outline's LONGEST straight span (a rectangle's longer side, a disk's diameter), or ``None``."""
+    if not isinstance(outline, dict):
+        return None
+    try:
+        if kind == "rect":
+            w, h = float(outline.get("width") or 0.0), float(outline.get("height") or 0.0)
+            return max(w, h) if w > 0 and h > 0 else None
+        if kind == "circle":
+            d = float(outline.get("diameter") or 0.0)
+            return d if d > 0 else None
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def _pitch_chain_count(ir: dict[str, Any], holes: list[dict[str, Any]], span: float | None) -> tuple[int, str]:
+    """``(holes, note)`` a printed pitch chain on this IR's holes implies, or ``(0, "")``.
+
+    A chain is one linear value read at least twice on the holes (`80` six times between two margins): k
+    repeats imply k + 1 holes, never more than fit -- (n - 1) x pitch within the outline's longest span.
+    """
+    if not span or span <= 0:
+        return 0, ""
+    ids = {str(h.get("id") or "") for h in holes}
+    runs: dict[float, int] = {}
+    for d in ir.get("dimensions") or []:
+        if not isinstance(d, dict) or str(d.get("type") or d.get("kind") or "linear") != "linear":
+            continue
+        target = str(d.get("target") or "").split(".")[0]
+        try:
+            v = round(float(d.get("value")), 2)
+        except (TypeError, ValueError):
+            continue
+        if target in ids and 0 < v < span:
+            runs[v] = runs.get(v, 0) + 1
+    best, note = 0, ""
+    for v, k in runs.items():
+        if k < 2:
+            continue
+        n = min(k + 1, int(math.floor(span / v + 1e-9)) + 1)
+        if n > best:
+            best, note = n, f"pitch {v:g} printed {k}x on the holes -> {n} on a {span:g} mm span"
+    return best, note
+
+
 def _overrun_threshold(expected: int, budget: int) -> int:
     if expected >= 1:
         return max(expected + OVERRUN_SLACK, int(math.ceil(expected * OVERRUN_FACTOR)))
@@ -435,6 +481,15 @@ def cap_features(
 
     # 3. overrun — the sheet's callouts bound what the model may enumerate.
     expected, evidence = expected_hole_count(ocr_text)
+    # A PRINTED PITCH CHAIN IS A COUNT TOO. MEASURED 2026-11-26 on 074-260302-7013-DUY's 18 x 500 strip: the
+    # sheet says only `φ7` and `φ10` (2 holes by the callouts) and dimensions the row as `80` repeated. On one
+    # GPU the model listed 2 holes and the pitch layout (`hole_normalize`) laid out all 7 from that chain; on
+    # another it listed the 7 itself, and this cap -- blind to the chain the layout trusts -- cut them to 2.
+    # The chain counts only as far as the plate can hold it: (n - 1) x pitch must fit its longest span.
+    chained, chain_note = _pitch_chain_count(ir, holes, _outline_longest(outline, outline_kind))
+    if chained > expected:
+        expected = chained
+        evidence = [*evidence, chain_note]
     report.expected_holes = expected
     report.evidence = evidence
     threshold = _overrun_threshold(expected, budget)

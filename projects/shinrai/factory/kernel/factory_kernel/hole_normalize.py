@@ -900,8 +900,13 @@ def layout_placeholder_holes_from_pitch_dims(
         # six read holes into two (MEASURED 2026-10-21, a customer sheet, a a plate).
         # A chain that cannot place every hole it was not told to discard has not
         # explained the pattern; those holes stay as they were read.
+        # The model's holes are stamped `vlm_proposed` by the normalizer every lane shares, so "no label"
+        # alone never fired here again: MEASURED 2026-11-26 on 182-260302-1823-NAM page 2, a Ø30 centre
+        # hole and four Ø5.5 corner holes the model placed right were laid onto a 2-cell "chain" built
+        # from the small numbers bound to h1/h2 (7, 5, 5.5) -- three holes deleted, one moved onto the
+        # centre bore. Only the pipeline's own `midline_default` stand-ins have a count that is not a reading.
         if len(grid) < len(on_plate) and any(
-            not str(h.get("position_source") or "") for h in on_plate
+            str(h.get("position_source") or "") in ("", "vlm_proposed") for h in on_plate
         ):
             continue
         if new_width is not None:

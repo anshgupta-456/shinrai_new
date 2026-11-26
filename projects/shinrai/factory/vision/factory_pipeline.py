@@ -1174,8 +1174,12 @@ async def _read_plate_from_page(
     try:
         from bend_look import ask_callouts
         from factory_kernel.bend_build import is_flat_plate
+        from factory_kernel.outline_rect import canonical_rects
         from factory_kernel.switches import switch_on
 
+        # MEASURED 2026-11-26 (1823-NAM page 1): the same model wrote the same 80 x 80 plate as a `rect` on one
+        # GPU and as a closed four-line `path` on another, and every step below stepped aside for the path.
+        ir_dict = canonical_rects(ir_dict)
         if page is None or not is_flat_plate(_without_relief(ir_dict)):
             print(f"[factory] plate-from-page: not a lone flat plate "
                   f"({[e.get('kind') for e in ir_dict.get('entities') or []]}, "
@@ -1240,6 +1244,9 @@ async def _bend_from_look(
 
         if page is None or not bend_look_enabled():
             return None
+        from factory_kernel.outline_rect import canonical_rects
+
+        ir_dict = canonical_rects(ir_dict)        # a rectangle the model wrote as a path is still a plate
         current = ir_dict
         named_form = None
         if not is_flat_plate(ir_dict):
