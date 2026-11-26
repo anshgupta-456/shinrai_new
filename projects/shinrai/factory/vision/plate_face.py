@@ -401,7 +401,7 @@ def apply_to_ir(ir: dict, found: dict) -> dict:
         root, _, prop = str((d or {}).get("target") or "").partition(".") if isinstance(d, dict) else ("", "", "")
         if root == pid and prop.lower() in ("w", "h", "width", "height"):
             continue
-        dims.append(d)
+        dims.append(dict(d) if isinstance(d, dict) else d)       # copies: parked ones are edited below
     dims += [{"type": "linear", "id": f"{pid}_chain_w", "value": w, "target": f"{pid}.w", "source": "chain_sum"},
              {"type": "linear", "id": f"{pid}_chain_h", "value": h, "target": f"{pid}.h", "source": "chain_sum"}]
     out["dimensions"] = dims
@@ -433,9 +433,242 @@ def apply_to_ir(ir: dict, found: dict) -> dict:
                         "position_source": "margin_pitch_chain"})
         out["features"] = [*kept, *new]
         record.update(holes=len(new), diameter=r, diameter_from=found.get("diameter_from") or "plate")
+        # EVERY DRAWN HOLE IS NOW MODELLED, so a dimension of the model's that names a hole it never created (or one
+        # replaced here) describes one of these -- not a hole still missing. Parked, not deleted (the convention of
+        # `apply_chain_cross_check`). MEASURED 2026-11-26, KS-452: ten such dimensions made the verifier expect ~52
+        # holes against the 42 modelled, and `feature_count_underfit` blocked a part whose holes were all there.
+        declared = {str(e.get("id")) for e in out["entities"] if isinstance(e, dict) and e.get("id")}
+        declared |= {str(f.get("id")) for f in out["features"] if isinstance(f, dict) and f.get("id")}
+        parked = 0
+        for d in out["dimensions"]:
+            target = str(d.get("target") or "").strip() if isinstance(d, dict) else ""
+            roots = [t.strip().split(".", 1)[0] for t in target.split(",") if t.strip()]
+            if roots and all(r_ not in declared and r_.lower() not in ("thickness", "t") for r_ in roots):
+                d["target"], d["id"] = "", f"{d.get('id') or 'dim'}_superseded"
+                parked += 1
+        if parked:
+            record["dims_superseded"] = parked
     elif found.get("why_no_holes"):
         record["why_no_holes"] = found["why_no_holes"]
     meta = dict(out.get("metadata") or {})
     meta["plate_from_chains"] = record
     out["metadata"] = meta
+    return out
+
+
+# --- a stated hole size the drawing contradicts ----------------------------------------------------------------
+
+#: A plate outline on the page is believed to be THIS plate when its proportions are within this factor of the
+#: plate's (hand sketches are not to scale; centre lines also make boxes, so the largest such box is the outline).
+OUTLINE_ASPECT = 1.4
+#: Only a hole that would take at least this share of the plate's short side is suspect: that is what a misread
+#: size looks like (4586-HT: Ø100 on a 125 mm side), and a bore of ordinary size is never second-guessed
+#: (1823: its Ø30 on a 54 mm side, where a wrong outline would map it onto text).
+SUSPECT_SHARE = 0.6
+#: A box covering more than this share of the image is a frame round the drawing, never the plate.
+FRAME_SHARE = 0.5
+#: The size without its last 0 must agree with the drawn one to within this factor (which makes the stated size at
+#: least five times what is drawn: a contradiction needs no rule of its own).
+AGREES = 2.0
+
+
+def outline_for(gray, w_mm: float, h_mm: float) -> Box | None:
+    """The drawn outline of a ``w_mm`` x ``h_mm`` plate: the largest box whose proportions are near the plate's."""
+    if w_mm <= 0 or h_mm <= 0:
+        return None
+    want = w_mm / h_mm
+    page = float(gray.shape[0] * gray.shape[1])
+    # A box over half the image is the page's or the form's frame, not a part (1823 page 2: a frame of 53 % with
+    # nearly the plate's proportions was taken for it, and its bore mapped onto text).
+    near = [b for b in find_boxes(gray)
+            if b.height > 0 and 1.0 / OUTLINE_ASPECT <= (b.width / b.height) / want <= OUTLINE_ASPECT
+            and b.width * b.height <= FRAME_SHARE * page]
+    return max(near, key=lambda b: b.width * b.height) if near else None
+
+
+#: A ring counts as DRAWN when at least this share of its circumference is on ink: a circle search on a sketch also
+#: returns phantom circles strung through its straight lines (4586-HT: rings of 200 px round a 20 px hole).
+RING_INKED = 0.9
+
+
+def _ink_share(ink, x: float, y: float, r: float, n: int = 72) -> float:
+    t = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+    xs = np.clip((x + r * np.cos(t)).astype(int), 0, ink.shape[1] - 1)
+    ys = np.clip((y + r * np.sin(t)).astype(int), 0, ink.shape[0] - 1)
+    return float(ink[ys, xs].mean())
+
+
+def drawn_ring_px(gray, cx: float, cy: float, max_r: float, centre_tol: float) -> float | None:
+    """The radius (px) of the largest ring DRAWN centred at (cx, cy), up to ``max_r`` px, or ``None``.
+
+    A circle search, not a blob: a hand-drawn hole has its centre lines drawn through it, and removing straight lines
+    first cuts the ring into arcs (4586-HT). Small and large radii are searched separately (the large ones otherwise
+    crowd the small out), each candidate must be drawn (``RING_INKED``), and only rings whose centre is within
+    ``centre_tol`` px of (cx, cy) count -- a sketch places a hole only roughly, and a neighbouring hole is not this one.
+    """
+    if gray is None or cv2 is None or np is None:
+        return None
+    window = max(30.0, 1.3 * max_r)
+    x0, y0 = max(0, int(cx - window)), max(0, int(cy - window))
+    sub = gray[y0:int(cy + window), x0:int(cx + window)]
+    if sub.size == 0 or min(sub.shape[:2]) < 12:
+        return None
+    ink = cv2.dilate((gray < INK_LEVEL).astype("uint8"), np.ones((5, 5), "uint8"))
+    blur = cv2.GaussianBlur(sub, (5, 5), 1.5)
+    split = max(6, int(max_r / 3))
+    best = None
+    for lo, hi in ((4, split), (split, max(split + 2, int(max_r)))):
+        found = cv2.HoughCircles(blur, cv2.HOUGH_GRADIENT, dp=1, minDist=6, param1=100, param2=12,
+                                 minRadius=lo, maxRadius=hi)
+        if found is None:
+            continue
+        for x, y, r in found[0]:
+            X, Y, R = float(x) + x0, float(y) + y0, float(r)
+            if ((X - cx) ** 2 + (Y - cy) ** 2) ** 0.5 <= centre_tol and _ink_share(ink, X, Y, R) >= RING_INKED:
+                best = R if best is None else max(best, R)
+    return best
+
+
+def phi_read_as_zero(png: Path, ir: dict) -> tuple[dict, list[dict]]:
+    """Holes whose stated size the drawing contradicts because the φ after the number was read as a 0.
+
+    MEASURED 2026-11-26 on 4586-HT: the second plate's handwritten `10φ` came back Ø100 -- a hole taking 80 % of a
+    125 mm plate -- while the ring drawn there measures about 10 mm at the sketch's own scale. Corrected only when
+    all of it holds: one plate whose outline is found on the page, the stated size ends in 0, is at least 20 and
+    would take at least ``SUSPECT_SHARE`` of the plate's short side,
+    a ring is drawn where the hole is, and the size without its last 0 agrees with the drawn one within ``AGREES``. Every correction is recorded and told.
+    """
+    rects = [e for e in ir.get("entities") or [] if isinstance(e, dict) and e.get("kind") == "rect"]
+    holes = [f for f in ir.get("features") or [] if isinstance(f, dict) and f.get("kind") == "hole"]
+    if len(rects) != 1 or not holes:
+        return ir, []
+    try:
+        w, h = float(rects[0].get("width") or 0), float(rects[0].get("height") or 0)
+        x0, y0 = [float(v) for v in (rects[0].get("corner") or [0.0, 0.0])[:2]]
+    except (TypeError, ValueError):
+        return ir, []
+    suspects = []
+    for f in holes:
+        try:
+            d = float(f.get("diameter") or 0)
+        except (TypeError, ValueError):
+            continue
+        if d >= 20 and abs(d / 10 - round(d / 10)) < 1e-9 and SUSPECT_SHARE * min(w, h) <= d < max(w, h):
+            suspects.append(f)
+    if not suspects:
+        return ir, []
+    gray = _gray(png)
+    box = outline_for(gray, w, h)
+    if box is None:
+        return ir, []
+    sx, sy = box.width / w, box.height / h
+    scale = (sx + sy) / 2.0
+    fixed: dict[str, tuple[float, float, float]] = {}
+    for f in suspects:
+        d = float(f["diameter"])
+        try:
+            hx, hy = float(f["center"][0]) - x0, float(f["center"][1]) - y0
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        r = drawn_ring_px(gray, box.x0 + hx * sx, box.y1 - hy * sy, 0.75 * d * scale,
+                          max(8.0, 0.06 * max(box.width, box.height)))
+        if r is None:
+            continue
+        drawn = 2.0 * r / scale
+        if 1.0 / AGREES <= (d / 10) / drawn <= AGREES:
+            fixed[str(f.get("id"))] = (d, d / 10, round(drawn, 1))
+    if not fixed:
+        return ir, []
+    out = dict(ir)
+    out["features"] = [{**f, "diameter": fixed[str(f.get("id"))][1]}
+                       if isinstance(f, dict) and str(f.get("id")) in fixed else f for f in ir.get("features") or []]
+    out["dimensions"] = [
+        {**d, "value": fixed[str(d.get("target"))][1]}
+        if isinstance(d, dict) and str(d.get("target")) in fixed
+        and abs(float(d.get("value") or 0) - fixed[str(d.get("target"))][0]) < 1e-9 else d
+        for d in ir.get("dimensions") or []]
+    meta = dict(out.get("metadata") or {})
+    meta["hole_size_read_as_zero"] = [{"id": k, "read": v[0], "used": v[1], "drawn_mm": v[2]} for k, v in fixed.items()]
+    out["metadata"] = meta
+    read = ", ".join(f"Ø{v[0]:g} → Ø{v[1]:g}" for v in fixed.values())
+    return out, [{
+        "code": "hole_size_read_as_zero",
+        "message_en": (f"Hole size corrected ({read}): the drawing shows the hole about {list(fixed.values())[0][2]:g} mm "
+                       "across, so the φ after the number was read as a 0. Confirm the hole size before quoting."),
+        "message_ja": (f"穴径を修正しました（{read}）。図面上の穴は約 {list(fixed.values())[0][2]:g} mm で、"
+                       "数字の後の φ が 0 と読まれていました。見積前に穴径をご確認ください。"),
+    }]
+
+
+# --- a bend drawn in the plan view ------------------------------------------------------------------------------
+
+#: A second line along an edge counts as drawn when this share of the edge's length has one (a hidden line is dashed).
+#: How far inside the edge a flange's wall is looked for, in sheet thicknesses: it is drawn one thickness in.
+#: MEASURED on 4586-HT part 1: the wall 15 px inside (t = 6 mm at 3.1 px/mm = 19 px); its hole rows' centre lines
+#: 44 px inside, which a band of 3 t took for walls along the top and bottom too.
+FLANGE_WALL_T = 1.5
+EDGE_LINE_COVER = 0.5
+
+
+def second_line_along(gray, box: Box, edge: str, near_px: float) -> bool:
+    """Whether a second line runs along ``edge`` of the outline, within ``near_px`` inside it.
+
+    The plan view of a channel draws each flange's wall as a line just inside the web's edge (4586-HT: 15 px inside a
+    450 px plate). Measured row by row (or column by column) from the outline itself -- a hand-ruled outline drifts,
+    so a fixed band would find the outline -- skipping the outline's own stroke and looking for more ink within
+    ``near_px``; the corners' 10 % are not counted (other edges meet there).
+    """
+    if gray is None or np is None or edge not in ("left", "right", "top", "bottom"):
+        return False
+    ink = gray < INK_LEVEL
+    vertical = edge in ("left", "right")
+    lo, hi = (box.y0, box.y1) if vertical else (box.x0, box.x1)
+    span = hi - lo
+    if span < 20:
+        return False
+    hits = total = 0
+    for k in range(int(lo + 0.1 * span), int(hi - 0.1 * span)):
+        line = ink[k, :] if vertical else ink[:, k]
+        start, step = {"left": (box.x0 - 12, 1), "right": (box.x1 + 12, -1),
+                       "top": (box.y0 - 12, 1), "bottom": (box.y1 + 12, -1)}[edge]
+        i, end = int(start), int(start + step * (24 + near_px))
+        n = line.shape[0]
+        while 0 <= i < n and i != end and not line[i]:      # out to the outline
+            i += step
+        if not (0 <= i < n) or i == end:
+            continue
+        total += 1
+        while 0 <= i < n and line[i]:                       # across its stroke
+            i += step
+        stop = i + step * int(near_px)
+        j = i + step * 3                                     # a 3 px gap at least
+        while 0 <= j < n and (j - stop) * step < 0:
+            if line[j]:
+                hits += 1
+                break
+            j += step
+    return total >= 0.5 * (0.8 * span) and hits >= EDGE_LINE_COVER * total
+
+
+def drawn_bend_edges(png: Path, ir: dict, edges: list[str]) -> set[str]:
+    """Which of ``edges`` the plan view draws a flange wall along (`second_line_along`), for the one plate in ``ir``."""
+    rects = [e for e in ir.get("entities") or [] if isinstance(e, dict) and e.get("kind") == "rect"]
+    adds = [o for o in ir.get("ops") or [] if isinstance(o, dict) and o.get("kind") == "extrude"]
+    if len(rects) != 1:
+        return set()
+    try:
+        w, h = float(rects[0]["width"]), float(rects[0]["height"])
+        t = float(adds[0].get("height") or 0) if adds else 0.0
+    except (KeyError, TypeError, ValueError):
+        return set()
+    gray = _gray(png)
+    box = outline_for(gray, w, h)
+    if box is None:
+        return set()
+    out = set()
+    for e in edges:
+        across = box.width / w if e in ("left", "right") else box.height / h
+        extent = box.width if e in ("left", "right") else box.height
+        if second_line_along(gray, box, e, max(FLANGE_WALL_T * t * across, 0.03 * extent)):
+            out.add(e)
     return out

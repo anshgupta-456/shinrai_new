@@ -95,3 +95,44 @@ def test_the_extrude_answers_when_the_metadata_does_not() -> None:
 
 def test_a_plate_with_no_holes_says_nothing() -> None:
     assert _unmakeable_holes(_ir([])) == []
+
+
+def _joined(hole_dia: float, plate_t: float) -> object:
+    """4586-HT after its channel was formed: a 150 mm-long formed section first, then a flat 170 x 125 plate."""
+    return parse_sketch_ir({
+        "units": "mm", "view": "front",
+        "entities": [
+            {"kind": "polygon", "id": "p1_l_profile",
+             "points": [[0, 0], [150, 0], [150, 6], [6, 6], [6, 44], [0, 44]]},
+            {"kind": "rect", "id": "p1b_plate", "corner": [170, 0], "width": 170, "height": 125},
+        ],
+        "dimensions": [],
+        "features": [{"kind": "hole", "id": "p1b_h1", "center": [255, 62.5], "diameter": hole_dia}],
+        "ops": [{"kind": "extrude", "profile": "p1_l_profile", "height": 150.0},
+                {"kind": "extrude", "profile": "p1b_plate", "height": plate_t}],
+        "metadata": {},
+    }).ir
+
+
+def test_a_formed_part_s_length_is_not_the_material_of_another_part_s_hole() -> None:
+    """MEASURED 2026-11-26 on 4586-HT: the channel's 150 mm length was taken as the material of the Ø10 hole."""
+    assert _unmakeable_holes(_joined(10.0, 4.0)) == []
+
+
+def test_a_hole_is_judged_against_the_body_it_is_in() -> None:
+    assert _unmakeable_holes(_joined(0.3, 6.0)) == [("p1b_h1", 0.3, 6.0)]
+
+
+def test_each_hole_is_judged_against_its_own_plate() -> None:
+    """Two flat plates of different gauges: a Ø4 hole in the 4 mm plate is not judged against the 25 mm one (whose floor is 5)."""
+    ir = parse_sketch_ir({
+        "units": "mm", "view": "front",
+        "entities": [{"kind": "rect", "id": "thick", "corner": [0, 0], "width": 100, "height": 100},
+                     {"kind": "rect", "id": "thin", "corner": [120, 0], "width": 100, "height": 100}],
+        "dimensions": [],
+        "features": [{"kind": "hole", "id": "h1", "center": [170, 50], "diameter": 4.0}],
+        "ops": [{"kind": "extrude", "profile": "thick", "height": 25.0},
+                {"kind": "extrude", "profile": "thin", "height": 4.0}],
+        "metadata": {},
+    }).ir
+    assert _unmakeable_holes(ir) == []

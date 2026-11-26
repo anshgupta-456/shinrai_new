@@ -744,7 +744,7 @@ def _apply_thickness_to_extrude(ir: SketchIR) -> None:
         if isinstance(op, ExtrudeOp) and getattr(op, "op", "add") == "add"
         and str(getattr(op, "profile", "") or "") not in _formed
     ]
-    read_t = _read_thickness(ir) if len(plates) == 1 else None
+    read_t = _read_thickness(ir, others=_formed) if len(plates) == 1 else None
     for i, op in enumerate(ir.ops):
         if not isinstance(op, ExtrudeOp) or getattr(op, "op", "add") != "add":
             continue
@@ -784,14 +784,21 @@ def _is_thickness_dim(dim: Any) -> bool:
     return target in ("thickness", "t") or target.endswith(".t")
 
 
-def _read_thickness(ir: SketchIR) -> float | None:
+def _read_thickness(ir: SketchIR, others: "set[str] | None" = None) -> float | None:
     """The thickness the DRAWING gives: a typed, ink-measured or OCR-read dimension, in
-    that order, else the harvested sheet gauge on the metadata."""
+    that order, else the harvested sheet gauge on the metadata.
+
+    ``others``: profiles of OTHER bodies, whose own `.t` is about them and not about this one.
+    MEASURED 2026-11-26 on 4586-HT: once its channel was formed, the one flat plate left was
+    given the channel's 6 mm (`p1_l_profile.t`, OCR) over its own note's 4.
+    """
+    skip = {f"{o}.t".lower() for o in (others or set())}
     for source in _READ_THICKNESS_SOURCES:
         vals = sorted({
             float(d.value) for d in ir.dimensions
             if _is_thickness_dim(d) and str(getattr(d, "source", "") or "") == source
             and float(d.value or 0) > 0
+            and str(getattr(d, "target", "") or "").strip().lower() not in skip
         })
         if len(vals) == 1:
             return vals[0]

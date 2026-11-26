@@ -763,36 +763,71 @@ def _unmakeable_holes(ir: SketchIR) -> list[tuple[str, float, float]]:
     that cannot be made is not made better by having come from anywhere in particular.
     """
     meta = ir.metadata if isinstance(ir.metadata, dict) else {}
+    # THE MATERIAL A HOLE IS CUT IN IS THE BODY IT SITS IN. A formed part's extrude is its LENGTH (the section holds the
+    # gauge), and a joined document holds parts of different gauges: MEASURED 2026-11-26 on 4586-HT, once its channel
+    # was formed, the first extrude (150, the channel's length) was taken as the material of the OTHER plate's Ø10
+    # hole -- "far smaller than the 150 mm material" -- a hard error on a correct part.
+    bodies = _flat_bodies(ir)
     thickness = 0.0
-    for key in ("sheet_thickness_mm", "thickness"):
-        try:
-            thickness = float(meta.get(key) or 0.0)
-        except (TypeError, ValueError):
-            thickness = 0.0
-        if thickness > 0:
-            break
-    if thickness <= 0:
-        for op in ir.ops or []:
-            if getattr(op, "kind", None) == "extrude":
-                try:
-                    thickness = float(getattr(op, "height", 0.0) or 0.0)
-                except (TypeError, ValueError):
-                    thickness = 0.0
-                if thickness > 0:
-                    break
-    if thickness <= 0:
-        return []                          # nothing to measure against
-    floor = HOLE_MIN_THICKNESS_FRAC * thickness
+    if len(bodies) <= 1:
+        for key in ("sheet_thickness_mm", "thickness"):
+            try:
+                thickness = float(meta.get(key) or 0.0)
+            except (TypeError, ValueError):
+                thickness = 0.0
+            if thickness > 0:
+                break
+        if thickness <= 0 and bodies:
+            thickness = bodies[0][1]
     out: list[tuple[str, float, float]] = []
     for f in ir.features or []:
         if getattr(f, "kind", None) != "hole":
             continue
         try:
             dia = float(getattr(f, "diameter", 0.0) or 0.0)
+            cx, cy = (float(v) for v in list(getattr(f, "center", None) or [])[:2])
         except (TypeError, ValueError):
             continue
-        if 0 < dia < floor:
-            out.append((str(getattr(f, "id", "") or "?"), dia, thickness))
+        t = thickness
+        if len(bodies) > 1:
+            t = next((h for box, h in bodies if box[0] <= cx <= box[2] and box[1] <= cy <= box[3]), 0.0)
+        if t > 0 and 0 < dia < HOLE_MIN_THICKNESS_FRAC * t:
+            out.append((str(getattr(f, "id", "") or "?"), dia, t))
+    return out
+
+
+def _flat_bodies(ir: SketchIR) -> list[tuple[tuple[float, float, float, float], float]]:
+    """``[(bbox, thickness)]`` of every FLAT body an add extrude builds (rect, circle or path outline); a formed
+    section's extrude (a polygon profile) is its length, not a gauge, and is left out."""
+    shapes: dict[str, tuple[float, float, float, float]] = {}
+    for e in ir.entities or []:
+        kind = type(e).__name__
+        try:
+            if kind == "RectEntity":
+                x, y = (float(v) for v in e.corner)
+                shapes[str(e.id)] = (x, y, x + float(e.width), y + float(e.height))
+            elif kind == "CircleEntity":
+                cx, cy = (float(v) for v in e.center)
+                r = float(e.radius) if getattr(e, "radius", None) else float(getattr(e, "diameter", 0) or 0) / 2.0
+                shapes[str(e.id)] = (cx - r, cy - r, cx + r, cy + r)
+            elif kind == "PathEntity":
+                pts = [list(e.start)] + [list(getattr(s, "to", None) or []) for s in (e.segments or [])]
+                xs, ys = [float(p[0]) for p in pts if len(p) >= 2], [float(p[1]) for p in pts if len(p) >= 2]
+                if xs and ys:
+                    shapes[str(e.id)] = (min(xs), min(ys), max(xs), max(ys))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    out = []
+    for op in ir.ops or []:
+        if getattr(op, "kind", None) != "extrude" or getattr(op, "op", "add") != "add":
+            continue
+        box = shapes.get(str(getattr(op, "profile", "") or ""))
+        try:
+            h = float(getattr(op, "height", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if box is not None and h > 0:
+            out.append((box, h))
     return out
 
 

@@ -1296,6 +1296,14 @@ async def _read_plate_from_page(
         settled = chained is not ir_dict
         ir_dict = chained
         holes_placed = settled and bool(((ir_dict.get("metadata") or {}).get("plate_from_chains") or {}).get("holes"))
+        if switch_on("FACTORY_DRAWN_HOLE_SIZE", default=True):
+            # a stated size the drawing contradicts: the φ after a handwritten number read as a 0 (4586-HT: Ø100)
+            from plate_face import phi_read_as_zero
+
+            sized, size_notes = await asyncio.to_thread(phi_read_as_zero, Path(page), ir_dict)
+            if size_notes:
+                print(f"[factory] hole size: {size_notes[0]['message_en']}", flush=True)
+                ir_dict = {**sized, "clarify": [*(sized.get("clarify") or []), *size_notes]}
         if not (switch_on("FACTORY_CORNER_RADII", default=True) or switch_on("FACTORY_HOLE_COLUMN", default=True)):
             return ir_dict
         proposed = await ask_callouts(Path(page)) or {}
@@ -1333,6 +1341,51 @@ _SEEN_FAMILY: ContextVar[dict[int, str | None]] = ContextVar("factory_seen_famil
 def _seen_bent(family: str | None) -> bool:
     """Whether the page triage's answer for a page says it draws a bent part."""
     return str(family or "") in _BENT_FAMILIES
+
+
+def _flanges_on_drawn_walls(
+    seen: list[dict[str, Any]], walls: "set[str] | None"
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Flanges on the two opposite edges whose walls the plan view draws, at the height the model measured -- when the
+    model put its flange(s) somewhere else. ``([], None)`` when this does not apply.
+
+    MEASURED 2026-11-26 on 4586-HT part 1: the plan draws a wall inside its left and right edges (a channel); asked,
+    the model answered one 44 mm flange on the BOTTOM edge, and an L was built. The height is a number the model reads
+    well; which edge carries it is what the drawing shows. Only for exactly one opposite pair of walls and one height
+    the model gave (several heights describe something else); where the model already named those edges, its own
+    answer stands (`bend_look.corroborated_flanges`).
+    """
+    if not seen or not walls or walls not in ({"left", "right"}, {"top", "bottom"}):
+        return [], None
+    if {str(f.get("edge")) for f in seen} == walls:
+        return [], None
+    heights = {round(float(f.get("height") or 0), 1) for f in seen}
+    if len(heights) != 1 or not next(iter(heights)) > 0:
+        return [], None
+    base = dict(seen[0])
+    return ([{**base, "edge": e} for e in sorted(walls)],
+            {"flanges_seen": len(seen), "kept": 2, "why": "edges from the walls the plan view draws"})
+
+
+def _height_in_another_view(ir: dict[str, Any]) -> float | None:
+    """The height the model measured that the plan view does not show, or ``None``.
+
+    MEASURED 2026-11-26 on 4586-HT part 1, a channel faxed with no word for a bend: the model built the 150 x 90 plan
+    44 mm "thick" -- the flange height in the side view -- and the part's own material note then said 6. A height
+    three or more times the gauge its own note states, and no more than the plate's short side, is something else
+    drawn in another view: the bend look is asked (its answer is still checked before it is built).
+    """
+    meta = ir.get("metadata") if isinstance(ir.get("metadata"), dict) else {}
+    rec = meta.get("size_note_reread")
+    if not isinstance(rec, dict) or rec.get("from") == "sheet":
+        return None
+    rects = [e for e in ir.get("entities") or [] if isinstance(e, dict) and e.get("kind") == "rect"]
+    try:
+        t, was = float(rec.get("thickness_mm") or 0), float(rec.get("was") or 0)
+        short = min(float(rects[0]["width"]), float(rects[0]["height"])) if len(rects) == 1 else 0.0
+    except (KeyError, TypeError, ValueError):
+        return None
+    return was if t > 0 and was >= 3.0 * t and was <= short else None
 
 
 async def _bend_from_look(
@@ -1388,10 +1441,14 @@ async def _bend_from_look(
                 return None
             named_form = str(meta0.get("bend_form_mismatch"))
             ir_dict = flat
-        if not bend_evidence(text or "") and not seen_bent:
+        height_seen = _height_in_another_view(ir_dict)
+        if not bend_evidence(text or "") and not seen_bent and not height_seen:
             print("[factory] bend look: flat plate, but neither the sheet's text nor the page triage names a "
                   "bend — not asked", flush=True)
             return None
+        if height_seen and not bend_evidence(text or "") and not seen_bent:
+            print(f"[factory] bend look: no word for a bend, but the model measured {height_seen:g} mm of height "
+                  "the plan view does not show — asked", flush=True)
 
         async def _as_a_bar(why: str) -> dict[str, Any] | None:
             # A FLAT "PLATE" ON A BENT PAGE THAT NO FLANGE FITS may be a bar drawn by its section and face
@@ -1413,10 +1470,23 @@ async def _bend_from_look(
             return await _as_a_bar("no flange seen")
         # More than one flange is built only when the sheet's words name such a form; the model
         # lists one flange once per view it is drawn in (`bend_look.corroborated_flanges`).
-        flanges, reduced = corroborated_flanges(flanges_of(facts), text or "")
+        seen_flanges = flanges_of(facts)
+        from plate_face import drawn_bend_edges
+
+        drawn = await asyncio.to_thread(drawn_bend_edges, Path(page), ir_dict, ["left", "right", "top", "bottom"])
+        flanges, reduced = _flanges_on_drawn_walls(seen_flanges, drawn)
+        if flanges:
+            print(f"[factory] bend look: the plan draws flange walls on the {' and '.join(sorted(drawn))} edges; "
+                  f"the model put its {flanges[0]['height']:g} mm flange on "
+                  f"{', '.join(sorted({str(f.get('edge')) for f in seen_flanges}))} — building on the walls", flush=True)
+        else:
+            flanges, reduced = corroborated_flanges(seen_flanges, text or "", drawn)
         if reduced:
-            print(f"[factory] bend look: the model saw {reduced['flanges_seen']} flanges, the sheet names "
-                  "no multi-bend form — building one", flush=True)
+            print(f"[factory] bend look: the model saw {reduced['flanges_seen']} flanges; building "
+                  f"{reduced['kept']} ({reduced['why']})", flush=True)
+        elif drawn and len(flanges) > 1:
+            print(f"[factory] bend look: {len(flanges)} flanges, their walls drawn in the plan view ({sorted(drawn)})",
+                  flush=True)
         said = ", ".join(
             f"{f['height']:g} mm on the {f['edge']} edge bent {f['side']} at {f['angle_deg']:g}°" for f in flanges
         ) or "no readable flange"

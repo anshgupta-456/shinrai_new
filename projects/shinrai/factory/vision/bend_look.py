@@ -209,7 +209,8 @@ _MULTI_BEND_FORM = re.compile(
 _EDGE_PREFERENCE = ("bottom", "left", "top", "right")
 
 
-def corroborated_flanges(flanges: list[dict], text: str) -> tuple[list[dict], dict | None]:
+def corroborated_flanges(flanges: list[dict], text: str,
+                         drawn_edges: "set[str] | None" = None) -> tuple[list[dict], dict | None]:
     """The flanges to build, and a note when some were not believed.
 
     MEASURED 2026-11-24 on a live sheet (two strips and a bracket): asked for every flange, the
@@ -222,6 +223,16 @@ def corroborated_flanges(flanges: list[dict], text: str) -> tuple[list[dict], di
     """
     if len(flanges) <= 1 or _MULTI_BEND_FORM.search(text or ""):
         return flanges, None
+    # THE PLAN VIEW CAN SAY IT TOO: a flange's wall is drawn as a second line just inside its edge
+    # (`plate_face.drawn_bend_edges`). MEASURED 2026-11-26 on 4586-HT: a channel faxed with no word for it, both walls
+    # drawn; on the 7013 bracket the model listed twice, at most one wall is drawn. Two or more flanges whose walls
+    # are drawn are built; the rest are not.
+    if drawn_edges:
+        walls = [f for f in flanges if str(f.get("edge")) in drawn_edges]
+        if len(walls) >= 2:
+            dropped = len(flanges) - len(walls)
+            return walls, ({"flanges_seen": len(flanges), "kept": len(walls), "why": "walls drawn in the plan view"}
+                           if dropped else None)
     rank = {e: i for i, e in enumerate(_EDGE_PREFERENCE)}
     keep = min(flanges, key=lambda f: rank.get(str(f.get("edge")), len(rank)))
     return [keep], {"flanges_seen": len(flanges), "kept": 1, "why": "no multi-bend form named on the sheet"}

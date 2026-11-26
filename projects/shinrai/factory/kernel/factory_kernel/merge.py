@@ -461,11 +461,32 @@ def _in_a_row_of_numbers(text: str, start: int, end: int) -> bool:
     MEASURED 2026-11-26 on KS-452 page 1: the chain `74 80 80 74` came back as `n4 80 8t 14`, and `8t` -- a garbled
     80 -- was taken as an 8 mm stock gauge on a sheet that says t3.2. A gauge with no material word near it is
     written ALONE (normaldrawing_1's `3.2t`), never between two other numbers.
+
+    The same OCR also lists that chain one number per line (`n4 80` / `8t` / `14` / `25`), so a token alone on its line
+    is in a column of numbers when the lines just above and below it hold nothing but bare numbers.
     """
     line_start = text.rfind("\n", 0, start) + 1
     line_end = text.find("\n", end)
     line = text[line_start:start] + " " + text[end:line_end if line_end >= 0 else len(text)]
-    return len(_RE_LONE_NUMBER.findall(line)) >= 2
+    if len(_RE_LONE_NUMBER.findall(line)) >= 2:
+        return True
+    if line.strip():
+        return False                                    # other words share its line: not a column of numbers
+    prev_end = line_start - 1
+    before = text[text.rfind("\n", 0, max(0, prev_end)) + 1:max(0, prev_end)] if prev_end > 0 else ""
+    after_start = line_end + 1 if line_end >= 0 else len(text)
+    after_end = text.find("\n", after_start)
+    after = text[after_start:after_end if after_end >= 0 else len(text)]
+
+    def _only_numbers(s: str) -> bool:
+        words = s.split()
+        return bool(words) and all(_RE_LONE_NUMBER.fullmatch(w) for w in words)
+
+    def _has_number(s: str) -> bool:
+        return bool(_RE_LONE_NUMBER.search(s))
+
+    # one neighbour all numbers, the other at least carrying one (the OCR garbles some: `n4` is a 74)
+    return (_only_numbers(before) and _has_number(after)) or (_has_number(before) and _only_numbers(after))
 
 
 def _as_float(raw: str) -> float | None:

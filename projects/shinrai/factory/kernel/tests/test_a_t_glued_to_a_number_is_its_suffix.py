@@ -24,8 +24,13 @@ def test_a_number_in_a_row_of_numbers_is_not_a_bare_gauge() -> None:
     assert harvest_sheet_thickness("n4 80 8t 14\n80 0 D 258\n74 D O 25\n25 258 25 X") is None
 
 
+def test_the_same_chain_listed_one_number_per_line_is_not_a_gauge_either() -> None:
+    """The OCR ALSO lists KS-452's chain a number per line; `8t` stood alone on its line between them."""
+    assert harvest_sheet_thickness("ＬＳ：5 NHL 9ｚоｚ\nn4 80\n8t\n14\n25\n0\n258") is None
+
+
 @pytest.mark.parametrize("text, value", [("3.2t", 3.2), ("  3.2t  ", 3.2), ("3.2t\n74 80 80 74", 3.2),
-                                         ("1.6t 2026", 1.6)])
+                                         ("1.6t 2026", 1.6), ("12\n3.2t\nmaterial", 3.2), ("note\n2.3t\n40", 2.3)])
 def test_a_gauge_written_alone_is_still_harvested(text: str, value: float) -> None:
     assert harvest_sheet_thickness(text) == value
 

@@ -222,6 +222,26 @@ def test_the_plate_takes_its_chain_size_and_its_holes() -> None:
     assert out["metadata"]["plate_from_chains"]["holes"] == 7
 
 
+def test_the_model_s_dimensions_of_holes_it_never_made_are_parked() -> None:
+    """KS-452: ten of them made the verifier expect ~52 holes against the 42 modelled."""
+    ir = copy.deepcopy(IR)
+    ir["dimensions"] += [{"type": "diameter", "id": "d9", "value": 25, "target": "h9"},
+                         {"type": "linear", "id": "p1", "value": 80, "target": "h1,h2"},
+                         {"type": "linear", "id": "x1", "value": 74, "target": "h1.x"}]
+    out = PF.apply_to_ir(ir, {**_ok(), "diameter": 13.0})
+    parked = {d["id"]: d["target"] for d in out["dimensions"] if d["id"].endswith("_superseded")}
+    assert parked == {"d9_superseded": "", "p1_superseded": "", "x1_superseded": ""}
+    assert out["metadata"]["plate_from_chains"]["dims_superseded"] == 3
+    assert {d["target"] for d in out["dimensions"] if d["id"] == "t"} == {"plate.t"}
+
+
+def test_without_placed_holes_no_dimension_is_parked() -> None:
+    ir = copy.deepcopy(IR)
+    ir["dimensions"] += [{"type": "diameter", "id": "d9", "value": 25, "target": "h9"}]
+    out = PF.apply_to_ir(ir, {**_ok(), "holes": [], "why_no_holes": "no hole size is printed"})
+    assert {d["id"] for d in out["dimensions"]} >= {"d9"}
+
+
 def test_a_hole_read_off_the_sheet_stays_unless_a_placed_hole_stands_on_it() -> None:
     ir = copy.deepcopy(IR)
     ir["features"] = [{"kind": "hole", "id": "h1", "center": [154, 85], "diameter": 25, "position_source": "read"},

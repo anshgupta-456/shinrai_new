@@ -111,3 +111,25 @@ def test_a_cut_is_not_given_the_sheet_gauge() -> None:
     }).ir
     _apply_thickness_to_extrude(ir)
     assert _heights(ir) == [("plate", 3.2), ("win", 50.0)]
+
+
+def test_a_formed_part_s_gauge_is_not_the_flat_plate_s_reading() -> None:
+    """MEASURED 2026-11-26 on 4586-HT: once the channel was formed, the one flat plate left took the channel's
+    OCR-read 6 mm over its own note's 4 -- the one-plate rule read every `.t` on the document as its own."""
+    ir = parse_sketch_ir({
+        "units": "mm", "view": "front",
+        "entities": [
+            {"kind": "polygon", "id": "p1_l_profile",
+             "points": [[0, 0], [150, 0], [150, 6], [6, 6], [6, 44], [0, 44]]},
+            {"kind": "rect", "id": "p1b_plate", "corner": [170, 0], "width": 170, "height": 125},
+        ],
+        "dimensions": [
+            {"type": "linear", "id": "p1_thickness", "value": 6.0, "target": "p1_l_profile.t", "source": "ocr_callout"},
+            {"type": "linear", "id": "p1b_note_thickness", "value": 4.0, "target": "p1b_plate.t", "source": "vlm"},
+        ],
+        "features": [],
+        "ops": [{"kind": "extrude", "profile": "p1_l_profile", "height": 150.0, "op": "add"},
+                {"kind": "extrude", "profile": "p1b_plate", "height": 6.0, "op": "add"}],
+    }).ir
+    _apply_thickness_to_extrude(ir)
+    assert _heights(ir) == [("p1_l_profile", 150.0), ("p1b_plate", 4.0)]
