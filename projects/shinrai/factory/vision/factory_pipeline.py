@@ -1202,6 +1202,24 @@ async def _plate_from_chains(
         return ir_dict
 
 
+def _centre_thread_hole(ir_dict: dict[str, Any], page: Path) -> dict[str, Any]:
+    """`plate_face.centre_thread_hole`, switched (`FACTORY_CENTRE_THREAD_HOLE`, on) and fail-soft."""
+    try:
+        from factory_kernel.switches import switch_on
+        from plate_face import centre_thread_hole
+
+        if not switch_on("FACTORY_CENTRE_THREAD_HOLE", default=True):
+            return ir_dict
+        out, record = centre_thread_hole(page, ir_dict)
+        if record:
+            print(f"[factory] centre thread hole: {record['thread']} drawn at the plate's centre -> "
+                  f"Ø{record['diameter']:g} there", flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- a hole we cannot place this way is left to the review
+        print(f"[factory] centre thread hole skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir_dict
+
+
 def _one_traced_plate(ir_dict: dict[str, Any]) -> bool:
     """One outline the model traced corner by corner (a path or polygon), extruded once, nothing formed or turned:
     the flat plate `_read_plate_from_page` offers the cut-corner lane (`plate_outline`)."""
@@ -1382,6 +1400,8 @@ async def _read_plate_from_page(
         moved = _apply_hole_column(out, image_path=page, text=text, extra_numbers=proposed.get("numbers"))
         if moved is not out or extent_fixed:
             moved = _apply_hole_sizes(moved, image_path=page, text=text)     # the holes are where they are drawn now
+        # LAST, and only if nothing above placed a hole: a tapped hole the sheet locates by the word "centre"
+        moved = await asyncio.to_thread(_centre_thread_hole, moved, Path(page))
         return _apply_corner_radii(moved, image_path=page, text=text, extra_radii=proposed.get("radii"))
     except Exception as exc:  # noqa: BLE001 -- a plate we cannot read from its page stays as it was
         print(f"[factory] plate-from-page skipped: {type(exc).__name__}: {exc}", flush=True)

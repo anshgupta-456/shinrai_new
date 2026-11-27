@@ -71,8 +71,8 @@ class Outline:
         return Box(self.x0, self.y0, self.x1, self.y1)
 
 
-def outline_faces(gray) -> list[Outline]:
-    """Every region of white the drawing's lines enclose, large enough to be a part, largest first.
+def outline_faces(gray, *, min_share: float = MIN_FACE) -> list[Outline]:
+    """Every region of white the drawing's lines enclose, at least ``min_share`` of the image, largest first.
 
     The ink is thickened by one pixel first, so a corner a hand left a hair open still encloses its plate.
     """
@@ -84,7 +84,7 @@ def outline_faces(gray) -> list[Outline]:
     found: list[tuple[int, Outline]] = []
     for i in range(1, n):
         x, y, bw, bh, area = (int(v) for v in stats[i])
-        if x == 0 or y == 0 or x + bw >= w or y + bh >= h or area < MIN_FACE * h * w:
+        if x == 0 or y == 0 or x + bw >= w or y + bh >= h or area < min_share * h * w:
             continue
         if area < 0.5 * bw * bh:
             continue                                  # a ring of white round something, not a plate

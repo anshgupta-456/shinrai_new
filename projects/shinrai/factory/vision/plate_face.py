@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import io
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -532,6 +533,90 @@ def drawn_ring_px(gray, cx: float, cy: float, max_r: float, centre_tol: float) -
             if ((X - cx) ** 2 + (Y - cy) ** 2) ** 0.5 <= centre_tol and _ink_share(ink, X, Y, R) >= RING_INKED:
                 best = R if best is None else max(best, R)
     return best
+
+
+#: A lone ring is drawn AT the plate's centre when its centre is within this share of the plate's drawn shorter side.
+CENTRE_TOL = 0.12
+#: The plate's drawn face, as a share of the image, for this question (a small part on a wide crop).
+CENTRE_FACE_MIN = 0.005
+#: A thread callout's nominal size: `M8`, `M8x1.25`, `M 10`.
+_THREAD = re.compile(r"^\s*M\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+#: The ring drawn for a tapped hole on a sketch may differ from its nominal size (as a share of the plate) by this
+#: factor. MEASURED on normaldrawing_2: ④'s M8 ring is drawn at 0.77 of it; a small ring at ①'s centre (no thread
+#: there) at 0.43 -- refused.
+THREAD_RING_FACTOR = 2.0
+
+
+def centre_thread_hole(png: Path, ir: dict) -> tuple[dict, dict | None]:
+    """``(ir, record)``: a plate's one tapped hole, called out only by its thread and drawn at the plate's centre.
+
+    MEASURED 2026-11-26 on normaldrawing_2 ④: a 12.9 × 12.9 t3.2 plate, one circle drawn in its middle and the note
+    `中心にM8タップ加工` (tap M8 at the centre). The model put `M8` in the plate's thread list and drew no hole; no lane
+    places a hole the sheet locates by the word "centre" -- the chain lanes need printed positions, the stated-hole
+    lanes a φ size. Placed only for ONE plate with no hole yet, ONE thread named, and ONE ring drawn at the centre of
+    the plate's drawn outline (and about the size of the thread: a sketch draws it to `THREAD_RING_FACTOR`).
+    Modelled at the thread's NOMINAL size, as everywhere else in this pipeline (a tapped M8 is drilled 6.8; a
+    clearance M8 is 9): the operator is told so.
+    """
+    ents = [e for e in ir.get("entities") or [] if isinstance(e, dict)]
+    rects = [e for e in ents if e.get("kind") == "rect"]
+    features = [f for f in ir.get("features") or [] if isinstance(f, dict)]
+    if len(ents) != 1 or len(rects) != 1 or any(f.get("kind") == "hole" for f in features):
+        return ir, None
+    specs = set()
+    for spec in (ir.get("manufacturing") or {}).get("thread_specs") or []:
+        m = _THREAD.match(str(spec))
+        if m:
+            specs.add(float(m.group(1)))
+    if len(specs) != 1:
+        return ir, None
+    d = specs.pop()
+    try:
+        w, h = float(rects[0]["width"]), float(rects[0]["height"])
+        x0, y0 = [float(v) for v in (rects[0].get("corner") or [0.0, 0.0])[:2]]
+    except (KeyError, TypeError, ValueError):
+        return ir, None
+    if not (0.0 < d < min(w, h)):
+        return ir, None
+    from plate_outline import outline_faces
+
+    gray = _gray(png)
+    want = max(w, h) / min(w, h)
+    # a small plate on a wide crop: ④'s square is 2 % of its crop, where a cut-corner part is asked to be at least that
+    faces = [o for o in outline_faces(gray, min_share=CENTRE_FACE_MIN)
+             if (lambda a: 1.0 / OUTLINE_ASPECT <= a / want <= OUTLINE_ASPECT)(
+                 max(o.x1 - o.x0, o.y1 - o.y0) / max(1, min(o.x1 - o.x0, o.y1 - o.y0)))]
+    if not faces:
+        return ir, None
+    o = faces[0]
+    short = min(o.x1 - o.x0, o.y1 - o.y0)
+    r = drawn_ring_px(gray, (o.x0 + o.x1) / 2.0, (o.y0 + o.y1) / 2.0, max_r=0.45 * short,
+                      centre_tol=CENTRE_TOL * short)
+    if r is None:
+        return ir, None
+    drawn = 2.0 * r / short * min(w, h)
+    if not (d / THREAD_RING_FACTOR <= drawn <= d * THREAD_RING_FACTOR):
+        return ir, None
+    used = {str(f.get("id") or "") for f in features}
+    n = 1
+    while f"hc{n}" in used:
+        n += 1
+    hole = {"kind": "hole", "id": f"hc{n}", "center": [round(x0 + w / 2.0, 3), round(y0 + h / 2.0, 3)],
+            "diameter": d, "position_source": "ink_measured"}
+    out = dict(ir)
+    out["features"] = [*features, hole]
+    record = {"thread": f"M{d:g}", "diameter": d, "ring_px": round(r, 1)}
+    meta = dict(out.get("metadata") or {})
+    meta["centre_thread_hole"] = record
+    out["metadata"] = meta
+    out["clarify"] = [*(ir.get("clarify") or []), {
+        "code": "tapped_hole_at_centre_note",
+        "message_en": (f"The M{d:g} tapped hole is modelled at its nominal Ø{d:g} at the plate's centre, where the sketch "
+                       "draws it. Confirm the tap size and the position before quoting."),
+        "message_ja": (f"M{d:g} のタップ穴は、図面に描かれた板の中心に呼び径 Ø{d:g} でモデル化しました。"
+                       "見積前にタップ径と位置をご確認ください。"),
+    }]
+    return out, record
 
 
 def phi_read_as_zero(png: Path, ir: dict) -> tuple[dict, list[dict]]:

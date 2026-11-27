@@ -115,17 +115,19 @@ _LABELS_PROMPT = (
 
 
 def stacked_parts_enabled() -> bool:
-    """OFF by default; ``FACTORY_STACKED_PARTS=1`` splits a page this way.
+    """ON by default; ``FACTORY_STACKED_PARTS=0`` reads such a page whole.
 
-    MEASURED 2026-11-26 on normaldrawing_2: the cuts were right on both pages (① | ②, ③ | ④ | ⑤), twice, and no
-    other corpus page was split -- but the parts READ FROM THE CROPS came back worse than the whole page: ①'s crop got
-    an empty answer (a text-only fallback then made a Ø70 disk), no crop got a single hole (the whole page had three
-    on ①), and ②'s stepped outline carried an impossible arc. The sweep went from 7 holes to 0. Off until the crops
-    read at least as well as the page they came from.
+    MEASURED 2026-11-26 on normaldrawing_2: the cuts were right on both pages (① | ②, ③ | ④ | ⑤), but the parts built
+    from the crops came back worse than the whole page -- not because the crops read worse (they read the sizes
+    better) but because of what came after: a misread Ø70 replaced ①'s traced outline with a disk, no lane could place
+    holes on a plate with a cut corner, ③ took a garbled `1t` as its gauge and ④'s centred M8 had no lane. Each fixed;
+    re-measured 2026-11-27, every corpus drawing, split on against split off: seven identical (KS-452's unnumbered
+    stacked page is not split), and the hand sketch reads four parts instead of two -- ① and ③ exact, ④ with its M8,
+    ② present and flagged for review (`outline_rebuilt`) where the whole page set it aside without a word.
     """
     from factory_kernel.switches import switch_on
 
-    return switch_on("FACTORY_STACKED_PARTS", default=False)
+    return switch_on("FACTORY_STACKED_PARTS", default=True)
 
 
 def part_numbers(answer: dict | None) -> list[int]:

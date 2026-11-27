@@ -1,4 +1,4 @@
-"""Parts the sheet numbers, one above another: where the page is cut between them (`stacked_parts`, OFF by default).
+"""Parts the sheet numbers, one above another: where the page is cut between them (`stacked_parts`, on by default).
 
 MEASURED 2026-11-26 on normaldrawing_2: the model reads the circled numbers and their order, but put ⑤ in the white
 between ④'s header line and ④'s drawing; the photo's own page edge ran down every row, so no row was white at all.
@@ -84,8 +84,9 @@ def test_a_page_without_two_numbered_parts_is_not_cut(tmp_path, monkeypatch, ans
     assert asyncio.run(SP.numbered_stacked_parts(_page(tmp_path)))[0] == []
 
 
-def test_it_is_off_unless_switched_on(monkeypatch) -> None:
+def test_it_is_on_unless_switched_off(monkeypatch) -> None:
+    """Measured 2026-11-27 on every corpus drawing, split on against split off (see `stacked_parts_enabled`)."""
     monkeypatch.delenv("FACTORY_STACKED_PARTS", raising=False)
-    assert SP.stacked_parts_enabled() is False
-    monkeypatch.setenv("FACTORY_STACKED_PARTS", "1")
     assert SP.stacked_parts_enabled() is True
+    monkeypatch.setenv("FACTORY_STACKED_PARTS", "0")
+    assert SP.stacked_parts_enabled() is False

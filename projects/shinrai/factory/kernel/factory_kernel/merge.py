@@ -443,6 +443,7 @@ def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> fl
         for m in _RE_ANY_GAUGE_T.finditer(fw)
         for val in (_as_float(m.group(1)),)
         if val is not None and is_stock(val) and not _in_a_row_of_numbers(fw, m.start(), m.end())
+        and not _beside_a_callout(fw, m.end())
     ]
     if stock_hits:
         # `min`, matching the preference the reads above already use: on a sheet carrying
@@ -453,6 +454,20 @@ def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> fl
 
 
 _RE_LONE_NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
+#: A feature callout -- a letter (or φ / Ø) glued to its number: `R5`, `C5`, `M8`, `φ8`. Not `x`: `3.2t x1219`
+#: is a size.
+_RE_CALLOUT_NEXT = re.compile(r"[^\S\n]*[A-WYZa-wyzφΦØø⌀]-?\d")
+
+
+def _beside_a_callout(text: str, end: int) -> bool:
+    """Whether the `Nt` ending at ``text[end]`` runs straight into a feature callout on its line.
+
+    MEASURED 2026-11-26 on normaldrawing_2 ③ (a photographed hand sketch): the leader arrow and the `R5` drawn at a
+    corner came back from the OCR as `1t p5`, and the bare `1t` -- no material word, not in a row of numbers -- was
+    taken as a 1 mm stock gauge for a plate whose own note says t3.2. A gauge written alone is followed by nothing, a
+    size (`3.2t x 1219`) or words; not by a radius or a thread callout.
+    """
+    return bool(_RE_CALLOUT_NEXT.match(text, end))
 
 
 def _in_a_row_of_numbers(text: str, start: int, end: int) -> bool:
