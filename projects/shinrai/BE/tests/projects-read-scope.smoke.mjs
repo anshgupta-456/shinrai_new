@@ -105,6 +105,15 @@ await check("scoped: mail list, thread, and search show only the project's threa
     assert.deepEqual((await get("/inbox/search?q=budget", scope)).json.messages.map((m) => m.thread_id), ["t-in"]);
 });
 
+await check("a search with alternatives finds each, as written, and keeps the project's wall", async () => {
+    // Live 2026-11-26: `not selected | not shortlisted | …` was matched as one string, found nothing, and the answer said
+    // no company had rejected the user.
+    const q = (s) => `/inbox/search?q=${encodeURIComponent(s)}`;
+    assert.deepEqual((await get(q("for Orion | for Lunch"))).json.messages.map((m) => m.thread_id).sort(), ["t-in", "t-out"]);
+    assert.deepEqual((await get(q('"for Lunch" OR "for Orion"'), scope)).json.messages.map((m) => m.thread_id), ["t-in"]);
+    assert.deepEqual((await get(q("Orion Friday"))).json.messages, [], "words without an alternative are still one text");
+});
+
 await check("scoped: calendar, files, the meeting's transcript, and file text", async () => {
     const ev = await get("/calendar/events?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z", scope);
     assert.deepEqual(ev.json.events.map((e) => e.event_id), ["ev-in"]);

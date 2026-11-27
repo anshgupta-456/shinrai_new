@@ -491,6 +491,7 @@ class TestRerankHappy:
         assert out == []
 
     def test_request_body_shape_and_clipping(self, monkeypatch):
+        monkeypatch.delenv(backends.RERANK_MAX_CHARS_ENV, raising=False)
         cap = []
         body = {"results": [{"index": 0, "relevance_score": 0.5}]}
         install_client(monkeypatch, responses=[FakeResponse(json_data=body)], capture=cap)
@@ -517,6 +518,24 @@ class TestRerankHappy:
         install_client(monkeypatch, responses=[FakeResponse(json_data={"results": []})])
         RerankClient("http://rr").rerank("q", ["a"], 5)
         assert FakeClient.construct_calls[0]["timeout"] == RERANK_TIMEOUT_S
+
+    def test_clip_length_comes_from_the_environment(self, monkeypatch):
+        # 2026-11-26: the reranker's time grows with what it reads; a server's environment sets how much.
+        monkeypatch.setenv(backends.RERANK_MAX_CHARS_ENV, "1200")
+        cap = []
+        install_client(monkeypatch, responses=[FakeResponse(json_data={"results": []})], capture=cap)
+        RerankClient("http://rr").rerank("q" * 5000, ["d" * 5000, "short"], 3)
+        sent = cap[0].post_calls[0][1]
+        assert len(sent["query"]) == 1200
+        assert [len(d) for d in sent["documents"]] == [1200, 5]
+
+    @pytest.mark.parametrize(
+        "raw, want",
+        [("", RERANK_MAX_CHARS), ("abc", RERANK_MAX_CHARS), ("99999", RERANK_MAX_CHARS), ("50", 200), ("1500", 1500)],
+    )
+    def test_clip_length_is_bounded(self, monkeypatch, raw, want):
+        monkeypatch.setenv(backends.RERANK_MAX_CHARS_ENV, raw)
+        assert backends.rerank_max_chars() == want
 
 
 # =========================================================================== #

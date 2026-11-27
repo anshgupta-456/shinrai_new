@@ -13,6 +13,9 @@
  *   parent or involves one of the project's listed people (measured 2026-11-23: "internship" filed ~250 job alerts)
  *   a participant listed in the project's people                                               0.8
  *   a participant seen in ≥ 2 of the project's items (never the user's own address, no no-reply senders)   0.5
+ *   … else a participant from an organisation the user wrote to in the project's mail (no no-reply senders)  0.6
+ *     (measured 2026-11-26: Lyzr's rejection came from janani@lyzr.com in a thread of its own, answering an application
+ *     to hiring@lyzr.ai; across the mailbox the rule found 6 threads, all about the project)
  *   Brain match (reranker score of the project's words over the item's text)                   ≤ 0.7
  *   model check (only between 0.45 and 0.75): yes                                              0.85
  */
@@ -39,6 +42,8 @@ export type ProjectProfile = {
     members: Map<string, string>;
     /** Addresses seen in the project's items → how many items. */
     memberPeople: Map<string, number>;
+    /** Organisations the user wrote to in the project's mail (orgOf) → one address they wrote to there. */
+    writtenTo: Map<string, string>;
 };
 
 export type MatchContext = {
@@ -68,6 +73,30 @@ export function mentions(text: string, term: string): boolean {
     if (t.length < 3) return false;
     const escaped = t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
     return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}s?(?=$|[^\\p{L}\\p{N}])`, "iu").test(text.toLowerCase());
+}
+
+/** Mail services anyone can have an address at: sharing one says nothing about who a person works for. */
+const SHARED_MAIL = new Set([
+    "gmail", "googlemail", "outlook", "hotmail", "live", "msn", "yahoo", "ymail", "icloud", "mac", "proton", "protonmail",
+    "zoho", "zohomail", "rediffmail", "rediff", "aol", "gmx", "yandex", "mail", "inbox", "fastmail", "tutanota", "naver",
+]);
+/** Second-level names under a two-letter country code: x.co.in, x.ac.jp, x.com.au. */
+const UNDER_COUNTRY = new Set(["co", "com", "ac", "or", "ne", "go", "org", "net", "gov", "edu", "ltd", "plc"]);
+
+/**
+ * The organisation an address belongs to: its domain's own name, without subdomains or the suffix — hiring@lyzr.ai and
+ * janani@lyzr.com are both "lyzr", team@yudi.co.in is "yudi". Null for a shared mail service, or a name too short to
+ * mean anything.
+ */
+export function orgOf(address: string): string | null {
+    const at = address.lastIndexOf("@");
+    if (at < 1) return null;
+    const parts = address.slice(at + 1).toLowerCase().split(".").filter(Boolean);
+    if (parts.length < 2) return null;
+    let i = parts.length - 2;
+    if (parts.length >= 3 && parts[parts.length - 1]!.length === 2 && UNDER_COUNTRY.has(parts[i]!)) i -= 1;
+    const name = parts[i]!;
+    return name.length < 3 || SHARED_MAIL.has(name) ? null : name;
 }
 
 /** The project's words: its name, then its keywords; once each. */
@@ -138,10 +167,22 @@ export function matchItem(project: ProjectProfile, item: CatalogItem, ctx: Match
     if (listed) {
         signals.push({ score: 0.8, source: "rule", reason: `with ${listed}` });
     } else {
+        let known = false;
         for (const a of people) {
             const n = project.memberPeople.get(a) ?? 0;
             if (n >= 2 && !NO_REPLY.test(a)) {
                 signals.push({ score: 0.5, source: "rule", reason: `${a} is in ${n} items of this project` });
+                known = true;
+                break;
+            }
+        }
+        // Their organisation: a company answers an application from another address, in a thread of its own.
+        for (const a of known ? [] : people) {
+            if (NO_REPLY.test(a)) continue;
+            const org = orgOf(a);
+            const wrote = org ? project.writtenTo.get(org) : undefined;
+            if (wrote) {
+                signals.push({ score: 0.6, source: "rule", reason: `from ${a.slice(a.lastIndexOf("@") + 1)}: you wrote to ${wrote} in this project` });
                 break;
             }
         }
@@ -162,11 +203,15 @@ export function matchItem(project: ProjectProfile, item: CatalogItem, ctx: Match
     return { score, source: signals[0]?.source ?? "rule", reasons: reasons.slice(0, 4), signals };
 }
 
-/** The profile of a project from its row and its current items (with the catalog rows of those items). */
+/**
+ * The profile of a project from its row and its current items (with the catalog rows of those items), and the addresses
+ * the user wrote to in the project's mail (catalog.addressesWrittenTo).
+ */
 export function buildProfile(
     p: { name: string; keywords: string[]; people: string[] },
     memberItems: CatalogItem[],
     ownAddresses: Set<string>,
+    wroteTo: string[] = [],
 ): ProjectProfile {
     const members = new Map<string, string>();
     const memberPeople = new Map<string, number>();
@@ -177,5 +222,10 @@ export function buildProfile(
             memberPeople.set(a, (memberPeople.get(a) ?? 0) + 1);
         }
     }
-    return { name: p.name, keywords: p.keywords, people: p.people, members, memberPeople };
+    const writtenTo = new Map<string, string>();
+    for (const a of wroteTo) {
+        const org = orgOf(a);
+        if (org && !ownAddresses.has(a) && !writtenTo.has(org)) writtenTo.set(org, a);
+    }
+    return { name: p.name, keywords: p.keywords, people: p.people, members, memberPeople, writtenTo };
 }

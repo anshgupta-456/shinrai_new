@@ -426,8 +426,12 @@ fi
 if PY="$(venv_py "$ROOT/projects/shinrai/brain")"; then
   # GBrain talks to the tunnelled bge-m3 / bge-reranker-v2-m3 through the OpenAI-shaped
   # llama.cpp endpoints; `spark` here would point at a gateway this laptop does not run.
+  # The box's reranker (RTX 2060 SUPER) took 6–12 s a search reading 50 passages of 4,000 characters of real mail; at
+  # 2,000 it takes about 4.8 s (p90 12.8 → 6.7 s), with no change on either labelled eval set (2026-11-26,
+  # testdata/evals/corporate_rag_result.md round 5). Fewer passages or 1,200 characters were faster and lost questions.
   SHINRAI_EMBED_BACKEND=openai SHINRAI_EMBED_URL=http://127.0.0.1:8220 \
   SHINRAI_RERANK_BACKEND=openai SHINRAI_RERANK_URL=http://127.0.0.1:8221 \
+  SHINRAI_GBRAIN_RERANK_MAX_CHARS=2000 \
   start_svc gbrain 8210 "$ROOT/projects/shinrai/brain" -- \
     "$PY" -m uvicorn shinrai_gbrain.server:app --host 127.0.0.1 --port 8210
 else echo "  [skip] gbrain — no venv under projects/shinrai/brain"; fi

@@ -14,6 +14,7 @@
 import type Database from "better-sqlite3";
 import { emailThreadDocumentId } from "../google/emailBrainIndex.ts";
 import { looksLikeBulkMail } from "../google/smartInbox.ts";
+import { htmlToPlainText } from "../htmlText.ts";
 import type { ItemKind, Ns } from "./store.ts";
 
 export type ItemParent = { kind: ItemKind; id: string; relation: "attachment_of" | "shared_in" };
@@ -37,11 +38,15 @@ export type CatalogItem = {
     bulk: boolean;
     /** Written by the user (their newest mail in the thread, their chat): the words in it were chosen deliberately. */
     mine: boolean;
+    /** An email thread's newest message: who wrote it and its text (readable, not markup). */
+    latest?: { from: string; text: string };
 };
 
 const TEXT_MAX = 3000;
 const MEETING_PART_KINDS = new Set(["recording", "transcript", "minutes"]);
-const ADDRESS = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// Every character an address may have before the @ (RFC 5322 atext and dots). Job boards encode the employer in it:
+// `careersY2xtaWNyb21lZC5jb20=@naukri.com` was not read at all, and its thread showed "unknown sender" (2026-11-26).
+const ADDRESS = /[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
 function safeJson(raw: string | null | undefined): Record<string, unknown> {
     try {
@@ -173,10 +178,14 @@ function jsonStrings(raw: string): string[] {
     }
 }
 
+/** A "plain text" body that is really an HTML page (some mailers put their HTML in the text part). */
+const HTML_DOCUMENT_START = /^\s*<(?:!doctype\s+html|html|head|body|table|div|meta|style)\b/i;
+
 function threadItem(r: ThreadRow, own: Set<string>): CatalogItem {
     const attachments = attachmentNames(r.attach);
     const lastFrom = r.last_from ?? "";
     const fromOwner = addressesIn(lastFrom).some((a) => own.has(a));
+    const lastBody = r.body ?? "";
     return {
         kind: "email_thread",
         id: r.thread_id,
@@ -195,6 +204,7 @@ function threadItem(r: ThreadRow, own: Set<string>): CatalogItem {
         },
         bulk: !fromOwner && looksLikeBulkMail({ labels: jsonStrings(r.labels), lastFrom, lastHeaders: r.last_headers, lastBody: r.body ?? "" }),
         mine: fromOwner,
+        latest: { from: addressesIn(lastFrom)[0] ?? "", text: HTML_DOCUMENT_START.test(lastBody) ? htmlToPlainText(lastBody) : lastBody },
     };
 }
 
@@ -371,6 +381,25 @@ export function readCatalog(db: Database.Database, ns: Ns, q: CatalogQuery = {})
         }
     }
     return out;
+}
+
+/** Who the user wrote to in these threads: every To / Cc address of a message sent from one of their own addresses. */
+export function addressesWrittenTo(db: Database.Database, ns: Ns, threadIds: string[], own: Set<string>): string[] {
+    const out = new Set<string>();
+    for (let i = 0; i < threadIds.length; i += 400) {
+        const batch = threadIds.slice(i, i + 400);
+        const rows = db
+            .prepare(
+                `SELECT from_addr, to_addrs, cc_addrs FROM inbox_messages WHERE tenant_id = ? AND product = ? AND thread_id IN (${batch.map(() => "?").join(",")})`,
+            )
+            .all(ns.tenant, ns.product, ...batch) as { from_addr: string | null; to_addrs: string | null; cc_addrs: string | null }[];
+        for (const r of rows) {
+            const from = addressesIn(r.from_addr)[0];
+            if (!from || !own.has(from)) continue;
+            for (const a of addressesIn(r.to_addrs, r.cc_addrs)) if (!own.has(a)) out.add(a);
+        }
+    }
+    return [...out];
 }
 
 /** The user's own mailbox addresses in this namespace: never evidence of anything, and never a mailing. */

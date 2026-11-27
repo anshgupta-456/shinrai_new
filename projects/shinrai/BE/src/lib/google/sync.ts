@@ -25,7 +25,7 @@ import { brainBaseUrl, deleteDocument, deleteDocumentConfirmed } from "../gbrain
 import { autoDraftReplies } from "./replyDraft.ts";
 import { ingestGmailAttachments } from "./emailAttachmentIngest.ts";
 import { opineNeedsReply } from "./aiOpinion.ts";
-import { forgetClassifications, warmSmartCache } from "./smartCache.ts";
+import { forgetThreadClassifications, warmSmartCache } from "./smartCache.ts";
 import { noteCalendarSynced } from "./calendarFreshness.ts";
 import { mailboxAddress } from "./mailbox.ts";
 import { backfillSettings, backfillStep, withRateLimitRetry, type BackfillState } from "./backfill.ts";
@@ -182,10 +182,14 @@ export async function retryBrainForgets(tenantId: string, product: Product, now:
     return done;
 }
 
-/** The tick's Brain step: first what forgotten threads left behind, then the threads still to index. Never throws. */
+/**
+ * The tick's Brain step: first what forgotten threads left behind, then the threads still to index. Never throws. The index
+ * catch-up is started, not waited for: a backlog runs pass after pass at the Brain's speed (emailBrainIndex.ts), and a mailbox's
+ * tick that waited for it would hold that mailbox's next mail sync ("the previous tick is still running — skipped").
+ */
 export async function catchUpBrain(tenantId: string, product: Product): Promise<void> {
     await retryBrainForgets(tenantId, product);
-    await catchUpEmailBrainIndex(tenantId, product);
+    void catchUpEmailBrainIndex(tenantId, product);
 }
 
 /** Persist a full Gmail thread (text + HTML bodies) into the ns store — only its inbox messages (inboxMessagesOf). */
@@ -488,16 +492,23 @@ export async function backfillSignalsOnce(
     const started = Date.now();
     let done = 0;
     let firstError: Error | null = null;
+    const changed: string[] = [];
     for (const threadId of queue) {
         if (Date.now() - started > budgetMs) break;
         try {
             const msgs = await withRateLimitRetry(() => gmail.getThreadHeaders(token, threadId));
             for (const m of msgs) h.setInboxMessageSignals(m.message_id, toJson(splitAddressList(m.cc)), JSON.stringify(m.signals));
+            // A stored message Gmail no longer lists in the thread (a draft that was sent under a new id) will never get
+            // headers: read-as-nothing, or the thread is fetched again on every tick for good — 2026-11-26, two such threads,
+            // "headers +2" every 3 minutes, each time dropping the whole mailbox's classifications.
+            for (const m of h.listThreadMessagesLite(threadId)) if (m.headers === "") h.setInboxMessageSignals(m.message_id, m.cc_addrs, "{}");
             done += 1;
+            changed.push(threadId);
         } catch (err) {
             if ((err as { status?: number }).status === 404) {
                 // Gone from Gmail: mark its messages read-as-nothing so the queue moves on.
                 for (const m of h.listThreadMessagesLite(threadId)) if (m.headers === "") h.setInboxMessageSignals(m.message_id, m.cc_addrs, "{}");
+                changed.push(threadId);
                 continue;
             }
             firstError = err as Error;
@@ -505,8 +516,9 @@ export async function backfillSignalsOnce(
         }
         if (pauseMs > 0) await new Promise<void>((r) => setTimeout(r, pauseMs));
     }
-    // What the classification depends on changed under the cached results.
-    if (done > 0) forgetClassifications(`${tenantId}:${product}`);
+    // What these threads' classifications depend on changed under the cached results; every other thread's still stands
+    // (a change in who the owner writes to reaches them through the correspondents' version in the cache key).
+    forgetThreadClassifications(`${tenantId}:${product}`, changed);
     if (firstError && done === 0) throw firstError;
     return `headers +${done}${firstError ? ` · stopped: ${firstError.message.slice(0, 200)}` : ""}`;
 }

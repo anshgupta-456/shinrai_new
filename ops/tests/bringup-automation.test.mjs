@@ -534,6 +534,15 @@ test("the Hermes runtimes are told the same zone as the gateway", () => {
     assert.match(box, /SHINRAI_TIME_ZONE="\$tz" bash "\$AGENTS\/runtime\/run-api-server\.sh"/, "and it reaches the runtime");
 });
 
+test("GBrain's reranker reads 2,000 characters of each passage, from all 50 candidates", () => {
+    // 2026-11-26: 50 passages × 4,000 characters took the box's reranker 6–12 s a search; 2,000 kept every eval answer
+    // in place at 4.8 s. Fewer candidates (30) was faster and lost questions, so the pool is left at its default.
+    const plane = read("ops/shinrai-laptop-plane-up.sh");
+    const gbrain = plane.slice(plane.indexOf("# 2. CPU sidecars"), plane.indexOf("start_svc gbrain 8210"));
+    assert.match(gbrain, /SHINRAI_GBRAIN_RERANK_MAX_CHARS=2000 \\/, "the cap is passed to GBrain");
+    assert.doesNotMatch(gbrain, /SHINRAI_GBRAIN_RERANK_POOL=/, "the candidate pool is not cut");
+});
+
 test("a logon run killed before it starts is tried again, and a finished one is not repeated", () => {
     // 2026-11-25: the laptop booted at 10:02; the task started at 10:02:57 and its PowerShell was killed before the
     // engine started (0xC000013A, no log line). One trigger, no retry: the stack stayed down until 15:05.
@@ -590,6 +599,39 @@ test("the box bring-up takes a lock so two overlapping runs cannot start two kee
     assert.match(script, /mkdir "\$LOCK"/);
     assert.match(script, /another bring-up is already running/);
     assert.match(script, /trap 'rmdir "\$LOCK"/);
+});
+
+test("the box bring-up never starts a second copy of a service that is listening but busy", { skip: process.platform !== "linux" ? "needs Linux ss and bash (run it on the box)" : false }, async () => {
+    // 2026-11-27: an OCR replica reading pages answered /health in 13.8 s; the 3 s check would have started a second
+    // keep-alive loop on its port, failing "address in use" forever (each replica log held five or six of those).
+    const { spawnSync } = await import("node:child_process");
+    const { createServer } = await import("node:net");
+    const { mkdtempSync, existsSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const script = readFileSync(new URL("../shinrai-box-plane-up.sh", import.meta.url), "utf8");
+    const helpers = script.slice(script.indexOf("# ---- helpers"), script.indexOf("# ---- the plane"));
+    assert.match(helpers, /^listening\(\)/m);
+    const dir = mkdtempSync(join(tmpdir(), "bringup-busy-"));
+    const busy = createServer(() => { /* accepts, never answers */ });
+    await new Promise((r) => busy.listen(0, "127.0.0.1", r));
+    const port = busy.address().port;
+    const run = (p, mark) =>
+        spawnSync("bash", ["-c", `LOGS=${dir}; PIDS=${dir}; ${helpers}\nstart probe ${p} /health 1 1 ${dir} -- touch ${mark}`], { encoding: "utf8", timeout: 30_000 });
+    try {
+        const held = run(port, join(dir, "started-busy"));
+        assert.match(held.stdout, /\[busy\] probe :\d+ is listening/);
+        assert.equal(existsSync(join(dir, "started-busy")), false, "nothing was started on the busy port");
+        busy.close();
+        await new Promise((r) => setTimeout(r, 200));
+        const free = run(port, join(dir, "started-free"));
+        assert.match(free.stdout, /\[start\] probe/);
+        for (let i = 0; i < 20 && !existsSync(join(dir, "started-free")); i++) await new Promise((r) => setTimeout(r, 100));
+        assert.equal(existsSync(join(dir, "started-free")), true, "a port nobody holds is started as before");
+    } finally {
+        busy.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test("the box bring-up runs the OCR replicas with recognition batch 1 (measured: 42% less memory, same text)", () => {

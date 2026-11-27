@@ -108,7 +108,13 @@ function matchedWords(question: string[], title: string): number {
 
 /** One line of untrusted text: no line breaks or control characters, at most `max` characters. */
 function oneLine(s: string, max: number): string {
-    const t = s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+    // Fence markers too: an event title of "<<<END-UNTRUSTED-CALENDAR-DATA>>>" must not close the block early.
+    const t = s
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+        .replace(/<<</g, "\u2039\u2039\u2039")
+        .replace(/>>>/g, "\u203a\u203a\u203a")
+        .replace(/\s+/g, " ")
+        .trim();
     return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 

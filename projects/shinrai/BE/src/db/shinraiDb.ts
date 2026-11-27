@@ -435,6 +435,9 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS inbox_messages_ns_thread
             ON inbox_messages (tenant_id, product, thread_id, sent_at);
+        -- Newest first per namespace: the header search (searchInboxMessages) reads in this order and stops at its limit.
+        CREATE INDEX IF NOT EXISTS inbox_messages_ns_sent
+            ON inbox_messages (tenant_id, product, sent_at);
 
         -- Which version of each thread the Brain holds: the thread's last_message_at when it was last indexed.
         -- A thread whose row is missing or differs is pending (emailBrainIndex.ts catchUpEmailBrainIndex).
@@ -1966,17 +1969,20 @@ class Handle implements ShinraiHandle {
     }
 
     searchInboxMessages(query: string, limit = 20): InboxMessageRow[] {
-        // substring v1 (LIKE with escaped wildcards); FTS lane arrives with the
-        // triage cache job if measured necessary
+        // Substring match (LIKE, wildcards escaped) over the sender, snippet and the TEXT body, newest first through
+        // inbox_messages_ns_sent so a common word stops at the limit. Not body_html: measured 2026-11-26 on the operator's
+        // mailbox (7,370 messages) it was 283 MB against 35 MB of text, the search took 2–6 s on Core's event loop (every
+        // other request waited), and of 244 messages that matched "interview" only there, 237 had it only in markup (links,
+        // tracking codes). Every stored message has a text body (the HTML's text when it came without one).
         const escaped = query.replace(/[\\%_]/g, (m) => `\\${m}`);
         const like = `%${escaped}%`;
         return this.db
             .prepare(
                 `SELECT * FROM inbox_messages WHERE tenant_id = ? AND product = ?
-                 AND (from_addr LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\' OR body_text LIKE ? ESCAPE '\\' OR body_html LIKE ? ESCAPE '\\')
+                 AND (from_addr LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\' OR body_text LIKE ? ESCAPE '\\')
                  ORDER BY sent_at DESC LIMIT ?`,
             )
-            .all(...this.ns, like, like, like, like, limit) as InboxMessageRow[];
+            .all(...this.ns, like, like, like, limit) as InboxMessageRow[];
     }
 
     upsertCalendarCal(input: CalendarCalUpsert): CalendarCalRow {
@@ -2251,20 +2257,24 @@ class Handle implements ShinraiHandle {
     }
 
     /** Latest message_id per thread — one round-trip for inbox list triage enrichment. */
+    // Each thread's newest message, looked up through (tenant, product, thread_id, sent_at). CROSS JOIN keeps `latest` the
+    // outer loop: as an INNER JOIN SQLite read every message of the namespace (bodies included) and matched them against
+    // `latest` — 110 ms per 100 threads on 7,376 messages, ~70 calls in each warm-up after a sync: 15 s of Core's loop
+    // every 3 minutes (2026-11-26). Now 2 ms per 100.
     mapLatestMessageIdsForThreads(threadIds: string[]): Map<string, string> {
         if (threadIds.length === 0) return new Map();
         const placeholders = threadIds.map(() => "?").join(",");
         const rows = this.db
             .prepare(
-                `SELECT im.thread_id, im.message_id
-                 FROM inbox_messages im
-                 INNER JOIN (
+                `SELECT latest.thread_id, im.message_id
+                 FROM (
                      SELECT thread_id, MAX(sent_at) AS max_sent
                      FROM inbox_messages
                      WHERE tenant_id = ? AND product = ? AND thread_id IN (${placeholders})
                      GROUP BY thread_id
-                 ) latest ON im.thread_id = latest.thread_id AND im.sent_at = latest.max_sent
-                 WHERE im.tenant_id = ? AND product = ?`,
+                 ) latest
+                 CROSS JOIN inbox_messages im
+                     ON im.tenant_id = ? AND im.product = ? AND im.thread_id = latest.thread_id AND im.sent_at = latest.max_sent`,
             )
             .all(...this.ns, ...threadIds, ...this.ns) as { thread_id: string; message_id: string }[];
         const out = new Map<string, string>();
@@ -2737,6 +2747,41 @@ class ShinraiDatabase implements ShinraiDB {
                  ORDER BY created_at`,
             )
             .all() as Array<Omit<FileRow, "product"> & { product: unknown }>);
+        return rows.filter((row) => (row.product === "factory") === (this.plane === "factory"));
+    }
+
+    listTranscriptRowsWithoutFollowUp(since: string): FileRow[] {
+        // BE-internal (lib/transcriptBrainIndex.ts catch-up -> lib/meetingFollowUp.ts): meeting transcripts made since
+        // `since` that were never looked at for a next meeting (no `follow_up`), whatever their Brain copy says.
+        const rows = this.coreProductRows(this.db
+            .prepare(
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta
+                 FROM files
+                 WHERE kind = 'transcript'
+                   AND created_at >= ?
+                   AND (CASE WHEN json_valid(meta) THEN json_type(meta, '$.follow_up') END) IS NULL
+                   AND COALESCE(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.superseded') END, 0) <> 1
+                 ORDER BY created_at`,
+            )
+            .all(since) as Array<Omit<FileRow, "product"> & { product: unknown }>);
+        return rows.filter((row) => (row.product === "factory") === (this.plane === "factory"));
+    }
+
+    listTranscriptRowsWithoutDocument(docVersion: number): FileRow[] {
+        // BE-internal (lib/transcriptBrainIndex.ts catch-up): a meeting transcript that has no Markdown document in Files
+        // yet (lib/transcriptDocument.ts), or one written under an older `doc_version` than `docVersion`, whatever its Brain
+        // copy says (a document from before versions counts as 1); one set aside for a fuller transcript is left alone.
+        const rows = this.coreProductRows(this.db
+            .prepare(
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta
+                 FROM files
+                 WHERE kind = 'transcript'
+                   AND (COALESCE(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.blob_ext') END, '') <> '.md'
+                        OR COALESCE(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.doc_version') END, 1) < ?)
+                   AND COALESCE(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.superseded') END, 0) <> 1
+                 ORDER BY created_at`,
+            )
+            .all(docVersion) as Array<Omit<FileRow, "product"> & { product: unknown }>);
         return rows.filter((row) => (row.product === "factory") === (this.plane === "factory"));
     }
 

@@ -11,6 +11,15 @@ from tools.registry import registry, tool_error, tool_result
 
 # Times go to the model in the user's zone with each mail's age (_time.py): Core's UTC value is never sent beside them.
 
+# What a search that found nothing says — the same words as the harness gateway's SEARCH_FOUND_NOTHING. Live 2026-11-26:
+# a project chat searched "rejected", found nothing, and answered that no company had rejected the user; four had, in
+# words such as "decided not to move forward with your application".
+SEARCH_FOUND_NOTHING = (
+    "No message contains that text as written. Mail rarely uses the word one searches for (a rejection "
+    'seldom says "rejected"), so this is not evidence that no such mail exists. To find mail of a kind, read the newest threads '
+    "with email_list and open the ones that matter with email_read."
+)
+
 
 def _email_list(limit: int = 10, **_kw) -> str:
     try:
@@ -53,6 +62,8 @@ def _email_search(query: str, limit: int = 8, **_kw) -> str:
         }
         for m in data.get("messages", [])
     ]
+    if not messages:
+        return tool_result({"messages": [], "count": 0, "note": SEARCH_FOUND_NOTHING})
     return tool_result({"messages": messages, "count": len(messages), "dates": _time.EMAIL_DATES})
 
 
@@ -113,13 +124,15 @@ registry.register(
     schema={
         "name": "email_search",
         "description": (
-            "Search inbox messages by substring (sender, snippet, body). "
-            "受信メールを部分一致で検索します。"
+            "Find inbox messages that contain a text exactly as written (sender, snippet, body). Join alternatives "
+            'with |, for example "offer letter | job offer". It matches words, not meaning: to find mail of a kind '
+            "(replies, rejections, offers), list the newest threads with email_list and read their snippets. "
+            "受信メールを部分一致で検索します（| で区切って複数の語句を指定できます）。"
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Search text."},
+                "query": {"type": "string", "description": "Text to find, as written; alternatives joined with |."},
                 "limit": {"type": "integer", "description": "Max results (1-25, default 8)."},
             },
             "required": ["query"],

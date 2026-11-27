@@ -407,6 +407,27 @@ export function applyAutoDecision(
     return d.state === "in" ? "added" : "suggested";
 }
 
+/**
+ * The model, asked about a borderline item, said it does not belong: neither filed nor suggested, and never asked again.
+ * Kept as an automatic removal (source "model"), because an item with no row is re-scored by the rules on the next sweep
+ * — which run without the model — and was suggested again three minutes later. Never touches an item that is in the
+ * project, an item a person added or removed, or anything already removed. A person can still add it by hand.
+ */
+export function declineAutomatically(
+    db: Database.Database,
+    ns: Ns,
+    projectId: string,
+    kind: ItemKind,
+    itemId: string,
+    d: { score: number; reasons: string[] },
+): boolean {
+    const cur = getItem(db, ns, projectId, kind, itemId);
+    if (cur && (cur.state !== "suggested" || cur.source === "manual")) return false;
+    writeItem(db, ns, { project_id: projectId, item_kind: kind, item_id: itemId, state: "removed", source: "model", score: d.score, reasons: d.reasons }, cur?.added_at);
+    recordEvent(db, ns, projectId, "declined", { item_kind: kind, item_id: itemId, actor: "auto", note: d.reasons.join("; ") });
+    return true;
+}
+
 function touchProject(db: Database.Database, ns: Ns, projectId: string): void {
     db.prepare(`UPDATE projects SET updated_at = ? WHERE tenant_id = ? AND product = ? AND project_id = ?`).run(now(), ns.tenant, ns.product, projectId);
 }

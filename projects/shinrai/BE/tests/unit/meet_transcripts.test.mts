@@ -213,7 +213,9 @@ test("the writer stores a transcript row the Meetings page reads, marked with it
     });
     const row = getDb().open("tenant-meet", "corporate").listFiles().find((f) => f.kind === "transcript")!;
     const metaObj = JSON.parse(row.meta) as Record<string, unknown>;
-    assert.equal(row.name, "transcript:ev-weekly");
+    // A document in Files since 2026-11-27 (lib/transcriptDocument.ts): its name is the meeting, the kind and the day.
+    assert.match(row.name, /^Weekly sync — 文字起こし（\d{4}年\d{1,2}月\d{1,2}日）\.md$/);
+    assert.equal(metaObj.blob_ext, ".md");
     assert.equal(metaObj.meeting_id, "ev-weekly");
     assert.equal(metaObj.source, "google_meet");
     assert.equal(metaObj.title, "Weekly sync");

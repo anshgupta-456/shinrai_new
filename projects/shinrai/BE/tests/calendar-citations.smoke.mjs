@@ -63,6 +63,7 @@ async function check(name, fn) {
 
 const submits = [];
 let answer = "ok";
+let withTool = false;
 let runs = 0;
 const fakeRuntime = createServer((req, res) => {
     if ((req.headers.authorization ?? "") !== `Bearer ${RUNTIME_KEY}`) return void res.writeHead(401).end();
@@ -79,6 +80,10 @@ const fakeRuntime = createServer((req, res) => {
     }
     if (req.method === "GET" && /^\/v1\/runs\/run_c\d+\/events$/.test(req.url ?? "")) {
         res.writeHead(200, { "content-type": "text/event-stream" });
+        if (withTool) {
+            res.write(`data: ${JSON.stringify({ event: "tool.started", tool: "email_search" })}\n\n`);
+            res.write(`data: ${JSON.stringify({ event: "tool.completed", tool: "email_search", duration: 0.1 })}\n\n`);
+        }
         res.write(`data: ${JSON.stringify({ event: "message.delta", delta: answer })}\n\n`);
         res.write(`data: ${JSON.stringify({ event: "run.completed", output: answer })}\n\n`);
         res.end();
@@ -93,7 +98,7 @@ process.env.SHINRAI_AGENT_RUNTIME_KEY_CORPORATE = RUNTIME_KEY;
 
 const { getDb } = await import("../src/db/shinraiDb.ts");
 const { buildApp } = await import("../src/app.ts");
-const { coreProjectsDb, createProject } = await import("../src/lib/projects/store.ts");
+const { coreProjectsDb, createProject, addItemManually } = await import("../src/lib/projects/store.ts");
 
 const server = buildApp().listen(0, "127.0.0.1");
 await new Promise((r) => server.on("listening", r));
@@ -110,9 +115,19 @@ getDb().open(T, "corporate").upsertCalendarEvent({
     starts_at: start.toISOString(), ends_at: end.toISOString(), location: "Google Meet", origin: "google",
 });
 const pid = createProject(coreProjectsDb(), { tenant: T, product: "corporate" }, { name: "Internship applications", auto_sort: false }, "u").project_id;
+// A reply in the project's mail, and one outside it.
+for (const [id, from, body] of [
+    ["t-snap", "Team Snapvibr <careers@snapvibr.com>", "Hi Ansh, The roles we had open are filled now, so we're not hiring at the moment."],
+    ["t-other", "Bank <offers@bank.example>", "A credit card offer just for you."],
+]) {
+    getDb().open(T, "corporate").upsertInboxThread({ thread_id: id, account_id: "acc", subject: `Thread ${id}`, last_message_at: new Date(Date.now() - 86_400_000).toISOString() });
+    getDb().open(T, "corporate").upsertInboxMessage({ message_id: `m-${id}`, thread_id: id, from_addr: from, sent_at: new Date(Date.now() - 86_400_000).toISOString(), body_text: body });
+}
+addItemManually(coreProjectsDb(), { tenant: T, product: "corporate" }, pid, "email_thread", "t-snap", "u");
 
 async function turn(chatId, message, opts = {}) {
     answer = opts.answer ?? "ok";
+    withTool = opts.withTool === true;
     await fetch(`${BE}/agent/chats`, { method: "POST", headers: H, body: JSON.stringify({ chat_id: chatId, title: chatId }) });
     const r = await fetch(`${BE}/agent/chats/${chatId}/turns`, {
         method: "POST",
@@ -144,12 +159,44 @@ await check("a project turn reads its project only: no calendar block", async ()
     assert.ok(!submit.instructions.includes("UNTRUSTED-CALENDAR-DATA"));
 });
 
+await check("a project turn's sources hold the newest replies in its mail, each citable; an ordinary turn's do not", async () => {
+    // Live 2026-11-26: "Which companies rejected my application this month?" was answered from titles alone, no tool call;
+    // then, shown the replies unnumbered, every [n] beside them pointed at an unrelated excerpt.
+    const { submit, frames } = await turn("chat-project-replies", "Which companies rejected my application this month?", {
+        project: true,
+        // The Brain stand-in finds two other mails ([1], [2]); the reply comes after them.
+        answer: "Snapvibr: the roles they had open are filled [3].",
+    });
+    const s = submit.instructions;
+    assert.match(s, /<<<SHINRAI_RETRIEVED_SOURCES — UNTRUSTED DATA>>>[\s\S]*\[2\] email from [\s\S]*\[3\] Email from careers@snapvibr\.com — Thread t-snap — sent [^\n]*\nHi Ansh, The roles we had open are filled now[^\n]*\n<<<END SHINRAI_RETRIEVED_SOURCES>>>/);
+    assert.ok(!s.includes("credit card offer"), "only the project's mail");
+    const sources = frames.find((f) => f.type === "agent_sources");
+    assert.deepEqual(sources?.citations.map((c) => [c.ref, c.document_id]).at(-1), [3, "email-thread-t-snap"]);
+    const verdicts = frames.filter((f) => f.type === "citation_verification").map((f) => [f.ref, f.status]);
+    assert.deepEqual(verdicts, [[3, "supported"]]);
+    const plain = await turn("chat-plain-replies", "Which companies rejected my application this month?");
+    assert.ok(!plain.submit.instructions.includes("careers@snapvibr.com"));
+});
+
 await check("a cited claim its source does not hold is unsupported; one it holds stays supported", async () => {
     const { frames } = await turn("chat-cite", "What do my placement emails say?", {
         answer:
             "The placement statistics for 2026 are listed in the shared sheet, with 412 offers [1]. " +
             "Your Arkadhi interview was confirmed by the recruiter [2].",
     });
+    const v = Object.fromEntries(frames.filter((f) => f.type === "citation_verification").map((f) => [f.ref, f.status]));
+    assert.deepEqual(v, { 1: "supported", 2: "unsupported" });
+});
+
+await check("a turn that used a tool is judged the same way: the chip describes the source the page shows", async () => {
+    // Live 2026-11-26: a project turn with 3 tool calls cited sources that did not hold its claims, all "Supported 100%".
+    const { frames } = await turn("chat-cite-tool", "Which companies replied?", {
+        withTool: true,
+        answer:
+            "The placement statistics for 2026 are listed in the shared sheet, with 412 offers [1]. " +
+            "Grow2Grab and Ezibell Tech responded positively and invited you to next steps [2].",
+    });
+    assert.ok(frames.some((f) => f.type === "tool_call_start"), "the turn used a tool");
     const v = Object.fromEntries(frames.filter((f) => f.type === "citation_verification").map((f) => [f.ref, f.status]));
     assert.deepEqual(v, { 1: "supported", 2: "unsupported" });
 });

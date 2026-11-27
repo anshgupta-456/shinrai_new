@@ -1343,12 +1343,12 @@ export class LocalChatStore {
         const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
         const rows = this.db
             .prepare(
+                // Not body_html: markup, not text, and most of the bytes (see shinraiDb.ts searchInboxMessages).
                 `SELECT * FROM inbox_messages
-                 WHERE (from_addr LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\'
-                        OR body_text LIKE ? ESCAPE '\\' OR body_html LIKE ? ESCAPE '\\')
+                 WHERE (from_addr LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\' OR body_text LIKE ? ESCAPE '\\')
                  ORDER BY sent_at DESC LIMIT ?`,
             )
-            .all(like, like, like, like, limit) as Array<
+            .all(like, like, like, limit) as Array<
             Omit<InboxMessageRow, "tenant_id" | "product">
         >;
         return rows.map((r) => ({

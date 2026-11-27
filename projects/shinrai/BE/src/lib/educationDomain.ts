@@ -955,7 +955,7 @@ export function listRecentRubricAdjustments(h: EduNs, limit = 20): EduRubricAdju
             `SELECT adjustment_id, tenant_id, product, submission_id, question_id, rubric_criterion,
                     prompt, before_awarded, after_awarded, max, note, created_at
              FROM edu_rubric_adjustments WHERE tenant_id = ? AND product = ?
-             ORDER BY created_at DESC, adjustment_id DESC LIMIT ${n}`,
+             ORDER BY created_at DESC, rowid DESC LIMIT ${n}`,
         )
         .all(...ns(h)) as EduRubricAdjustmentRow[];
 }

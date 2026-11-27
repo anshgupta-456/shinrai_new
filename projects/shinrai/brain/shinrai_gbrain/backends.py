@@ -121,6 +121,23 @@ def search_rerank_timeout_s() -> float:
     return _seconds_from_env(SEARCH_RERANK_TIMEOUT_ENV, SEARCH_RERANK_TIMEOUT_S, RERANK_TIMEOUT_S)
 
 
+RERANK_MAX_CHARS_ENV = "SHINRAI_GBRAIN_RERANK_MAX_CHARS"
+
+
+def rerank_max_chars() -> int:
+    """How much of each passage (and of the question) the reranker reads: SHINRAI_GBRAIN_RERANK_MAX_CHARS, 200..RERANK_MAX_CHARS.
+
+    The reranker's time grows with the text it reads. On the box's RTX 2060 SUPER, 50 passages of 4,000 characters of real mail
+    took 6–12 s a search (2026-11-26); read when used, so a running server's environment decides.
+    """
+    raw = (os.environ.get(RERANK_MAX_CHARS_ENV) or "").strip()
+    try:
+        value = int(raw) if raw else RERANK_MAX_CHARS
+    except ValueError:
+        value = RERANK_MAX_CHARS
+    return max(200, min(value, RERANK_MAX_CHARS))
+
+
 def _embed_backend() -> str:
     raw = (os.environ.get(EMBED_BACKEND_ENV) or "openai").strip().lower()
     if raw in ("spark", "openai"):
@@ -500,8 +517,8 @@ class RerankClient:
                     f"{self.base_url}/v1/rerank",
                     json={
                         "model": "shinrai-rerank",
-                        "query": query[:RERANK_MAX_CHARS],
-                        "documents": [d[:RERANK_MAX_CHARS] for d in documents],
+                        "query": query[: rerank_max_chars()],
+                        "documents": [d[: rerank_max_chars()] for d in documents],
                         "top_n": top_n,
                     },
                 )
@@ -527,8 +544,8 @@ class RerankClient:
                     f"{self.base_url}/v1/rerank",
                     json={
                         "model": spark_model,
-                        "query": query[:RERANK_MAX_CHARS],
-                        "passages": [d[:RERANK_MAX_CHARS] for d in documents],
+                        "query": query[: rerank_max_chars()],
+                        "passages": [d[: rerank_max_chars()] for d in documents],
                         "workload_class": _spark_retrieval_workload_class(),
                     },
                     headers=headers,

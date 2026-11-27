@@ -28,6 +28,8 @@ import { listAllFilesWithStatus, listAllRetryableFailedFiles } from "./nsDb.ts";
 import { openMirrorStore } from "./localFirst/index.ts";
 import { blobInfo, readBlob } from "./blobStore.ts";
 import { MAX_DOCUMENT_RETRIES } from "./jobRetry.ts";
+import { RECONCILE_EVERY_MS, reconcileBrainDocuments, type ReconcileReport } from "./brainReconcile.ts";
+import { brainBaseUrl, documentInBrain } from "./gbrainClient.ts";
 
 /** What a parse or transcription job writes while it works (routes/ingest.ts, routes/meetings.ts). */
 export const IN_PROGRESS_STATUSES = ["processing", "parsing", "embedding", "transcribing"] as const;
@@ -99,7 +101,8 @@ type DocumentJob = {
     filename: string;
     kind: string;
     folder: string;
-    bytes: Buffer;
+    /** Absent: the job reads the stored original when it runs (routes/ingest.ts QueuedDocumentJob). */
+    bytes?: Buffer;
     blobExt: string;
 };
 
@@ -470,5 +473,53 @@ export function scheduleInterruptedJobRecovery(startedAt: string, env: NodeJS.Pr
         });
     }, RETRY_SWEEP_MS);
     sweep.unref?.();
+    // The Brain holds every document Files calls indexed (lib/brainReconcile.ts): a little after start, then every 30 min.
+    const reconcile = () =>
+        reconcileBrainOnce().catch((err) => {
+            // eslint-disable-next-line no-console
+            console.warn("[brain-check] pass failed:", err);
+        });
+    const first = setTimeout(reconcile, BRAIN_CHECK_DELAY_MS);
+    first.unref?.();
+    const again = setInterval(reconcile, RECONCILE_EVERY_MS);
+    again.unref?.();
     return true;
+}
+
+const BRAIN_CHECK_DELAY_MS = 120_000;
+
+/**
+ * One reconcile pass over every `done` file of both planes, wired to the real Brain, store and reading queue. A missing
+ * document is sent through the retry lane — the same job "Read again" starts.
+ */
+export async function reconcileBrainOnce(): Promise<ReconcileReport> {
+    const [ingest, lanes] = await Promise.all([import("../routes/ingest.ts"), routeLanes()]);
+    const report = await reconcileBrainDocuments(listAllFilesWithStatus(["done"]), {
+        inBrain: documentInBrain,
+        hasBrain: (product) => brainBaseUrl(product) !== null,
+        hasOriginal: (row, ext) => blobInfo(row.tenant_id, row.product, row.file_id, ext) !== null,
+        isSpam: (row) => ingest.fromSpamMail(openMirrorStore(row.tenant_id, row.product), row.file_id),
+        supported: ingest.isSupportedDocumentName,
+        patchMeta: (row, patch) => patchMeta(row, patch),
+        reread: (row, blobExt) =>
+            lanes.retryDocument({
+                tenant: row.tenant_id,
+                product: row.product,
+                fileId: row.file_id,
+                filename: row.name,
+                kind: row.kind,
+                folder: row.folder,
+                blobExt,
+                retryCount: 0,
+            }),
+        now: () => Date.now(),
+    });
+    if (report.reread + report.spam + report.no_original > 0 || report.stopped) {
+        // eslint-disable-next-line no-console
+        console.log(
+            `[brain-check] ${report.checked} checked, ${report.present} in the Brain, ${report.reread} sent to be read again, ` +
+                `${report.spam} spam, ${report.no_original} without an original${report.stopped ? " — stopped: the Brain did not answer" : ""}`,
+        );
+    }
+    return report;
 }

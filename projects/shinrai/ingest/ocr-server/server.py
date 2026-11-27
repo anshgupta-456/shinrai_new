@@ -506,5 +506,6 @@ async def _reread_numbers(items: list[dict], fitted, lang: str) -> list[dict]:
 
 
 @app.get("/health")
-def health():
+async def health():
+    # async: answered on the event loop, never queued for a worker thread behind pages waiting for the engine lock.
     return {"status": "healthy"}

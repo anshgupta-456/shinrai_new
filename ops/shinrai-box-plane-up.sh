@@ -79,6 +79,10 @@ fi
 # up PORT [PATH]: the service answers (2xx/3xx) on its health path.
 up() { curl -fsS --max-time 3 "http://127.0.0.1:$1${2:-/health}" >/dev/null 2>&1; }
 
+# listening PORT: something already holds the port. A service reading work answers its health late (an OCR replica took
+# 13.8 s on 2026-11-27): busy, not down — starting it again would only add a keep-alive loop that fails "address in use" forever.
+listening() { ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; }
+
 # wait_up NAME PORT PATH TRIES SLEEP
 wait_up() {
   local name="$1" port="$2" path="$3" tries="$4" nap="$5" i
@@ -96,6 +100,7 @@ start() {
   local name="$1" port="$2" path="$3" tries="$4" nap="$5" wd="$6"; shift 6
   [[ "${1:-}" == "--" ]] && shift
   if up "$port" "$path"; then echo "  [skip] $name already up :$port"; return 0; fi
+  if listening "$port"; then echo "  [busy] $name :$port is listening but did not answer $path in 3 s — busy, not starting a second one"; return 0; fi
   echo "  [start] $name :$port"
   ( cd "$wd" && nohup "$@" >>"$LOGS/$name.log" 2>&1 & echo $! >"$PIDS/$name.pid" )
   wait_up "$name" "$port" "$path" "$tries" "$nap"

@@ -15,6 +15,7 @@
  * Everything else → a general facts card + "ask SHINRAI about it" deep link.
  */
 import { Markdown } from "@/components/trace/Markdown";
+import { transcriptDocName } from "@/lib/filesShown";
 import { SkeletonFilePage } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
@@ -63,6 +64,8 @@ function metaOf(row: FileRow): Record<string, unknown> {
 
 /** Records store their human title inside meta — never show raw record keys. */
 export function displayName(row: FileRow): string {
+    const doc = transcriptDocName(row);
+    if (doc !== null) return doc;
     const m = metaOf(row);
     if (typeof m.title === "string" && m.title) return m.title;
     if (typeof m.meeting_title === "string" && m.meeting_title) return m.meeting_title;

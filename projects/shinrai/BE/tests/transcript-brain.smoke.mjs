@@ -26,6 +26,7 @@ process.env.SUPABASE_JWT_SECRET = JWT_SECRET;
 process.env.SHINRAI_RESUME_INTERRUPTED = "0";
 process.env.SHINRAI_TRANSCRIPT_BRAIN_CATCHUP = "0"; // the test drives the catch-up itself
 for (const k of ["SHINRAI_INGEST_CONTEXTUAL_PREFIX", "SHINRAI_FASTLANE_URL"]) delete process.env[k];
+process.env.SHINRAI_MEETING_FOLLOW_UP = "0"; // indexing a meeting transcript also looks for a next meeting: no model here
 
 // ── fake transcriber: a long recording (600 segments) for Files, a short two-speaker one for meetings ────────────
 const LONG = Array.from({ length: 600 }, (_, i) => ({
@@ -244,6 +245,36 @@ await check("a transcript from before this existed is indexed once, then left al
     assert.ok(brain.indexed.at(-1).chunks[0].content.includes("LEGACY-MARKER"));
     const second = await catchUpTranscriptBrainIndex();
     assert.equal(second.indexed, 0);
+});
+
+await check("a transcript the Brain held under its recording's name is indexed again under its meeting's, once", async () => {
+    // 2026-11-27: the Brain called the 31 Oct transcript "recording-1793339589309" while Files called it "meeting test".
+    const h = ns();
+    const now = new Date().toISOString();
+    h.upsertCalendarEvent({ event_id: "ev-named", cal_id: "primary", title: "Quarterly plan", starts_at: now, ends_at: now, location: "", origin: "google" });
+    h.insertFile({
+        file_id: "transcript_named",
+        name: "Quarterly plan — transcript (1 Nov 2026).md",
+        kind: "transcript",
+        folder: "/transcripts",
+        size_bytes: 1,
+        // As written before document versions: the Brain holds it, the document is there, no doc_version.
+        meta: JSON.stringify({
+            meeting_id: "ev-named",
+            title: "recording-1793339589309",
+            brain: "indexed",
+            blob_ext: ".md",
+            segments: [{ start: 0, end: 2, speaker: "S1", text: "NAMED-MARKER the plan" }],
+        }),
+    });
+    const before = brain.indexed.length;
+    await catchUpTranscriptBrainIndex();
+    const docs = brain.indexed.slice(before).filter((d) => d.document_id === "transcript_named");
+    assert.equal(docs.length, 1);
+    assert.equal(docs[0].title, "Meeting transcript: Quarterly plan");
+    const again = brain.indexed.length;
+    await catchUpTranscriptBrainIndex();
+    assert.equal(brain.indexed.length, again, "written under the current version: not again");
 });
 
 await check("a meeting's own recording row is never indexed — its transcript is", () => {

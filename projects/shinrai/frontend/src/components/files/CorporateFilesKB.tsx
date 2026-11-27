@@ -9,6 +9,7 @@
  * on desktop and scrolls with the page. All stats derive from real file rows.
  */
 import { displayName, FileViewer } from "@/components/files/FileViewer";
+import { shownInFiles, transcriptBadge } from "@/lib/filesShown";
 import {
     Sheet,
     SheetContent,
@@ -55,7 +56,6 @@ import {
     Zap,
 } from "lucide-react";
 
-const INTERNAL_KINDS = new Set(["recording", "transcript", "minutes", "submission"]);
 const RECENT_SEARCH_KEY = "shinrai.corp-files.recent-searches";
 
 const UPLOAD_STAGES_EN = ["Uploading", "Extracting", "OCR", "Chunking", "Embedding", "Indexed"] as const;
@@ -186,6 +186,8 @@ function isEnrichingNow(row: FileRow): boolean {
 // · failed, plus null — either a metadata-only row no job picks up, or the sync
 // lane, which never writes one.
 function badgeOf(row: FileRow): BadgeKind {
+    const transcript = transcriptBadge(row);
+    if (transcript !== null) return transcript;
     const s = statusOf(row);
     // A service was down (the parser, OCR on the GPU box, the Brain): the BE runs the job again by itself, so
     // this is not the operator's failure to act on (routes/ingest.ts failRetryable, lib/interruptedJobs.ts).
@@ -409,7 +411,7 @@ export function CorporateFilesKB({
             const [healthy, listed] = await Promise.all([pingHealth(), listFilesWithCapabilities(opts)]);
             setApiOk(healthy);
             setWeakPageVision(listed.weakPageVision);
-            setFiles(listed.files.filter((r) => !INTERNAL_KINDS.has(r.kind)));
+            setFiles(listed.files.filter(shownInFiles));
         } catch (err) {
             setApiOk(false);
             setApiError(err instanceof Error ? err.message : t("Could not load files", "ファイルを読み込めませんでした"));
@@ -469,7 +471,7 @@ export function CorporateFilesKB({
                     await new Promise((r) => setTimeout(r, 3000));
                     const rows = await listFiles(opts);
                     if (!alive.current) return;
-                    setFiles(rows.filter((r) => !INTERNAL_KINDS.has(r.kind)));
+                    setFiles(rows.filter(shownInFiles));
                     if (!rows.some((r) => isBeingRead(r.meta))) {
                         setUnlockNote(null);
                         return;
@@ -507,7 +509,7 @@ export function CorporateFilesKB({
                     await new Promise((r) => setTimeout(r, 4000));
                     const rows = await listFiles(opts);
                     if (!alive.current) return;
-                    setFiles(rows.filter((r) => !INTERNAL_KINDS.has(r.kind)));
+                    setFiles(rows.filter(shownInFiles));
                     const now = rows.find((r) => r.file_id === row.file_id);
                     if (!now) return;
                     if (!isBeingRead(now.meta)) {
@@ -783,7 +785,7 @@ export function CorporateFilesKB({
                         // and a 2s poll skipped straight past the short ones.
                         await new Promise((res) => window.setTimeout(res, 1000));
                         const all = await listFiles(opts);
-                        setFiles(all.filter((x) => !INTERNAL_KINDS.has(x.kind)));
+                        setFiles(all.filter(shownInFiles));
                         const row = all.find((x) => x.file_id === r.file.file_id);
                         if (!row) continue;
                         const badge = badgeOf(row);

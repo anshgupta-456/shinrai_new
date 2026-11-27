@@ -31,6 +31,11 @@ FORWARD_TIMEOUT_S = float(os.environ.get("SHINRAI_OCR_BALANCER_TIMEOUT_S", "900"
 # Every replica refusing at once (all restarting after a memory drain, or all down) is a short outage, not a verdict on the page: hold the
 # page and keep trying for this long before answering 503. A replica needs ~40 s to load its models again.
 WAIT_S = float(os.environ.get("SHINRAI_OCR_BALANCER_WAIT_S", "90"))
+# A replica reading pages answers /health late or not at all: on the model box under load (2026-11-27) one took 13.8 s, all
+# three missed the 3 s check, and the balancer reported "down, 0 of 3" while every replica was reading. Busy is not down:
+# a replica holding pages, or one that answered a page this recently, counts as up without being asked.
+RECENT_ANSWER_S = float(os.environ.get("SHINRAI_OCR_BALANCER_RECENT_S", "120"))
+HEALTH_TIMEOUT_S = float(os.environ.get("SHINRAI_OCR_BALANCER_HEALTH_TIMEOUT_S", "10"))
 
 
 class Balancer:
@@ -40,6 +45,8 @@ class Balancer:
         self.backends = [b.rstrip("/") for b in backends]
         self.inflight = {b: 0 for b in self.backends}
         self.resting_until = {b: 0.0 for b in self.backends}
+        # when each backend last ANSWERED a page (any HTTP answer: it is alive and reading)
+        self.last_answer = {b: float("-inf") for b in self.backends}
         self._turn = itertools.count()
         # No kept-alive connections: a replica that restarted (memory limit) leaves a dead pooled connection behind, and the next page sent
         # down it failed with "server disconnected". A fresh loopback connection per page costs nothing next to a ~10 s page.
@@ -80,6 +87,7 @@ class Balancer:
                     continue
                 finally:
                     self.inflight[backend] -= 1
+                self.last_answer[backend] = time.monotonic()
                 if res.status_code == 503 and res.headers.get("x-ocr-draining"):
                     # the replica is over its memory ceiling and restarting: it did not take the page, so send it elsewhere
                     self.resting_until[backend] = time.monotonic() + DRAIN_REST_SECONDS
@@ -98,14 +106,27 @@ class Balancer:
         return Response(content=b'{"detail":"no OCR backend available"}', status_code=503, media_type="application/json")
 
     async def health(self) -> dict:
-        async def one(backend: str) -> bool:
+        async def one(backend: str) -> str:
+            now = time.monotonic()
+            if self.resting_until[backend] > now:
+                return "down"  # it refused a page or is restarting for its memory limit
+            if self.inflight[backend] > 0:
+                return "busy"  # it holds pages it accepted: alive, and not to be kept waiting by a health check
             try:
-                return (await self.client.get(f"{backend}/health", timeout=3.0)).status_code == 200
+                if (await self.client.get(f"{backend}/health", timeout=HEALTH_TIMEOUT_S)).status_code == 200:
+                    return "up"
             except httpx.HTTPError:
-                return False
+                pass
+            return "busy" if now - self.last_answer[backend] < RECENT_ANSWER_S else "down"
 
-        ok = await asyncio.gather(*(one(b) for b in self.backends))
-        return {"status": "healthy" if any(ok) else "down", "backends_up": sum(ok), "backends": len(ok)}
+        states = await asyncio.gather(*(one(b) for b in self.backends))
+        alive = sum(1 for s in states if s != "down")
+        return {
+            "status": "healthy" if alive else "down",
+            "backends_up": alive,
+            "backends_busy": sum(1 for s in states if s == "busy"),
+            "backends": len(states),
+        }
 
 
 def create_app(backends: list[str], client: httpx.AsyncClient | None = None) -> FastAPI:

@@ -321,6 +321,10 @@ await check("a busy transcriber is waited out, not taken as a failure", async ()
     }
 });
 
+// The day a document is named after, as the BE writes it: in the user's zone (lib/relativeDates.ts userTimeZone).
+const { userTimeZone } = await import("../src/lib/relativeDates.ts");
+const jaDay = (d) => new Intl.DateTimeFormat("ja-JP", { timeZone: userTimeZone(), year: "numeric", month: "long", day: "numeric" }).format(d);
+
 await check("a meeting recording is transcribed again, in the language it was uploaded with", async () => {
     const t = transcribed.find((x) => x.filename === "standup.wav");
     assert.ok(t, "standup.wav reached the transcriber");
@@ -329,8 +333,13 @@ await check("a meeting recording is transcribed again, in the language it was up
     const rec = metaOf("recording_resume_mtg");
     assert.equal(rec.status, "done");
     assert.equal(rec.meeting_id, "mtg-resume-1");
-    const transcript = store("corporate").listFiles().find((f) => f.kind === "transcript" && f.name === "transcript:mtg-resume-1");
+    // Found by its meeting, not its name: since 2026-11-27 a transcript is named after its meeting as a document in Files.
+    const transcript = store("corporate")
+        .listFiles()
+        .find((f) => f.kind === "transcript" && JSON.parse(f.meta || "{}").meeting_id === "mtg-resume-1");
     assert.ok(transcript, "the meeting has its transcript");
+    // A Japanese meeting: its document is named in Japanese.
+    assert.equal(transcript.name, `standup — 文字起こし（${jaDay(new Date())}）.md`, "and its document in Files");
 });
 
 await check("an audio file uploaded to Files is transcribed again and finishes", async () => {

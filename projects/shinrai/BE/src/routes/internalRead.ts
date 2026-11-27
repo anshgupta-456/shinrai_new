@@ -25,6 +25,7 @@ import { openMirrorStore } from "../lib/localFirst/index.ts";
 import type { Product } from "../lib/product.ts";
 import { projectReadSet, resolveReadScope, type ProjectReadSet } from "../lib/projects/readScope.ts";
 import { coreProjectsDb } from "../lib/projects/store.ts";
+import { searchAlternatives } from "../lib/searchQuery.ts";
 
 const BODY_CAP = 4000;
 
@@ -158,11 +159,21 @@ export function internalReadRouter(): Router {
         }
         const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 25);
         const scope = scopeOf(res);
+        const h = handleOf(res);
+        // Each alternative ("a | b", "a OR b") is searched on its own, as written; the matches merge newest first.
         // Scoped: search wider, then keep the project's threads (the store's own limit would otherwise be spent on
         // matches outside the project).
-        const messages = handleOf(res)
-            .searchInboxMessages(q, scope ? 250 : limit)
-            .filter((m) => !scope || scope.threads.has(m.thread_id))
+        const seen = new Set<string>();
+        const found: ReturnType<typeof h.searchInboxMessages> = [];
+        for (const alt of searchAlternatives(q)) {
+            for (const m of h.searchInboxMessages(alt, scope ? 250 : limit)) {
+                if (seen.has(m.message_id) || (scope && !scope.threads.has(m.thread_id))) continue;
+                seen.add(m.message_id);
+                found.push(m);
+            }
+        }
+        const messages = found
+            .sort((a, b) => b.sent_at.localeCompare(a.sent_at))
             .slice(0, limit)
             .map((m) => ({ ...m, body_text: cap(m.body_text) }));
         res.json({ messages });

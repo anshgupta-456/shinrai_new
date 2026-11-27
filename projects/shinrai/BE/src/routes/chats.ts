@@ -27,7 +27,7 @@ import { ensureHermesRuntime, HermesSkuWarmError } from "../lib/hermesSkuWarm.ts
 import { groundInBrain } from "../lib/brainClient.ts";
 import { currentProduct } from "../lib/product.ts";
 import { applyAutoDecision, coreProjectsDb } from "../lib/projects/store.ts";
-import { projectScopeInstruction, projectTurnContext, withProjectContext, type ProjectTurnContext } from "../lib/projects/context.ts";
+import { projectScopeInstruction, projectTurnContext, withProjectContext, withProjectReplies, type ProjectTurnContext } from "../lib/projects/context.ts";
 import { projectActions, projectFactFilter } from "../lib/projects/turnMemory.ts";
 import { RELATIVE_DATES_RULE, userTimeZone } from "../lib/relativeDates.ts";
 import { calendarMatchesBlock, calendarMatchWindow } from "../lib/calendarMatches.ts";
@@ -656,7 +656,7 @@ export function chatsRouter(): Router {
         // A project turn remembers only the project: facts learned in its own chats (this one included — it is filed into
         // the project above), never the whole workspace's (lib/projects/turnMemory.ts).
         const memoryScope = turnProject ? { keep: projectFactFilter(new Set([...turnProject.chats, chatId])) } : undefined;
-        const [grounding, semantic, workspace, briefing] = await Promise.all([
+        const [brainGrounding, semantic, workspace, briefing] = await Promise.all([
             plan.ground
                 ? groundInBrain(tenantOf(res), product, retrievalQuery, {
                       ...(pinnedDocumentId
@@ -675,6 +675,9 @@ export function chatsRouter(): Router {
             turnProject ? Promise.resolve(null) : getBriefingCached({ tenant: tenantOf(res), product }).catch(() => null),
         ]);
         const connectorCtx = briefing ? briefingBlock(briefing.items) : null;
+        // A project turn's sources also hold the newest replies in its mail, each citable by its own number
+        // (lib/projects/context.ts withProjectReplies).
+        const grounding = turnProject ? withProjectReplies(brainGrounding, turnProject.replies) : brainGrounding;
 
         // A3 — the Action layer's grounding. READ-ONLY from the store: extraction
         // is never triggered by a chat turn (that would put connector latency on

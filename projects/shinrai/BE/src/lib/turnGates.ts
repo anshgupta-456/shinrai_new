@@ -60,12 +60,11 @@ export const GROUNDED_TASK_DIRECTIVE = [
         "Copy distinctive modifiers from the cited excerpt. Do not drop them.",
         "If the question names a region, year, person, or entity, answer from the excerpt that names that same thing, even when it is not [1].",
         "Do not open with a table or a shinrai-viz block.",
-    // 2026-11-26: asked about an interview no excerpt mentioned, the Assistant said so and then listed the excerpts it had been
-    // shown instead, each cited ("NIT BHOPAL PLACEMENT STATS 2026 [1]", "Instagram chat leak discussion [3]") — sources that
-    // answer nothing, shown as if they did. Measured on 37 held-out questions the corpus cannot answer: refusals that list
-    // excerpts 10 → 5, cite one 12 → 9, refusals unchanged (testdata/evals/corporate_rag_result.md round 4). NOT YET measured
-    // on the answerable questions: run the held-out answer phase and revert this line if accuracy drops.
-    "If no excerpt answers the question, say so plainly in one sentence and stop there: do not go on to describe the excerpts. Do not invent.",
+    // Tried and not kept (2026-11-26, corporate_rag_result.md round 4): two longer versions of this line, telling the model not
+    // to list or describe the excerpts after saying nothing answers. Either one halved the listing in refusals (10 → 5 of 44)
+    // and cost the answerable questions their closing [n]: answers with a citation 96.2% → 83–84%, accuracy unchanged. Any
+    // extra sentence here moved the citation, whatever it said.
+    "If no excerpt answers the question, say so plainly. Do not invent.",
 ].join(" ");
 
 export function groundedTaskDirective(grounded: boolean): string | null {

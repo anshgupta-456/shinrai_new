@@ -127,6 +127,13 @@ export function forgetClassifications(ns?: string): void {
     else caches.delete(ns);
 }
 
+/** Drop the cached classifications of these threads only: recomputing a whole mailbox takes 10–20 s of Core's loop. */
+export function forgetThreadClassifications(ns: string, threadIds: Iterable<string>): void {
+    const held = caches.get(ns);
+    if (!held) return;
+    for (const id of threadIds) held.delete(id);
+}
+
 // ── the ONE way every surface classifies a set of inbox threads ──────────────────────────────────────────────────────
 
 import type { EmailAiCacheRow, InboxThreadRow } from "../../types/shinraiDb.d.ts";

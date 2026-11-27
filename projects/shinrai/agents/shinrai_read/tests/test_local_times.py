@@ -85,3 +85,15 @@ def test_an_unknown_zone_falls_back_to_the_machine_zone(monkeypatch):
     iso = _time.local_iso("2026-11-18T21:00:00Z", _time.user_zone())
     assert iso[:4] == "2026" and (iso.endswith(":00") or iso.endswith(":30")) and ("+" in iso[10:] or "-" in iso[10:])
     assert _time.local_iso("2026-11-18T21:00:00", _time.user_zone()) == "2026-11-18T21:00:00", "no offset: left alone"
+
+
+def test_a_search_that_finds_nothing_says_it_is_no_evidence_of_absence(monkeypatch, tokyo):
+    # Live 2026-11-26: "rejected" found nothing, and the answer said no company had rejected the user; four had.
+    _with(monkeypatch, email_tools, {"messages": []})
+    out = json.loads(email_tools._email_search("rejected"))
+    assert out["count"] == 0
+    assert out["note"] == email_tools.SEARCH_FOUND_NOTHING
+    assert "not evidence that no such mail exists" in out["note"] and "email_list" in out["note"]
+    one = {"message_id": "m", "thread_id": "t", "from_addr": "a@b.c", "sent_at": "2026-11-24T06:00:00Z", "snippet": "x"}
+    _with(monkeypatch, email_tools, {"messages": [one]})
+    assert "note" not in json.loads(email_tools._email_search("x"))

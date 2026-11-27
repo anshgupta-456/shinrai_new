@@ -845,19 +845,65 @@ describe("Handle — inbox threads + messages", () => {
         assert.deepEqual(h.listThreadMessages("th1").map((m) => m.message_id), ["m1", "m2"]);
     });
 
-    it("searchInboxMessages matches from/snippet/body_text/body_html, escapes wildcards, limit, newest-first", () => {
+    it("searchInboxMessages matches from/snippet/body_text (not the HTML's markup), escapes wildcards, limit, newest-first", () => {
         h.upsertInboxMessage({ message_id: "m1", thread_id: "th1", from_addr: "boss@x.com", sent_at: "2026-01-01T00:00:00.000Z", snippet: "urgent" });
         h.upsertInboxMessage({ message_id: "m2", thread_id: "th1", from_addr: "x", sent_at: "2026-02-01T00:00:00.000Z", body_text: "contains needle here" });
-        h.upsertInboxMessage({ message_id: "m3", thread_id: "th1", from_addr: "x", sent_at: "2026-03-01T00:00:00.000Z", body_html: "<p>needle</p>" });
+        h.upsertInboxMessage({ message_id: "m3", thread_id: "th1", from_addr: "x", sent_at: "2026-03-01T00:00:00.000Z", body_text: "needle", body_html: "<p>needle</p>" });
+        // 2026-11-26: a word only inside the HTML's markup (a link, a tracking code) is not a match — 237 of 244 such hits
+        // for "interview" on the operator's mailbox were that.
+        h.upsertInboxMessage({ message_id: "m5", thread_id: "th1", from_addr: "x", sent_at: "2026-03-02T00:00:00.000Z", body_text: "Weekly digest", body_html: '<a href="https://t.example/needle-click">Weekly digest</a>' });
         assert.equal(h.searchInboxMessages("boss").length, 1);
         assert.equal(h.searchInboxMessages("urgent").length, 1);
-        // 'needle' appears in m2 (body_text) and m3 (body_html), newest first
+        // 'needle' is in m2's and m3's text, newest first; m5 has it only in a link
         assert.deepEqual(h.searchInboxMessages("needle").map((m) => m.message_id), ["m3", "m2"]);
         // limit
         assert.equal(h.searchInboxMessages("needle", 1).length, 1);
         // wildcard escaped
         h.upsertInboxMessage({ message_id: "m4", thread_id: "th1", from_addr: "100%@x", sent_at: "2026-04-01T00:00:00.000Z" });
         assert.ok(h.searchInboxMessages("100%").some((m) => m.message_id === "m4"));
+    });
+
+    it("searchInboxMessages reads newest first through the (tenant, product, sent_at) index", () => {
+        // Without it every message was read and sorted on each search: 2–6 s on Core's event loop (2026-11-26).
+        const plan = (db as unknown as { db: Database.Database }).db
+            .prepare(
+                `EXPLAIN QUERY PLAN SELECT * FROM inbox_messages WHERE tenant_id = ? AND product = ?
+                 AND (from_addr LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\' OR body_text LIKE ? ESCAPE '\\')
+                 ORDER BY sent_at DESC LIMIT ?`,
+            )
+            .all("t", CORP, "%x%", "%x%", "%x%", 5) as { detail: string }[];
+        const detail = plan.map((p) => p.detail).join(" | ");
+        assert.match(detail, /USING INDEX inbox_messages_ns_sent/, detail);
+        assert.doesNotMatch(detail, /TEMP B-TREE FOR ORDER BY/, detail);
+    });
+
+    it("mapLatestMessageIdsForThreads: each thread's newest message, read through the thread's own index entries", () => {
+        // 2026-11-26: as an inner join it read every message of the namespace, bodies included, on each call — 110 ms per
+        // 100 threads on 7,376 messages, ~70 calls in each warm-up after a sync: 15 s of Core's loop every 3 minutes.
+        h.upsertInboxMessage({ message_id: "a1", thread_id: "ta", from_addr: "x", sent_at: "2026-01-01T00:00:00.000Z" });
+        h.upsertInboxMessage({ message_id: "a2", thread_id: "ta", from_addr: "x", sent_at: "2026-02-01T00:00:00.000Z" });
+        h.upsertInboxMessage({ message_id: "b1", thread_id: "tb", from_addr: "x", sent_at: "2026-01-05T00:00:00.000Z" });
+        // Another product's mail in threads with the same ids, one sent at the very same moment as Corporate's newest.
+        const edu = db.open("t", EDU);
+        edu.upsertInboxMessage({ message_id: "e1", thread_id: "ta", from_addr: "x", sent_at: "2026-03-01T00:00:00.000Z" });
+        edu.upsertInboxMessage({ message_id: "e2", thread_id: "tb", from_addr: "x", sent_at: "2026-01-05T00:00:00.000Z" });
+        const raw = (db as unknown as { db: Database.Database }).db;
+        const seen: string[] = [];
+        const prepare = raw.prepare.bind(raw);
+        raw.prepare = ((sql: string) => (seen.push(sql), prepare(sql))) as typeof raw.prepare;
+        let latest: Map<string, string>;
+        try {
+            latest = h.mapLatestMessageIdsForThreads(["ta", "tb", "none"]);
+        } finally {
+            raw.prepare = prepare;
+        }
+        assert.deepEqual([...latest].sort(), [["ta", "a2"], ["tb", "b1"]]);
+        const sql = seen.find((s) => s.includes("MAX(sent_at)"));
+        assert.ok(sql, "the lookup's query was not seen");
+        const plan = raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("t", CORP, "ta", "tb", "none", "t", CORP) as { detail: string }[];
+        const detail = plan.map((p) => p.detail).join(" | ");
+        assert.doesNotMatch(detail, /inbox_messages_ns_sent|SCAN (im|inbox_messages)\b/, detail);
+        assert.match(detail, /SEARCH im USING INDEX inbox_messages_ns_thread \(tenant_id=\? AND product=\? AND thread_id=\? AND sent_at=\?\)/, detail);
     });
 
     it("bilingual JA email body round-trips and is searchable", () => {

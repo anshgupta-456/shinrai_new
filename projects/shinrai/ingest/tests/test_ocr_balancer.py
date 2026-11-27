@@ -26,7 +26,9 @@ def _load():
 class Fleet:
     """Fake OCR processes behind an httpx transport: each takes `hold` seconds a page, one per request."""
 
-    def __init__(self, hold=0.2, refuse=(), hang=(), slow=None, drain=(), flap=None, drop=()):
+    def __init__(self, hold=0.2, refuse=(), hang=(), slow=None, drain=(), flap=None, drop=(), slow_health=()):
+        self.slow_health = set(slow_health)  # a replica busy reading: its /health does not answer in time
+        self.health_calls = {u: 0 for u in URLS}
         self.drop = set(drop)  # the connection dies before any answer, like a replica that just exited
         self.flap = dict(flap or {})  # base -> number of calls still to refuse before it is back
         self.hold, self.refuse, self.hang, self.drain = hold, set(refuse), set(hang), set(drain)
@@ -40,6 +42,9 @@ class Fleet:
         if base in self.refuse:
             raise httpx.ConnectError("refused", request=request)
         if request.url.path == "/health":
+            self.health_calls[base] += 1
+            if base in self.slow_health:
+                raise httpx.ReadTimeout("busy reading", request=request)
             return httpx.Response(200, json={"status": "healthy"})
         self.calls[base] += 1
         if base in self.drop:
@@ -184,3 +189,40 @@ def test_a_dropped_connection_is_retried_on_another_process_not_a_500() -> None:
     bal = fleet.balancer(mod)
     out = asyncio.run(_pages(bal, 4))
     assert all(r.status_code == 200 for r in out)
+
+
+def test_replicas_reading_pages_are_busy_not_down_and_are_not_asked() -> None:
+    # 2026-11-27 on the model box: every replica was reading, each missed the health check, and the balancer said
+    # "down, 0 of 3" — the bring-up then reads that as a dead service.
+    mod, fleet = _load(), Fleet(hold=0.5, slow_health=URLS)
+    bal = fleet.balancer(mod)
+
+    async def run():
+        pages = asyncio.ensure_future(_pages(bal, 3))
+        await asyncio.sleep(0.1)
+        h = await bal.health()
+        await pages
+        return h
+
+    h = asyncio.run(run())
+    assert h == {"status": "healthy", "backends_up": 3, "backends_busy": 3, "backends": 3}
+    assert fleet.health_calls == {u: 0 for u in URLS}, "a replica holding pages is not kept waiting by a health check"
+
+
+def test_a_replica_that_answered_a_page_recently_is_up_though_its_health_times_out() -> None:
+    mod, fleet = _load(), Fleet(hold=0.01, slow_health=URLS)
+    bal = fleet.balancer(mod)
+    asyncio.run(_pages(bal, 1))  # one replica has just answered a page
+    h = asyncio.run(bal.health())
+    assert (h["status"], h["backends_up"], h["backends_busy"]) == ("healthy", 1, 1)
+    mod.RECENT_ANSWER_S = 0  # long silence: a replica that answers nothing at all is down
+    assert asyncio.run(bal.health()) == {"status": "down", "backends_up": 0, "backends_busy": 0, "backends": 3}
+
+
+def test_a_replica_resting_after_a_refusal_is_down_even_with_pages_counted() -> None:
+    mod, fleet = _load(), Fleet()
+    bal = fleet.balancer(mod)
+    bal.resting_until["http://ocr1"] = time.monotonic() + 60
+    bal.inflight["http://ocr1"] = 1
+    h = asyncio.run(bal.health())
+    assert (h["backends_up"], h["backends_busy"]) == (2, 0)

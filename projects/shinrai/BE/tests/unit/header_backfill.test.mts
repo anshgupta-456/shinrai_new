@@ -137,6 +137,45 @@ test("what the backfill learns changes the classification at once (the cached re
     assert.ok(!view().buckets.includes("needs_reply"));
 });
 
+test("a stored message Gmail no longer lists in its thread leaves the queue: the thread is not fetched again", async () => {
+    // 2026-11-26: a draft sent under a new id stayed in the store with no headers; its thread was fetched on every tick,
+    // "headers +2" every 3 minutes, and each pass dropped the whole mailbox's classifications.
+    const at = "2026-10-05T00:00:00.000Z";
+    h().upsertInboxThread({ thread_id: "th-draft", account_id: "google-primary", subject: "dbms", snippet: "", participants: "[]", labels: '["INBOX"]', unread: 0, message_count: 2, last_message_at: at });
+    h().upsertInboxMessage({ message_id: "th-draft-m1", thread_id: "th-draft", from_addr: "Ansh <ansh@acme.co.jp>", sent_at: at, body_text: "sent" });
+    h().upsertInboxMessage({ message_id: "th-draft-old", thread_id: "th-draft", from_addr: "Ansh <ansh@acme.co.jp>", sent_at: at, body_text: "draft" });
+    assert.deepEqual(h().listThreadsMissingSignals(10), ["th-draft"]);
+    calls.length = 0;
+    assert.match(await backfillSignalsOnce(TENANT, "corporate", { token: "token", pauseMs: 0 }), /headers \+1/);
+    assert.deepEqual(calls.map((c) => c.id), ["th-draft"]);
+    assert.deepEqual(h().listThreadMessages("th-draft").map((m) => [m.message_id, m.headers]).sort(), [["th-draft-m1", "{}"], ["th-draft-old", "{}"]]);
+    assert.deepEqual(h().listThreadsMissingSignals(10), []);
+    calls.length = 0;
+    assert.equal(await backfillSignalsOnce(TENANT, "corporate", { token: "token", pauseMs: 0 }), "", "nothing left to do");
+    assert.equal(calls.length, 0);
+});
+
+test("the backfill drops only the threads it read from the classification cache", async () => {
+    const ns = `${TENANT}:corporate`;
+    const at = "2026-10-06T00:00:00.000Z";
+    for (const id of ["th-kept", "th-read"]) {
+        h().upsertInboxThread({ thread_id: id, account_id: "google-primary", subject: id, snippet: "", participants: "[]", labels: '["INBOX"]', unread: 1, message_count: 1, last_message_at: at });
+        h().upsertInboxMessage({ message_id: `${id}-m1`, thread_id: id, from_addr: "Lead <lead@acme.co.jp>", sent_at: at, body_text: "Could you send the figures?" });
+    }
+    h().setInboxMessageSignals("th-kept-m1", "[]", "{}"); // its headers are known: not in the queue
+    const read: string[] = [];
+    const store = Object.create(h(), { listThreadMessagesLite: { value: (id: string) => (read.push(id), h().listThreadMessagesLite(id)) } });
+    const threads = () => ["th-kept", "th-read"].map((id) => h().getInboxThread(id)!);
+    const opts = { ns, myAddress: "ansh@acme.co.jp", nowIso: "2026-10-07T00:00:00.000Z", staleHours: 0 };
+    classifyInbox(store, { ...opts, threads: threads() });
+    read.length = 0;
+    classifyInbox(store, { ...opts, threads: threads() });
+    assert.deepEqual(read, [], "both from the cache");
+    await backfillSignalsOnce(TENANT, "corporate", { token: "token", pauseMs: 0 });
+    classifyInbox(store, { ...opts, threads: threads() });
+    assert.deepEqual(read, ["th-read"], "only the thread whose headers changed is computed again");
+});
+
 test.after(() => {
     server.close();
     getDb().close();

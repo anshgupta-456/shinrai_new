@@ -340,7 +340,7 @@ function keptOrigin(metaRaw: string | undefined): Record<string, string> {
  * the verdict often lands while the attachment is still being read: emailBrainIndex.ts dropSpamFromBrain takes out what
  * was indexed before it, and the jobs below check again once they have indexed.
  */
-function fromSpamMail(h: ReturnType<typeof openMirrorStore>, fileId: string): boolean {
+export function fromSpamMail(h: ReturnType<typeof openMirrorStore>, fileId: string): boolean {
     try {
         const meta = JSON.parse(h.getFile(fileId)?.meta || "{}") as { origin?: unknown; origin_message?: unknown };
         if (meta.origin !== "email_attachment" || typeof meta.origin_message !== "string") return false;

@@ -1089,9 +1089,12 @@ ${note}` : ""),
                             grounding && grounding.citations.length > 0
                                 ? verifyCitations(content, grounding.citations, {
                                       numbersByRef: grounding.numbersByRef,
-                                      // Each claim's words are looked for in its passage — not when a tool ran, whose results
-                                      // are numbered on their own (the same reason the repair above is skipped).
-                                      ...(toolSeq === 0 && grounding.textByRef ? { textByRef: grounding.textByRef } : {}),
+                                      // Each claim's words are looked for in its passage, tools or not: the page shows THIS
+                                      // turn's source n under a marker [n], whatever the model meant by it, so that is what
+                                      // the chip must judge. Live 2026-11-26, a project turn with 3 tool calls cited [4] for
+                                      // "Grow2Grab and Ezibell Tech responded positively" beside a tndrr mail, and every chip
+                                      // read "Supported 100%". (The repair above still waits for a tool-free turn: it renumbers.)
+                                      ...(grounding.textByRef ? { textByRef: grounding.textByRef } : {}),
                                   })
                                 : [];
                         // The model wrote no [n] marker although the turn was grounded: show the passages its answer is made of

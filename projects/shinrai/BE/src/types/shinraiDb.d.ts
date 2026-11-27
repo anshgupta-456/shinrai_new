@@ -893,6 +893,8 @@ export interface ShinraiDB {
     /** Transcript-bearing rows (meeting transcripts, audio recordings) whose meta.brain is missing or "pending" —
      *  the transcript Brain catch-up (lib/transcriptBrainIndex.ts). Oldest first. */
     listTranscriptRows(): FileRow[];
+    listTranscriptRowsWithoutFollowUp(since: string): FileRow[];
+    listTranscriptRowsWithoutDocument(docVersion: number): FileRow[];
     /** Close the underlying database (tests/shutdown). */
     close(): void;
 

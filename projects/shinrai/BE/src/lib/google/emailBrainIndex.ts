@@ -32,8 +32,15 @@ import { htmlToPlainText } from "../htmlText.ts";
 const EMAIL_INDEX_TIMEOUT_MS = 30_000;
 const CHUNK_MAX_CHARS = 3000;
 const MAX_CHUNKS_PER_THREAD = 40;
-/** Threads indexed per catch-up run: a first connect, or a long outage, is worked off over several ticks. */
-const CATCH_UP_BATCH = 25;
+/**
+ * Threads per catch-up pass, and passes per run. A pass that took a full batch is followed by another at once, so a backlog
+ * (a first connect, a long outage, a re-index of every thread) is worked off at the Brain's own speed — about 100 threads a
+ * minute on the box — instead of one batch per ~3-minute poller tick: a 1,532-thread re-index took ~3 h at 25 a tick
+ * (2026-11-26). The poller does not wait for it (sync.ts catchUpBrain), so mail keeps arriving meanwhile; Assistant searches
+ * share the embedder with it until it is done. A run stops at the first refusal, and after the cap the next tick goes on.
+ */
+const CATCH_UP_BATCH = 100;
+const CATCH_UP_MAX_PASSES = 50;
 
 /**
  * Brain document ids for synced mail are `email-thread-<thread_id>`. The frontend turns a citation back into an
@@ -274,7 +281,8 @@ const running = new Map<string, { again: boolean }>();
 /**
  * Index the threads whose Brain entry is missing or behind their newest message: newest first, `batch` per pass,
  * each with every message the store holds, under its stable per-thread document id (a re-index REPLACES the
- * entry). Another pass runs only when a request arrived meanwhile, so a long backlog is worked off over ticks.
+ * entry). Another pass runs when a request arrived meanwhile or the pass took a full batch (a backlog), up to
+ * CATCH_UP_MAX_PASSES; what is left then is the next tick's.
  * Stops at the first refusal — the Brain (or its embedder) is down and the next tick retries; nothing is marked
  * indexed that was not. A thread with no text is marked as it is (there is nothing to index), so it never holds a
  * batch slot again. A thread the store forgot, rewrote or saw judged spam while its index was in flight is not marked
@@ -302,9 +310,15 @@ export async function catchUpEmailBrainIndex(
         const me = mailboxAddress(h);
         const ownerWrote = (m: { from_addr: string }) => me !== "" && sameAddress(m.from_addr, me);
         const ids = (ms: { message_id: string }[]) => ms.map((m) => m.message_id).join("\u0000");
-        while (run.again && !result.brain_down) {
+        const batch = opts.batch ?? CATCH_UP_BATCH;
+        let passes = 0;
+        while (run.again && !result.brain_down && passes < CATCH_UP_MAX_PASSES) {
             run.again = false;
-            for (const t of h.listThreadsPendingBrainIndex(opts.batch ?? CATCH_UP_BATCH)) {
+            passes += 1;
+            const pending = h.listThreadsPendingBrainIndex(batch);
+            // A full batch means a backlog: the run keeps going now instead of one batch per tick (see CATCH_UP_BATCH).
+            if (pending.length === batch) run.again = true;
+            for (const t of pending) {
                 const rows = h.listThreadMessages(t.thread_id);
                 // Spam is nobody's knowledge: a thread whose newest message from the other side is spam stays out of
                 // the Brain (and leaves it, if an earlier version was indexed), with the attachments its spam brought.

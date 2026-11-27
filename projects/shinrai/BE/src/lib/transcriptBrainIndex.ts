@@ -30,6 +30,8 @@ import { speakerOverrideNameMap } from "./meetingSpeaker.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { isLocalFirst, openMirrorStore } from "./localFirst/index.ts";
 import { MAX_INDEX_CHUNKS, brainIndexTimeoutMs } from "./brainIndexLimit.ts";
+import { TRANSCRIPT_DOC_VERSION, isMeetingTranscript, transcriptMeeting, writeTranscriptDocument } from "./transcriptDocument.ts";
+import { FOLLOW_UP_FRESH_MS, followUpDue, suggestNextMeeting, type FollowUpDeps } from "./meetingFollowUp.ts";
 
 // The Brain's own per-document limit and a wait that grows with the transcript (both shared with Files: brainIndexLimit.ts).
 /** Waits between tries after the Brain refused: 5 min, doubling, capped at 6 h. */
@@ -110,12 +112,22 @@ export function transcriptIndexChunks(
     return chunks.slice(0, MAX_INDEX_CHUNKS);
 }
 
-/** The title a citation shows. A meeting recording is named after its file, not its (often internal) meeting id. */
-export function transcriptTitle(row: Pick<FileRow, "name">, meta: Record<string, unknown>, kind: TranscriptRowKind): string {
+/**
+ * The title a citation shows. A meeting is named as its document in Files names it (`meetingTitle`: its calendar event's
+ * title, else its recording's name — lib/transcriptDocument.ts `transcriptMeeting`), so a citation and the document it
+ * opens agree; it showed "recording-1793339589309" beside a document called "meeting test". Without one: the recording's
+ * name, then the meeting id. An audio file is named after its file.
+ */
+export function transcriptTitle(
+    row: Pick<FileRow, "name">,
+    meta: Record<string, unknown>,
+    kind: TranscriptRowKind,
+    meetingTitle?: string,
+): string {
     if (kind === "audio") return row.name;
     const named = typeof meta.title === "string" && meta.title.trim() ? meta.title.trim() : "";
     const meeting = typeof meta.meeting_id === "string" ? meta.meeting_id : "";
-    return `Meeting transcript: ${named || meeting || row.name}`.slice(0, 240);
+    return `Meeting transcript: ${meetingTitle?.trim() || named || meeting || row.name}`.slice(0, 240);
 }
 
 function parseMeta(raw: string | null | undefined): Record<string, unknown> {
@@ -140,7 +152,7 @@ function patchRowMeta(tenant: string, product: Product, fileId: string, patch: R
 export function transcriptIndexArgs(
     tenant: string,
     product: Product,
-    row: Pick<FileRow, "file_id" | "name" | "kind" | "meta">,
+    row: Pick<FileRow, "file_id" | "name" | "kind" | "meta"> & { created_at?: string },
 ): IndexArgs | null {
     const meta = parseMeta(row.meta);
     const kind = transcriptRowKind(row, meta);
@@ -156,7 +168,12 @@ export function transcriptIndexArgs(
     if (chunks.length === 0) return null;
     return {
         document_id: row.file_id,
-        title: transcriptTitle(row, meta, kind),
+        title: transcriptTitle(
+            row,
+            meta,
+            kind,
+            kind === "meeting" && row.created_at ? transcriptMeeting(tenant, product, { created_at: row.created_at }, meta).title : undefined,
+        ),
         source_kind: kind === "meeting" ? "meeting_transcript" : "audio_transcript",
         chunks: chunks as unknown as IndexArgs["chunks"],
     };
@@ -172,8 +189,14 @@ export async function indexTranscriptRow(
     tenant: string,
     product: Product,
     fileId: string,
-    opts: { now?: number } = {},
+    opts: { now?: number; followUpDeps?: FollowUpDeps } = {},
 ): Promise<IndexOutcome> {
+    // The transcript's document in Files first (lib/transcriptDocument.ts): it exists whether or not the Brain is there,
+    // and it is rewritten here whenever what the Brain is given changes (a rename, a restored transcript).
+    writeTranscriptDocument(tenant, product, fileId);
+    // An agreed next meeting becomes a calendar draft in Approvals (lib/meetingFollowUp.ts): once per transcript text,
+    // in the background, never holding up the index.
+    void suggestNextMeeting(tenant, product, fileId, opts.followUpDeps).catch(() => undefined);
     if (brainBaseUrl(product) === null || (isLocalFirst() && product !== "factory")) return "off";
     // One index per transcript at a time. A request that arrives meanwhile (speakers renamed while the first index
     // is still running) is not dropped: the running one goes once more when it finishes, with what the row says
@@ -240,6 +263,8 @@ async function indexOnce(tenant: string, product: Product, fileId: string, now: 
             brain_indexed_at: new Date(now).toISOString(),
             brain_tries: 0,
             brain_retry_at: null,
+            // What Files' viewer reads to offer the Brain's text of a document (FileViewer fileHasExtractedView).
+            chunks_indexed: done.chunks_indexed,
         });
         return "indexed";
     } catch (err) {
@@ -276,7 +301,7 @@ let sweeping = false;
  * Index every transcript the Brain does not hold yet, oldest first, across all Core namespaces. Stops at the first
  * refusal (the Brain is down; the rows keep their place for the next sweep). One sweep at a time. Never throws.
  */
-export async function catchUpTranscriptBrainIndex(opts: { now?: number; limit?: number } = {}): Promise<{
+export async function catchUpTranscriptBrainIndex(opts: { now?: number; limit?: number; followUpDeps?: FollowUpDeps } = {}): Promise<{
     indexed: number;
     brain_down: boolean;
 }> {
@@ -285,17 +310,40 @@ export async function catchUpTranscriptBrainIndex(opts: { now?: number; limit?: 
     sweeping = true;
     try {
         const now = opts.now ?? Date.now();
+        // Transcripts made before they had a document, or written under an older version of it, get it (again). The
+        // Brain copy is named after the same meeting, so one the Brain holds is indexed again with it: a citation and the
+        // document it opens must agree. (No Brain: the document alone — it is a file of its own.)
+        for (const r of getDb().listTranscriptRowsWithoutDocument(TRANSCRIPT_DOC_VERSION)) {
+            if (!isMeetingTranscript(r, parseMeta(r.meta))) continue;
+            const before = parseMeta(r.meta).brain;
+            const written = writeTranscriptDocument(r.tenant_id, r.product, r.file_id);
+            if (written === "written" && before === "indexed" && !transcriptIndexInFlight(r.tenant_id, r.product, r.file_id)) {
+                const outcome = await indexTranscriptRow(r.tenant_id, r.product, r.file_id, { now, followUpDeps: opts.followUpDeps });
+                if (outcome === "indexed") result.indexed += 1;
+                if (outcome === "brain_down") {
+                    result.brain_down = true;
+                    break;
+                }
+            }
+        }
         const rows = getDb()
             .listTranscriptRows()
             .filter((r) => transcriptNeedsIndex(r, now) && !transcriptIndexInFlight(r.tenant_id, r.product, r.file_id))
             .slice(0, opts.limit ?? 20);
-        for (const row of rows) {
-            const outcome = await indexTranscriptRow(row.tenant_id, row.product, row.file_id, { now });
+        for (const row of result.brain_down ? [] : rows) {
+            const outcome = await indexTranscriptRow(row.tenant_id, row.product, row.file_id, { now, followUpDeps: opts.followUpDeps });
             if (outcome === "indexed") result.indexed += 1;
             if (outcome === "brain_down") {
                 result.brain_down = true;
                 break;
             }
+        }
+        // A transcript never looked at for a next meeting (indexed before that look existed, or the fast model was away
+        // when it was indexed — nothing is stored then) is looked at now, one at a time; the look keeps its own rules.
+        for (const r of getDb()
+            .listTranscriptRowsWithoutFollowUp(new Date(now - FOLLOW_UP_FRESH_MS).toISOString())
+            .filter((x) => x.product === "corporate" && followUpDue(x, now))) {
+            await suggestNextMeeting(r.tenant_id, r.product, r.file_id, opts.followUpDeps).catch(() => undefined);
         }
     } catch (err) {
         // eslint-disable-next-line no-console

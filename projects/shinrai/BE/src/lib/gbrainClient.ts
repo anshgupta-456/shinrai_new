@@ -678,6 +678,35 @@ export async function documentText(
     }
 }
 
+/**
+ * documentInBrain — whether GBrain holds any text for this document: true / false, or null when it cannot tell (no Brain
+ * configured, local-first, unreachable, any answer but 200). Unlike documentText it never falls back to the file row's
+ * own extracted text: that fallback is why a document the Brain had lost still previewed in Files as if it were there
+ * (2026-11-27, 26 "done" documents absent from the index). A caller must never treat null as "missing".
+ */
+export async function documentInBrain(tenant: string, product: Product, documentId: string): Promise<boolean | null> {
+    if (isLocalFirst() && product !== "factory") return null;
+    const base = brainBaseUrl(product);
+    if (base === null) return null;
+    try {
+        const res = await fetch(`${base}/document/text`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(DOCUMENT_TEXT_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, document_id: documentId }),
+        });
+        if (!res.ok) {
+            void res.body?.cancel().catch(() => {});
+            return null;
+        }
+        const body = (await res.json()) as { text?: unknown; char_count?: unknown };
+        if (typeof body.char_count === "number") return body.char_count > 0;
+        return typeof body.text === "string" ? body.text.trim() !== "" : null;
+    } catch {
+        return null;
+    }
+}
+
 export interface DocumentSection {
     section_id: string;
     section_path: string;

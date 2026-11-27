@@ -12,13 +12,14 @@
  * Brain or the model away → those signals are skipped; nothing throws out of a sweep.
  */
 import type Database from "better-sqlite3";
-import { readCatalog, meetingSharedFiles, ownAddresses, termFrequency, type CatalogItem } from "./catalog.ts";
+import { addressesWrittenTo, readCatalog, meetingSharedFiles, ownAddresses, termFrequency, type CatalogItem } from "./catalog.ts";
 import { ADD_AT, BULK_CAP, GENERIC_AT, MODEL_BAND, SUGGEST_AT, buildProfile, brainSignal, combine, matchItem, projectTerms, type Match } from "./match.ts";
 import type { BrainPort } from "./brainMatch.ts";
 import { projectQuery } from "./brainMatch.ts";
 import type { ModelPort } from "./modelCheck.ts";
 import {
     applyAutoDecision,
+    declineAutomatically,
     getProject,
     getSweepMark,
     listItems,
@@ -77,13 +78,69 @@ type Run = {
     outcomes: SortOutcome[];
 };
 
+/** The addresses the user wrote to in a project's mail threads (for the organisation signal). */
+function wroteTo(run: Run, memberRefs: { kind: ItemKind; id: string }[]): string[] {
+    try {
+        return addressesWrittenTo(run.db, run.ns, memberRefs.filter((r) => r.kind === "email_thread").map((r) => r.id), run.own);
+    } catch {
+        return [];
+    }
+}
+
+const declinedReason = (why: string) => (why ? `the model: ${why}` : "the model says it does not belong");
+
+/**
+ * Suggestions the model was never asked about. A run asks about at most MODEL_CHECKS_PER_RUN items, so a project's
+ * first Find everything left most of its borderline items as suggestions for good — and a project page's chat reads
+ * only what is in the project (measured 2026-11-26: 313 waiting, 12 asked; asked about 31 of the rest, the model was
+ * right about all 31). Each run spends what is left of its model budget on them, newest first: yes files the item (as
+ * a fresh yes would), no withdraws the suggestion. A mailing is not asked about, as everywhere else.
+ */
+async function checkSuggestions(run: Run, project: Project): Promise<void> {
+    const model = run.ports.model;
+    if (!model || run.modelBudget <= 0) return;
+    const { db, ns } = run;
+    const waiting = new Map(
+        listItems(db, ns, project.project_id, ["suggested"])
+            // The fresh path asks only inside the band; a strongly suggested item is the person's to decide. The band also
+            // keeps an item from being asked twice: a yes lifts its score to 0.85 or more, above the band.
+            .filter((i) => i.score >= MODEL_BAND[0] && i.score < MODEL_BAND[1])
+            .map((i) => [k(i.item_kind, i.item_id), i]),
+    );
+    if (!waiting.size) return;
+    const items = readCatalog(db, ns, { only: [...waiting.values()].map((i) => ({ kind: i.item_kind, id: i.item_id })) })
+        .filter((c) => !c.bulk)
+        .sort((a, b) => b.at.localeCompare(a.at));
+    if (!items.length) return;
+    const memberRefs = listItems(db, ns, project.project_id, ["in"]).map((i) => ({ kind: i.item_kind, id: i.item_id }));
+    const memberTitles = memberRefs.length ? readCatalog(db, ns, { only: memberRefs }).map((i) => i.title) : [];
+    const about = { name: project.name, description: project.description, keywords: project.keywords, people: project.people, memberTitles };
+    for (const item of items) {
+        if (run.modelBudget <= 0) break;
+        const row = waiting.get(k(item.kind, item.id));
+        if (!row) continue;
+        run.modelBudget -= 1;
+        const v = await model.belongs(about, item);
+        if (v === null) break; // the model is away: these wait for the next run
+        if (!v.belongs) {
+            declineAutomatically(db, ns, project.project_id, item.kind, item.id, { score: row.score, reasons: [declinedReason(v.why), ...row.reasons].slice(0, 3) });
+            continue;
+        }
+        const score = combine([row.score, 0.85]);
+        const reasons = [v.why ? `the model: ${v.why}` : "the model says it belongs", ...row.reasons].slice(0, 3);
+        const state = score >= ADD_AT && project.auto_sort ? "in" : "suggested";
+        const change = applyAutoDecision(db, ns, project.project_id, item.kind, item.id, { state, source: "model", score, reasons });
+        if (change) run.outcomes.push({ project_id: project.project_id, item_kind: item.kind, item_id: item.id, title: item.title, change, score, reasons });
+    }
+}
+
 /** Decide and write for one project over a set of candidate items. */
 async function sortProject(run: Run, project: Project, candidates: CatalogItem[], knownBrain?: Map<string, number>): Promise<void> {
     const { db, ns } = run;
     const decided = new Set(listItems(db, ns, project.project_id, ["in", "suggested", "removed"]).map((i) => k(i.item_kind, i.item_id)));
     const memberRefs = listItems(db, ns, project.project_id, ["in"]).map((i) => ({ kind: i.item_kind, id: i.item_id }));
     const memberItems = memberRefs.length ? readCatalog(db, ns, { only: memberRefs }) : [];
-    const profile = buildProfile(project, memberItems, run.own);
+    const profile = buildProfile(project, memberItems, run.own, wroteTo(run, memberRefs));
 
     // Candidates not yet decided for this project (an "in" item can still be re-scored upward by a later look, but the
     // sweep does not need to: its reasons were good enough to add it).
@@ -129,7 +186,9 @@ async function sortProject(run: Run, project: Project, candidates: CatalogItem[]
                 source = "model";
                 reasons = [v.why ? `the model: ${v.why}` : "the model says it belongs", ...reasons].slice(0, 3);
             } else if (v && !v.belongs) {
-                continue; // the model says no: not even a suggestion
+                // The model says no: not even a suggestion — and not asked again.
+                declineAutomatically(db, ns, project.project_id, item.kind, item.id, { score, reasons: [declinedReason(v.why), ...reasons].slice(0, 3) });
+                continue;
             }
         }
         if (score < SUGGEST_AT) continue;
@@ -185,6 +244,7 @@ export async function sweepNamespace(db: Database.Database, ns: Ns, ports: SortP
     for (const p of projects) {
         await sortProject({ ...run, ports: { brain: null, model: null } }, p, candidates.filter((c) => !freshSet.has(c))).catch(() => undefined);
         await sortProject(run, p, fresh).catch(() => undefined);
+        await checkSuggestions(run, p).catch(() => undefined);
         run.outcomes.push(...followChildren(db, ns, p.project_id));
     }
     setSweepMark(db, ns, startedAt);
@@ -199,8 +259,9 @@ export async function discoverProject(db: Database.Database, ns: Ns, projectId: 
     const all = readCatalog(db, ns, {});
     await giveWay();
     const memberRows = listItems(db, ns, projectId, ["in"]);
-    const members = memberRows.length ? readCatalog(db, ns, { only: memberRows.map((i) => ({ kind: i.item_kind, id: i.item_id })) }) : [];
-    const profile = buildProfile(project, members, run.own);
+    const memberRefs = memberRows.map((i) => ({ kind: i.item_kind, id: i.item_id }));
+    const members = memberRefs.length ? readCatalog(db, ns, { only: memberRefs }) : [];
+    const profile = buildProfile(project, members, run.own, wroteTo(run, memberRefs));
     // What the rules find plausible is scored in full (rules + the Brain inside that set + the model). Scoring the
     // whole mailbox document by document in the Brain would be thousands of searches; the Brain's own namespace-wide
     // search below brings in what the rules cannot see.
@@ -213,6 +274,7 @@ export async function discoverProject(db: Database.Database, ns: Ns, projectId: 
     }
     await sortProject(run, project, plausible);
     await brainFindPass(run, project, all);
+    await checkSuggestions(run, project);
     run.outcomes.push(...followChildren(db, ns, projectId));
     return { looked_at: all.length, outcomes: run.outcomes, brain_used: run.brainUsed, model_checks: MODEL_CHECKS_PER_RUN - run.modelBudget };
 }

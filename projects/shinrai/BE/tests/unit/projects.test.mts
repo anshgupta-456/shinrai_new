@@ -20,6 +20,7 @@ import { ensureProjectSchema } from "../../src/lib/projects/schema.ts";
 import {
     addItemManually,
     applyAutoDecision,
+    declineAutomatically,
     cleanKeywords,
     cleanPeople,
     createProject,
@@ -34,8 +35,8 @@ import {
     ProjectInputError,
     type Ns,
 } from "../../src/lib/projects/store.ts";
-import { readCatalog } from "../../src/lib/projects/catalog.ts";
-import { brainSignal, buildProfile, combine, matchItem, mentions } from "../../src/lib/projects/match.ts";
+import { addressesIn, readCatalog } from "../../src/lib/projects/catalog.ts";
+import { brainSignal, buildProfile, combine, matchItem, mentions, orgOf } from "../../src/lib/projects/match.ts";
 import { discoverProject, followChildren, sweepNamespace } from "../../src/lib/projects/sorter.ts";
 import type { BrainPort } from "../../src/lib/projects/brainMatch.ts";
 import type { ModelPort } from "../../src/lib/projects/modelCheck.ts";
@@ -128,6 +129,20 @@ test("a person's add or remove always wins; sorting never undoes a removal and n
     assert.deepEqual([accepted.state, accepted.source, accepted.reasons], ["in", "brain", ["content matches the project"]]);
     assert.deepEqual(itemCounts(db, CORP, p), { email_thread: 1, file: 1, meeting: 0, chat: 0, suggested: 0 });
     assert.deepEqual(projectsOfItem(db, CORP, "file", "f1").map((x) => x.name), ["Orion"]);
+    // the model's no never touches an item that is in, or one a person decided
+    assert.equal(declineAutomatically(db, CORP, p, "file", "f1", { score: 0.6, reasons: ["no"] }), false);
+    assert.equal(getItem(db, CORP, p, "file", "f1")?.state, "in");
+    applyAutoDecision(db, CORP, p, "chat", "c-in", { state: "in", source: "rule", score: 0.9, reasons: ["r"] });
+    assert.equal(declineAutomatically(db, CORP, p, "chat", "c-in", { score: 0.6, reasons: ["no"] }), false);
+    assert.equal(getItem(db, CORP, p, "chat", "c-in")?.state, "in");
+    removeItem(db, CORP, p, "chat", "c-gone", "u");
+    assert.equal(declineAutomatically(db, CORP, p, "chat", "c-gone", { score: 0.6, reasons: ["no"] }), false);
+    assert.equal(getItem(db, CORP, p, "chat", "c-gone")?.source, "manual");
+    applyAutoDecision(db, CORP, p, "chat", "c-maybe", { state: "suggested", source: "rule", score: 0.6, reasons: ["r"] });
+    assert.equal(declineAutomatically(db, CORP, p, "chat", "c-maybe", { score: 0.6, reasons: ["the model: no"] }), true);
+    assert.deepEqual([getItem(db, CORP, p, "chat", "c-maybe")?.state, getItem(db, CORP, p, "chat", "c-maybe")?.source], ["removed", "model"]);
+    assert.equal(declineAutomatically(db, CORP, p, "chat", "c-new", { score: 0.5, reasons: ["the model: no"] }), true);
+    assert.equal(getItem(db, CORP, p, "chat", "c-new")?.state, "removed");
     // deleting the project removes its links only
     assert.equal(deleteProject(db, CORP, p, "u"), true);
     assert.deepEqual(projectsOfItem(db, CORP, "file", "f1"), []);
@@ -267,7 +282,9 @@ test("the Brain finds what the rules cannot; the model confirms or vetoes a bord
     assert.equal(resume?.state, "in");
     assert.equal(resume?.source, "model");
     assert.match(resume?.reasons[0] ?? "", /the model: a candidate's résumé/);
-    assert.equal(getItem(db, CORP, p, "email_thread", "t-lunch"), null, "the model said no: not even suggested");
+    const lunch = getItem(db, CORP, p, "email_thread", "t-lunch");
+    assert.deepEqual([lunch?.state, lunch?.source], ["removed", "model"], "the model said no: not even suggested, and not asked again");
+    assert.ok(!listItems(db, CORP, p).some((i) => i.item_id === "t-lunch"), "neither in the project nor among its suggestions");
     assert.deepEqual(asked.sort(), ["file_resume", "t-lunch"]);
     // the Brain away: the run still completes on the rules
     const down: BrainPort = {
@@ -320,4 +337,179 @@ test("a mailing is not filed or suggested on words alone; a generic word counts 
     const q = createProject(db, CORP, { name: "Deals", people: ["deals@shop.com"] }, "u").project_id;
     await discoverProject(db, CORP, q, {});
     assert.equal(getItem(db, CORP, q, "email_thread", "t-promo")?.state, "in");
+});
+
+/* ── 2026-11-26: a project chat answered "no company rejected you" — four had ─────────────────────────────────── */
+
+function insertThread(db: Database.Database, id: string, subject: string, from: string, to: string[], body: string, minsAgo: number, labels: string[] = []): void {
+    db.prepare(
+        `INSERT INTO inbox_threads (tenant_id, product, thread_id, subject, snippet, participants, labels, last_message_at, message_count) VALUES (?,?,?,?,?,?,?,?,1)`,
+    ).run("tenant-a", "corporate", id, subject, body.slice(0, 80), JSON.stringify([from, ...to]), JSON.stringify(labels), iso(minsAgo));
+    db.prepare(
+        `INSERT INTO inbox_messages (tenant_id, product, message_id, thread_id, from_addr, to_addrs, sent_at, body_text) VALUES (?,?,?,?,?,?,?,?)`,
+    ).run("tenant-a", "corporate", `m-${id}`, id, from, JSON.stringify(to), iso(minsAgo), body);
+}
+
+test("a company's answer from another address, in a thread of its own, is the project's: the user wrote to that organisation", async () => {
+    const db = freshDb();
+    seed(db);
+    // The application, in the project; the answer from a colleague at another of the company's domains, no project word.
+    insertThread(db, "t-apply", "Application — Orion intern", `Me <${ME}>`, ["hiring@lyzr.ai"], "I would like to apply.", 300);
+    insertThread(db, "t-answer", "Update on your application", "Janani <janani@lyzr.com>", [ME], "We cannot take it forward.", 20);
+    insertThread(db, "t-noreply", "Your receipt", "no-reply@lyzr.com", [ME], "Thanks for your payment.", 19);
+    insertThread(db, "t-gmail", "Hello", "someone@gmail.com", [ME], "Hi there.", 18);
+    insertThread(db, "t-gmail-sent", "Re: Orion intern", `Me <${ME}>`, ["friend@gmail.com"], "Sent it.", 290);
+    // a mail the user received in the project, copied to a vendor: the user never wrote to the vendor
+    insertThread(db, "t-inbound", "Orion plan", "boss@acme.com", [ME, "vendor@vendorco.com"], "See attached.", 280);
+    insertThread(db, "t-vendor", "Our new catalogue", "sales@vendorco.com", [ME], "Have a look.", 17);
+    const p = createProject(db, CORP, { name: "Orion", keywords: ["Orion"] }, "u").project_id;
+    addItemManually(db, CORP, p, "email_thread", "t-apply", "u");
+    addItemManually(db, CORP, p, "email_thread", "t-gmail-sent", "u");
+    addItemManually(db, CORP, p, "email_thread", "t-inbound", "u");
+    await sweepNamespace(db, CORP, {}, NOW);
+    const answer = getItem(db, CORP, p, "email_thread", "t-answer");
+    assert.equal(answer?.state, "suggested");
+    assert.equal(answer?.score, 0.6);
+    assert.deepEqual(answer?.reasons, ["from lyzr.com: you wrote to hiring@lyzr.ai in this project"]);
+    assert.equal(getItem(db, CORP, p, "email_thread", "t-noreply"), null, "a no-reply sender is no evidence");
+    assert.equal(getItem(db, CORP, p, "email_thread", "t-gmail"), null, "a shared mail service is not an organisation");
+    assert.equal(getItem(db, CORP, p, "email_thread", "t-vendor"), null, "only organisations the user wrote to count");
+});
+
+test("the organisation is not counted twice: a person already known to the project is evidence once", () => {
+    const own = new Set([ME]);
+    const profile = buildProfile({ name: "Z", keywords: [], people: [] }, [], own, ["hiring@lyzr.ai"]);
+    profile.memberPeople.set("janani@lyzr.com", 3);
+    const item = { kind: "email_thread" as const, id: "x", title: "Update", at: iso(1), people: ["janani@lyzr.com", ME], text: "", parent: null, brainDocIds: [], detail: {}, bulk: false, mine: false };
+    const ctx = { ownAddresses: own, sharedIn: new Map<string, string[]>() };
+    assert.deepEqual([matchItem(profile, item, ctx).score, matchItem(profile, item, ctx).reasons], [0.5, ["janani@lyzr.com is in 3 items of this project"]]);
+    profile.memberPeople.clear();
+    assert.deepEqual(matchItem(profile, item, ctx).reasons, ["from lyzr.com: you wrote to hiring@lyzr.ai in this project"]);
+});
+
+test("every address in a header is read, whatever characters come before its @", () => {
+    // 2026-11-26: a job board's sender `careersY2xtaWNyb21lZC5jb20=@naukri.com` was not read, and its thread had no sender.
+    assert.deepEqual(addressesIn("CL Micromed <careersY2xtaWNyb21lZC5jb20=@naukri.com>"), ["careersy2xtawnyb21lzc5jb20=@naukri.com"]);
+    assert.deepEqual(addressesIn('["A <a.b+tag@x.com>", "o\'brien@y.org"]', "SRS0=ab=CD=x.com=u@relay.net"), [
+        "a.b+tag@x.com",
+        "o'brien@y.org",
+        "srs0=ab=cd=x.com=u@relay.net",
+    ]);
+    assert.deepEqual(addressesIn("Undisclosed recipients:;"), []);
+});
+
+test("an organisation is a domain's own name: subdomains, the suffix and country second levels set aside", () => {
+    assert.equal(orgOf("hiring@lyzr.ai"), "lyzr");
+    assert.equal(orgOf("Janani@Careers.LYZR.com"), "lyzr");
+    assert.equal(orgOf("team@yudi.co.in"), "yudi");
+    assert.equal(orgOf("placement@manit.ac.in"), "manit");
+    assert.equal(orgOf("x@shop.com.au"), "shop");
+    assert.equal(orgOf("x@gmail.com"), null);
+    assert.equal(orgOf("x@outlook.co.jp"), null);
+    assert.equal(orgOf("x@ab.io"), null, "too short to mean anything");
+    assert.equal(orgOf("not an address"), null);
+});
+
+test("suggestions the model was never asked about are asked about, newest first, a run's budget at a time", async () => {
+    // Live 2026-11-26: Find everything asked about 12 items and left 301 more as suggestions for good, among them the
+    // user's own applications, invisible to the project page's chat, which reads only what is in the project.
+    const db = freshDb();
+    const p = createProject(db, CORP, { name: "Hiring", keywords: [] }, "u").project_id;
+    for (let i = 0; i < 14; i++) {
+        insertThread(db, `t-w${i}`, `Application ${i}`, `Me <${ME}>`, [`hr@company${i}.com`], "Hello.", 100 + i);
+        applyAutoDecision(db, CORP, p, "email_thread", `t-w${i}`, { state: "suggested", source: "rule", score: 0.6, reasons: ["mentions it in the text"] });
+    }
+    insertThread(db, "t-promo", "Hiring deals", "deals@shop.com", [ME], "Sale.", 5, ["CATEGORY_PROMOTIONS"]);
+    applyAutoDecision(db, CORP, p, "email_thread", "t-promo", { state: "suggested", source: "rule", score: 0.6, reasons: ["r"] });
+    insertThread(db, "t-strong", "Hiring plan", "boss@acme.com", [ME], "Plan.", 6);
+    applyAutoDecision(db, CORP, p, "email_thread", "t-strong", { state: "suggested", source: "rule", score: 0.79, reasons: ["r"] });
+    const asked: string[] = [];
+    const model: ModelPort = {
+        async belongs(_p, item) {
+            asked.push(item.id);
+            return item.id === "t-w1" ? { belongs: false, why: "a personal note" } : { belongs: true, why: "an application" };
+        },
+    };
+    await sweepNamespace(db, CORP, { model }, NOW);
+    assert.deepEqual(asked, Array.from({ length: 12 }, (_, i) => `t-w${i}`), "12 a run, the newest first; not a mailing, not a strong suggestion");
+    const w0 = getItem(db, CORP, p, "email_thread", "t-w0");
+    assert.deepEqual([w0?.state, w0?.source, w0?.reasons[0]], ["in", "model", "the model: an application"]);
+    const w1 = getItem(db, CORP, p, "email_thread", "t-w1");
+    assert.deepEqual([w1?.state, w1?.source, w1?.reasons[0]], ["removed", "model", "the model: a personal note"]);
+    assert.equal(getItem(db, CORP, p, "email_thread", "t-promo")?.state, "suggested");
+    assert.equal(getItem(db, CORP, p, "email_thread", "t-strong")?.state, "suggested", "a strong suggestion is the person's to decide");
+    await sweepNamespace(db, CORP, { model }, NOW + 180_000);
+    assert.deepEqual(asked.slice(12), ["t-w12", "t-w13"], "the next run asks about the rest, and nothing twice");
+    await sweepNamespace(db, CORP, { model }, NOW + 360_000);
+    assert.equal(asked.length, 14);
+    assert.equal(listItems(db, CORP, p, ["in"]).length, 13);
+});
+
+test("with the model away, a suggestion waits for the next run; with auto-sort off a yes only marks it asked", async () => {
+    const db = freshDb();
+    const p = createProject(db, CORP, { name: "Hiring", keywords: [] }, "u").project_id;
+    insertThread(db, "t-a", "Application", `Me <${ME}>`, ["hr@acme.com"], "Hello.", 100);
+    applyAutoDecision(db, CORP, p, "email_thread", "t-a", { state: "suggested", source: "rule", score: 0.6, reasons: ["r"] });
+    insertThread(db, "t-b", "Application", `Me <${ME}>`, ["hr@other.com"], "Hello.", 110);
+    applyAutoDecision(db, CORP, p, "email_thread", "t-b", { state: "suggested", source: "rule", score: 0.6, reasons: ["r"] });
+    let up = false;
+    let calls = 0;
+    const model: ModelPort = {
+        belongs: async () => {
+            calls += 1;
+            return up ? { belongs: true, why: "" } : null;
+        },
+    };
+    await sweepNamespace(db, CORP, { model }, NOW);
+    const waiting = getItem(db, CORP, p, "email_thread", "t-a");
+    assert.deepEqual([waiting?.state, waiting?.source], ["suggested", "rule"]);
+    assert.equal(calls, 1, "the model away: the run stops asking (each call can wait 30 s)");
+    up = true;
+    await sweepNamespace(db, CORP, { model }, NOW + 180_000);
+    assert.equal(getItem(db, CORP, p, "email_thread", "t-a")?.state, "in");
+
+    const q = createProject(db, CORP, { name: "Other", keywords: [], auto_sort: false }, "u").project_id;
+    applyAutoDecision(db, CORP, q, "email_thread", "t-a", { state: "suggested", source: "rule", score: 0.6, reasons: ["r"] });
+    let asks = 0;
+    const counting: ModelPort = {
+        belongs: async () => {
+            asks += 1;
+            return { belongs: true, why: "" };
+        },
+    };
+    await discoverProject(db, CORP, q, { model: counting });
+    const a = getItem(db, CORP, q, "email_thread", "t-a");
+    assert.deepEqual([a?.state, a?.source], ["suggested", "model"], "auto-sort off: still only a suggestion");
+    const before = asks;
+    await discoverProject(db, CORP, q, { model: counting });
+    assert.equal(asks, before, "asked once");
+});
+
+test("the model's no lasts: the next sweep, which runs on the rules alone, does not suggest the item again", async () => {
+    // Before 2026-11-26 a no left no row, and the next sweep's rules-only pass suggested the item three minutes later.
+    const db = freshDb();
+    seed(db);
+    const p = createProject(db, CORP, { name: "Orion", keywords: ["Orion"] }, "u").project_id;
+    const model: ModelPort = {
+        belongs: async (_p, item) => (item.id === "t-news" ? { belongs: false, why: "a newsletter" } : { belongs: true, why: "" }),
+    };
+    await sweepNamespace(db, CORP, { model }, NOW);
+    assert.equal(getItem(db, CORP, p, "email_thread", "t-news")?.state, "removed");
+    await sweepNamespace(db, CORP, {}, NOW + 180_000);
+    assert.equal(getItem(db, CORP, p, "email_thread", "t-news")?.state, "removed");
+    assert.ok(!listItems(db, CORP, p, ["suggested"]).some((i) => i.item_id === "t-news"));
+    // and a person can still add it
+    assert.equal(addItemManually(db, CORP, p, "email_thread", "t-news", "u").state, "in");
+});
+
+test("a thread's newest message is carried as text: who wrote it, and markup made readable", () => {
+    const db = freshDb();
+    insertThread(db, "t-html", "Update", "Team <careers@snapvibr.com>", [ME], "<!DOCTYPE html><html><body><p>The roles we had open are <b>filled</b>.</p></body></html>", 5);
+    insertThread(db, "t-plain", "Hello", "Ann <ann@acme.com>", [ME], "Plain words <not a tag>.", 6);
+    const items = new Map(readCatalog(db, CORP).map((c) => [c.id, c]));
+    const html = items.get("t-html")?.latest;
+    assert.equal(html?.from, "careers@snapvibr.com");
+    assert.match(html?.text ?? "", /The roles we had open are filled\./);
+    assert.ok(!/<p>|DOCTYPE/.test(html?.text ?? ""), "no markup");
+    assert.equal(items.get("t-plain")?.latest?.text, "Plain words <not a tag>.", "plain text is left as written");
 });
