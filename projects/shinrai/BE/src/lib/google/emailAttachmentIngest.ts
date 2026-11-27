@@ -93,14 +93,20 @@ const GENERIC_IMAGE_NAME = /^(image|img|photo|picture|pic)\d*\.(png|jpe?g|gif|we
 /** Below this a decoratively named image is decoration; above it, a picture someone really sent. */
 const MAX_DECORATIVE_IMAGE_BYTES = 120 * 1024;
 
+/**
+ * A picture that is mail decoration, not something a person sent: an icon or tracking pixel, an Outlook signature picture,
+ * a small banner, logo or pasted placeholder. Shared with the Factory drawing intake (drawingEmailHook.ts).
+ */
+export function isMailDecoration(filename: string, mime: string, size: number): boolean {
+    if (!(mime.toLowerCase().startsWith("image/") || IMAGE_NAME.test(filename))) return false;
+    if (size < MIN_IMAGE_BYTES) return true;
+    if (OUTLOOK_SIGNATURE_NAME.test(filename) && size < MIN_SIGNATURE_IMAGE_BYTES) return true;
+    return (DECORATIVE_IMAGE_NAME.test(filename) || GENERIC_IMAGE_NAME.test(filename)) && size < MAX_DECORATIVE_IMAGE_BYTES;
+}
+
 export function worthIngesting(filename: string, mime: string, size: number): boolean {
     if (!filename.trim() || size < MIN_BYTES) return false;
-    if (mime.toLowerCase().startsWith("image/") || IMAGE_NAME.test(filename)) {
-        if (size < MIN_IMAGE_BYTES) return false;
-        if (OUTLOOK_SIGNATURE_NAME.test(filename) && size < MIN_SIGNATURE_IMAGE_BYTES) return false;
-        if ((DECORATIVE_IMAGE_NAME.test(filename) || GENERIC_IMAGE_NAME.test(filename)) && size < MAX_DECORATIVE_IMAGE_BYTES) return false;
-    }
-    return true;
+    return !isMailDecoration(filename, mime, size);
 }
 
 /**

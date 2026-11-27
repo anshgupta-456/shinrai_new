@@ -19,7 +19,7 @@ import * as gmail from "./gmail.ts";
 import * as gcal from "./calendar.ts";
 import { triageInboxOnce } from "./triage.ts";
 import { syncImapInboxOnce } from "../imap/imapClient.ts";
-import { mergeDrawingLabel, scanThreadForDrawings } from "../drawingEmailHook.ts";
+import { mergeDrawingLabel, recheckDrawingLabels, scanThreadForDrawings } from "../drawingEmailHook.ts";
 import { catchUpEmailBrainIndex, emailThreadDocumentId } from "./emailBrainIndex.ts";
 import { brainBaseUrl, deleteDocument, deleteDocumentConfirmed } from "../gbrainClient.ts";
 import { autoDraftReplies } from "./replyDraft.ts";
@@ -192,6 +192,15 @@ export async function catchUpBrain(tenantId: string, product: Product): Promise<
     void catchUpEmailBrainIndex(tenantId, product);
 }
 
+/** The Factory mailbox's own address ("" when it cannot be read): the drawing intake never counts the owner's own mail. */
+function factoryMailboxOwner(tenantId: string): string {
+    try {
+        return mailboxAddress(openMirrorStore(tenantId, "factory"));
+    } catch {
+        return "";
+    }
+}
+
 /** Persist a full Gmail thread (text + HTML bodies) into the ns store — only its inbox messages (inboxMessagesOf). */
 export function upsertThreadDetail(
     h: InboxWriteHandle,
@@ -210,7 +219,7 @@ export function upsertThreadDetail(
     if (h.listThreadMessagesLite(detail.thread_id).some((m) => !keep.has(m.message_id))) h.deleteInboxThread(detail.thread_id);
     const inbox = { ...detail, messages: msgs };
     const last = msgs.at(-1);
-    const drawingHint = ctx?.product === "factory" ? scanThreadForDrawings(inbox) : null;
+    const drawingHint = ctx?.product === "factory" ? scanThreadForDrawings(inbox, factoryMailboxOwner(ctx.tenantId)) : null;
     // The newest kept message's labels: the thread's newest message may be the spam one that was left out.
     const threadLabels = last?.label_ids ?? detail.label_ids;
     const labels =
@@ -757,6 +766,23 @@ export async function runMailboxTick(
     else if (tri) steps.log(`${label}: from the store${tri}`);
 }
 
+/**
+ * The Factory drawing labels written under an older rule are looked at again once per process, so a rule change reaches the
+ * threads already stored (drawingEmailHook.ts recheckDrawingLabels), whether or not the mailbox's Google login is current.
+ */
+const drawingLabelsRechecked = new Set<string>();
+function recheckDrawingLabelsOnce(tenantId: string, label: string): void {
+    if (drawingLabelsRechecked.has(tenantId)) return;
+    drawingLabelsRechecked.add(tenantId);
+    try {
+        const h = openMirrorStore(tenantId, "factory");
+        const dropped = recheckDrawingLabels(h, mailboxAddress(h));
+        if (dropped > 0) log(`${label}: ${dropped} thread(s) are no longer drawing candidates (drawing rule)`);
+    } catch (err) {
+        log(`${label}: drawing label recheck failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
+    }
+}
+
 const triageOn = () => process.env.SHINRAI_TRIAGE_ENABLED !== "0";
 
 /**
@@ -876,6 +902,7 @@ export function startSyncLoop(): void {
             const n = agentParallelism();
             await runBounded(listAllGoogleAccountNamespaces(), n, async (ns) => {
                 const label = `${ns.tenant_id}/${ns.product}`;
+                if (ns.product === "factory") recheckDrawingLabelsOnce(ns.tenant_id, label);
                 await guarded(`google:${label}`, () =>
                     runMailboxTick(label, gmailMailboxSteps(ns.tenant_id, ns.product, modelTurn), {
                         triage: triageOn(),
