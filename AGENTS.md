@@ -347,6 +347,41 @@
 > scan takes as 1 mm and the size-note re-read then defers to (the real jobs still ship 3.2 via the sheet note).
 > RULES: a check that counts what the IR says cannot see what the CAD script builds — measure the solid; read a sketch's
 > positions off its own ticks, not as shares of a drawing that is not to scale. (Committed as ab412170.)
+> MEASURED AFTER THE PUSH, the split ON (`FACTORY_STACKED_PARTS=1`, a throwaway copy of td-api, removed after): cuts
+> right again (① | ②, ③ | ④ | ⑤); ① and ③ as above; but ②'s stepped outline is `outline_rebuilt` (an ERROR: its
+> impossible R3 arc), ③ ships 1.0 mm (the `1t` misread above wins over the sheet's t3.2), ④ 12.9 × 12.9 t3.2 without
+> its centred M8 — 7 holes, verify 0.55, against the whole-page read's 9 holes, no errors, right gauges. The split STAYS
+> OFF; to turn it on: ②'s arc, the bare `1t`, ④'s `中心にM8タップ`.
+> **2026-11-27 (user: "Yes, fix them") — ③'s 1 mm AND ④'s M8 FIXED; ② LEFT HONESTLY FLAGGED; THE SPLIT-ON MEASUREMENT
+> WAS CUT SHORT BY ANOTHER USER OF THE BOX.** (1) `merge._beside_a_callout`: the last-resort stock-gauge scan no
+> longer takes a bare `Nt` that runs straight into a feature callout (`R5`, `p5`, `C5`, `M8`, `φ8`; not `x`, a size) —
+> ③'s `1t p5` was the leader arrow and `R5`. Census of every stored job text on both boxes: two readings change, both
+> wrong ones (this sheet 1 → none; an old KS-452 text 14 → none; the saddle's lone `3.2t` unchanged). With no gauge in
+> the text the size-note re-read answers (it read t3.2 for ③). (2) `plate_face.centre_thread_hole`, the plate reader's
+> LAST step and only if nothing placed a hole: ONE plate, ONE thread in the model's `thread_specs`, ONE ring drawn at
+> the centre of the plate's drawn outline (≤ 12 % of its short side off, drawn within 2× of the thread's size as a
+> share of the plate — a small ring at ①'s centre was 0.43 and is refused) → a hole at the exact centre, NOMINAL size
+> (the pipeline's convention), `ink_measured`, soft note `tapped_hole_at_centre_note` (EN/JA); switch
+> `FACTORY_CENTRE_THREAD_HOLE`. The outline is found with the cut-corner face finder at a lower floor (`min_share`
+> 0.5 %: ④'s square is 2 % of its full-width crop). LIVE pixels on the real crop: Ø8 at (6.45, 6.45); ① and ③ refused.
+> (3) ② is NOT fixed: its outline needs the two 3 mm flats the model does not read and a reader for 1.6 mm steps on a
+> sloping hand-drawn edge (~10 px); the face finder smooths them and the chains (`right: [1.6]`, a partial chain)
+> refuse its height. It stays `outline_rebuilt` (a review error), never a guessed shape. Tests: 3 + 8 new; 10/10
+> mutants red (one first had to be sharpened: "another body" was a second rect the rect count already refused).
+> Suites on .53: kernel 1838 + 74 repo-layout / 0, vision 1401 + 3 / 0. Sweep, split OFF (deployed): unchanged — 7 of
+> 8, hand sketch 9 holes no errors (the two fixes act only on crops). Sweep, split ON (throwaway `td-api-ab`): RK and
+> 7131 identical, then 7013 failed at 24 s and every later job got 503 — at 11:08:24 box time `td-api` and
+> `shinrai-vlm` were stopped by hand (docker events; another account had just logged in; the GPU then read 0 MiB).
+> Restarted on the user's yes (GPU idle; `docker start`, model loaded at 7.5 GB). A second split-on run lost its own
+> container mid-sweep (exit at 11:26:05, cause unread — my script removed it in the same second, with its log): the
+> A/B script now keeps the sweep's unbuffered output, the container's log and exit state, and copies the jobs with
+> `docker cp` (`scratchpad/ab_split_on.sh`, output in `~/temp_data/ab_out`). THE THIRD RUN, all eight drawings,
+> split ON vs OFF: RK, 7131, 7013, 1823, HT, saddle, KS-452 IDENTICAL (KS-452's unnumbered stacked page: "numbered
+> parts []", not split); the hand sketch reads FOUR parts instead of two — ① exact (7 corners, 3 × Ø8.2), ② 1.6 thick
+> and flagged `outline_rebuilt`, ③ exact and now t3.2 (the sheet note, no `1t`), ④ 12.9 × 12.9 t3.2 with Ø8 at its
+> centre — 8 holes against the whole page's 9, which counted ①'s two slots at guessed positions (the crop's answer
+> did not list them) and silently set ② and ④ aside (verify 0.55 against 1.0: the honest flag on ②, L-018).
+> `FACTORY_STACKED_PARTS` NOW DEFAULTS ON (`0` reads such a page whole). NOT COMMITTED.
 
 > 🟢 **2026-11-23 (night) PROJECTS: ONE FOLDER PER PROJECT ACROSS MAIL, FILES, MEETINGS AND CHATS — BUILT AND LIVE.**
 > Plan and measured results: `docs/PROJECTS-PLAN.md`. Corporate only (403 elsewhere). Own tables (`projects`,
