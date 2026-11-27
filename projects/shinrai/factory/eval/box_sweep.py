@@ -68,7 +68,8 @@ def _wait(job_id: str) -> dict:
         except Exception:  # noqa: BLE001 -- retried until the job's own deadline
             time.sleep(8)
             continue
-        if job.get("status") not in ("extracting", "pending"):
+        # until the job has finished building its solid too, or whether it built one cannot be asked
+        if job.get("status") not in ("pending", "extracting", "emitting", "rendering"):
             return job
         time.sleep(8)
     raise TimeoutError(job_id)
@@ -121,7 +122,7 @@ def _facts(job: dict) -> dict:
     return {"plates": plates, "holes": len(holes) + len(slots) + len(side_holes), "errors": issues,
             "status": job.get("status"), "formed": formed, "sections": sections,
             "side_cuts": len(ir.get("side_cuts") or []), "score": (job.get("verify_report") or {}).get("score"),
-            "job_id": job.get("id")}
+            "job_id": job.get("id"), "step": bool(job.get("step_available"))}
 
 
 def _compare(want: dict, got: dict) -> list[str]:
@@ -136,6 +137,11 @@ def _compare(want: dict, got: dict) -> list[str]:
             bad.append(f"error {code} must not appear")
     if got["status"] == "failed":
         bad.append("job failed")
+    # EVERY DRAWING GETS A SOLID (always emit, defects flagged). MEASURED 2026-11-27: with the numbered parts read apart,
+    # the hand sketch stopped at `needs_clarify` with no STEP -- and this sweep, which read only the IR, printed its four
+    # right parts and no error.
+    if not got.get("step"):
+        bad.append(f"no solid built (status {got['status']})")
     return bad
 
 
@@ -166,7 +172,8 @@ def main(argv: list[str]) -> int:
                                     ensure_ascii=False) + "\n")
         wrong += bool(bad) and not gap
         print(f"{('GAP ' if gap else 'FAIL') if bad else 'ok  '}  {entry['name']} ({time.time() - t0:.0f}s) plates={got['plates']} "
-              f"holes={got['holes']} errors={got['errors']} formed={got['formed']}")
+              f"holes={got['holes']} errors={got['errors']} formed={got['formed']} "
+              f"step={'yes' if got['step'] else 'NO'} ({got['status']})")
         for line in bad:
             print(f"        - {line}")
     return wrong

@@ -41,11 +41,15 @@ import os
 from pathlib import Path
 from typing import Any
 
-from ir_self_consistency import undeclared_reference_ids
+from ir_self_consistency import SIZE_ATTRS, undeclared_reference_ids
 
 #: Asked for flat numbers, not a nested `center: [x, y]`. Same reasoning as the rest of
 #: the question: the fewer shapes a strict schema has to police, the fewer answers get
 #: rejected for their brackets rather than their content.
+#:
+#: `count` is the number PRINTED in the id's callout (`4-5φ` -> 4). MEASURED 2026-11-27 on 013-260303-4586-HT (.206):
+#: one id, `h3`, stood for the four Ø5 holes, and a question that could bring back one centre per id could never
+#: bring back the group. A group is taken only when the entries given for it number exactly what is printed.
 _SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -57,12 +61,13 @@ _SCHEMA = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["id", "center_x", "center_y", "diameter"],
+                "required": ["id", "center_x", "center_y", "diameter", "count"],
                 "properties": {
                     "id": {"type": "string"},
                     "center_x": {"type": "number"},
                     "center_y": {"type": "number"},
                     "diameter": {"type": "number"},
+                    "count": {"type": "integer"},
                 },
             },
         },
@@ -135,7 +140,7 @@ def stated_diameter(doc: dict[str, Any], fid: str) -> float | None:
         target = str(dim.get("target") or "").strip()
         if target.split(".", 1)[0].strip() != fid:
             continue
-        kind = str(dim.get("type") or "").lower()
+        kind = _size_kind(dim)
         try:
             value = float(dim.get("value"))
         except (TypeError, ValueError):
@@ -149,6 +154,21 @@ def stated_diameter(doc: dict[str, Any], fid: str) -> float | None:
     return best
 
 
+def _size_kind(dim: dict[str, Any]) -> str | None:
+    """`diameter` / `radius` when this dimension sizes a bore -- by its type, or by the attribute it names.
+
+    MEASURED 2026-11-27 on 013-260303-4586-HT (.206): `{"type": "diameter", "target": "h1.diameter"}`. A size is a
+    size however it is written: `h7.radius` typed `linear` is still half a bore.
+    """
+    kind = str(dim.get("type") or "").lower()
+    if kind in ("diameter", "radius"):
+        return kind
+    attr = str(dim.get("target") or "").strip().partition(".")[2].strip().lower()
+    if attr in SIZE_ATTRS:
+        return "radius" if attr in ("radius", "r") else "diameter"
+    return None
+
+
 def _described_as_a_shape(doc: dict[str, Any], fid: str) -> bool:
     """Whether every dimension naming this id describes EXTENTS rather than a bore.
 
@@ -157,6 +177,10 @@ def _described_as_a_shape(doc: dict[str, Any], fid: str) -> bool:
     turned it into a round Ø12 hole. A `.w`/`.h` pair is a rectangle's extents; nothing
     about it says circle. An id described only that way is a shape the reader named, not
     a bore it measured, and it must not be offered to a question about holes.
+
+    A SIZE is not an extent. MEASURED 2026-11-27 on 013-260303-4586-HT (.206): `h1.diameter = 25.4` and
+    `h3.diameter = 5` are attributes too, and counting them as a shape's kept the bore and the `4-5φ` group out of
+    the question -- the part shipped three Ø5 stand-ins on a midline.
     """
     attrs, bare = 0, 0
     for dim in doc.get("dimensions") or []:
@@ -165,6 +189,8 @@ def _described_as_a_shape(doc: dict[str, Any], fid: str) -> bool:
         target = str(dim.get("target") or "").strip()
         if target.split(".", 1)[0].strip() != fid:
             continue
+        if _size_kind(dim):
+            return False
         if "." in target:
             attrs += 1
         else:
@@ -200,6 +226,11 @@ def build_prompt(doc: dict[str, Any], ids: list[str]) -> str:
         + extent +
         "For EACH id above, give center_x and center_y in millimetres from that origin, "
         "and the diameter in millimetres.\n\n"
+        # MEASURED 2026-11-27 on HT's crop (.206), twice each: asked to "set count to the number printed", the
+        # model listed the four Ø5 entries and wrote count 1 on each; worded as below it wrote 4 on all four.
+        "count is how many holes that id's callout prints: 4-5φ (or 4-Ø5) prints 4, a plain 25.4φ prints 1. "
+        "Write that same count on every entry of the id. When count is more than 1, give one entry for EACH "
+        "of those holes, all with that same id.\n\n"
         "Read the positions off the drawing. If a feature is not visible on this page, "
         "LEAVE IT OUT -- an omitted feature is corrected later, an invented position is "
         "cut into metal. Do not add ids that are not listed above."
@@ -216,12 +247,25 @@ def accept(
     wanted = set(ids)
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for item in answer.get("features") or []:
+    items = answer.get("features") or []
+    if not isinstance(items, list):
+        return []
+    groups = _groups(doc, wanted, items, size)
+    # An id any entry calls a group is a group: if its entries did not add up, none of it is taken.
+    claimed = {str(i.get("id") or "").strip() for i in items if isinstance(i, dict) and _count(i) > 1}
+    for item in items:
         if not isinstance(item, dict):
             continue
         fid = str(item.get("id") or "").strip()
         if fid not in wanted or fid in seen:
             continue                      # never introduces an id, never duplicates one
+        if fid in groups:
+            seen.add(fid)
+            out.extend(groups[fid])
+            continue
+        if fid in claimed:
+            seen.add(fid)
+            continue
         try:
             cx = float(item["center_x"])
             cy = float(item["center_y"])
@@ -255,6 +299,55 @@ def accept(
             "kind": "hole", "id": fid, "center": [cx, cy], "diameter": dia,
             "source": "vlm", "status": "proposed",
         })
+    return out
+
+
+def _count(item: dict[str, Any]) -> int:
+    try:
+        return max(1, int(item.get("count") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _groups(
+    doc: dict[str, Any], wanted: set[str], items: list[Any], size: tuple[float, float] | None
+) -> dict[str, list[dict[str, Any]]]:
+    """Ids the answer gave as a printed group, each as its holes -- all of a group or none of it.
+
+    THE PRINTED COUNT IS THE GUARD (the rule `perimeter_holes` follows): a group is taken only when every entry for
+    the id states the same count, there are exactly that many, each is inside the part, no two are closer than one
+    diameter, and the first pass sized the id. The holes are named `<id>_1` .. `<id>_n`, the convention
+    `names_a_group` reads (`h3.diameter` then names the group, not a missing hole); a name already taken refuses it.
+    """
+    by_id: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        if isinstance(item, dict) and str(item.get("id") or "").strip() in wanted:
+            by_id.setdefault(str(item.get("id")).strip(), []).append(item)
+    declared = {str(x.get("id")) for key in ("entities", "features") for x in doc.get(key) or []
+                if isinstance(x, dict)}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for fid, entries in by_id.items():
+        counts = {_count(e) for e in entries}
+        if len(counts) != 1 or (n := counts.pop()) < 2 or len(entries) != n or size is None:
+            continue
+        dia = stated_diameter(doc, fid)
+        width, height = size
+        if not dia or dia >= min(width, height):
+            continue
+        try:
+            centres = [(float(e["center_x"]), float(e["center_y"])) for e in entries]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(0.0 < x < width and 0.0 < y < height for x, y in centres):
+            continue
+        if any(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 < dia
+               for i, a in enumerate(centres) for b in centres[i + 1:]):
+            continue
+        names = [f"{fid}_{k}" for k in range(1, n + 1)]
+        if declared & set(names):
+            continue
+        out[fid] = [{"kind": "hole", "id": name, "center": [x, y], "diameter": dia, "source": "vlm",
+                     "status": "proposed"} for name, (x, y) in zip(names, centres)]
     return out
 
 

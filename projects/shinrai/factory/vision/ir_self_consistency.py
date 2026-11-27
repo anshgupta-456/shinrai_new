@@ -172,6 +172,99 @@ def rebind_attribute_targets(doc: dict[str, Any]) -> tuple[dict[str, Any], list[
     return doc, rewrites
 
 
+_CENTRE_ATTRS = {"x": ("center.x", "centre.x", "cx", "x"), "y": ("center.y", "centre.y", "cy", "y")}
+#: Attributes that name a hole's SIZE, however the dimension is typed.
+SIZE_ATTRS = frozenset({"diameter", "dia", "d", "radius", "r"})
+#: Attributes of a rectangle that are its geometry: a parked number must not take one of these names.
+_RECT_OWN = frozenset({"w", "h", "t", "width", "height", "thickness", "x", "y", "cx", "cy", "corner", "center",
+                       "r", "radius"})
+
+
+def _sized_ids(doc: dict[str, Any]) -> set[str]:
+    """Ids the answer gave a size: a diameter/radius dimension, a size attribute, or a declared size."""
+    out: set[str] = set()
+    for dim in doc.get("dimensions") or []:
+        if not isinstance(dim, dict):
+            continue
+        target = str(dim.get("target") or "").strip()
+        root, _, attr = target.partition(".")
+        if str(dim.get("type") or "").lower() in ("diameter", "radius") or attr.strip().lower() in SIZE_ATTRS:
+            out.add(root.strip())
+    for f in doc.get("features") or []:
+        if isinstance(f, dict) and (f.get("diameter") or f.get("radius")):
+            out.add(str(f.get("id") or ""))
+    out.discard("")
+    return out
+
+
+def park_shared_centres(doc: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """One centre given to two holes is where neither is: park it on the plate as the spacing it is.
+
+    MEASURED 2026-11-27 on 013-260303-4586-HT (the .206 box): `90 -> h1.center.x`, `56 -> h1.center.y` and the same
+    `90 -> h2.center.x`, `56 -> h2.center.y`, with `h2` sized nowhere. Two holes cannot share a centre; the drawing
+    prints 90 and 56 as the spacing of its `4-5φ` group. On the .53 box the same model had written them on
+    `plate.d1` / `plate.d2`, where `reconcile_grid_pitches` reads a parked spacing -- so this writes them there too:
+    once, on the one rectangle, the other copies parked as `*_superseded` (they name nothing).
+
+    Only when: exactly one rectangle; the pair is given whole (one x and one y) to two or more ids; and at least one of
+    those ids has no size anywhere in the answer -- two SIZED ids at one centre are a stepped bore, which is real.
+    Never places anything; a pair that fits none of this is left as the model wrote it.
+    """
+    if not isinstance(doc, dict) or not doc.get("dimensions"):
+        return doc, []
+    rects = _rect_ids(doc)
+    if len(rects) != 1:
+        return doc, []
+    plate = rects[0]
+    sized = _sized_ids(doc)
+    entities = {str(e.get("id")) for e in doc.get("entities") or [] if isinstance(e, dict)}
+    coords: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for dim in doc.get("dimensions") or []:
+        if not isinstance(dim, dict) or str(dim.get("type") or "linear").lower() != "linear":
+            continue
+        target = str(dim.get("target") or "").strip()
+        root, _, attr = target.partition(".")
+        root, attr = root.strip(), attr.strip().lower()
+        if not root or root in entities or "," in target:
+            continue
+        for axis, names in _CENTRE_ATTRS.items():
+            if attr in names:
+                coords.setdefault(root, {"x": [], "y": []})[axis].append(dim)
+    pairs: dict[tuple[float, float], list[str]] = {}
+    for root, axes in coords.items():
+        if len(axes["x"]) != 1 or len(axes["y"]) != 1:
+            continue
+        try:
+            key = (round(float(axes["x"][0]["value"]), 1), round(float(axes["y"][0]["value"]), 1))
+        except (TypeError, ValueError):
+            continue
+        pairs.setdefault(key, []).append(root)
+    shared = [(key, roots) for key, roots in pairs.items() if len(roots) >= 2 and any(r not in sized for r in roots)]
+    if len(shared) != 1:
+        return doc, []                       # none, or several spacings and no way to tell them apart
+    (vx, vy), roots = shared[0]
+    out = dict(doc)
+    out["dimensions"] = [dict(d) if isinstance(d, dict) else d for d in doc["dimensions"]]
+    by_id = {id(d): i for i, d in enumerate(doc["dimensions"])}
+    taken = {str(d.get("id") or "") for d in out["dimensions"] if isinstance(d, dict)}
+    for k, root in enumerate(roots):
+        for axis in ("x", "y"):
+            new = out["dimensions"][by_id[id(coords[root][axis][0])]]
+            if k == 0:
+                name = str(new.get("id") or "")
+                if not name or name.lower() in _RECT_OWN:
+                    name = "spacing_" + axis
+                new["target"] = f"{plate}.{name}"
+            else:
+                new["target"] = ""
+                sid = f"{new.get('id') or 'dim'}_superseded"
+                while sid in taken:
+                    sid += "_"
+                new["id"] = sid
+                taken.add(sid)
+    return out, [f"{vx:g}, {vy:g} given as the centre of {', '.join(roots)} -> {plate} spacings"]
+
+
 def repair_self_consistency(doc: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Rename what can only mean one thing; report the rest. Never place anything.
 
@@ -181,9 +274,12 @@ def repair_self_consistency(doc: dict[str, Any]) -> tuple[dict[str, Any], dict[s
     """
     if not isinstance(doc, dict):
         return doc, {}
+    doc, parked = park_shared_centres(doc)
     doc, rewrites = rebind_attribute_targets(doc)
     remaining = undeclared_reference_ids(doc)
     notes: dict[str, Any] = {}
+    if parked:
+        notes["centre_pair_read_as_spacing"] = parked
     if rewrites:
         notes["rebound_targets"] = rewrites
     if remaining:

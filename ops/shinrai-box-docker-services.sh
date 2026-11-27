@@ -19,7 +19,10 @@
 #   ... --status       # health only, change nothing
 #   ... --rebuild      # rebuild the OCR/ingest images from the working tree, then start
 # Needs on the box: ~/temp_data/models/qwen35-9b/{Qwen3.5-9B-Q4_K_M.gguf,mmproj-F16.gguf} and the llama.cpp
-# source in ~/temp_data/llama.cpp (copied from the other box, same commit; see AGENTS.md 2026-11-26).
+# source in ~/temp_data/llama.cpp (copied from the other box, same commit; see AGENTS.md 2026-11-26) WITH its web UI
+# in tools/ui/dist -- copied from the other box's build/tools/ui/dist. MEASURED 2026-11-27 rebuilding .53 from fresh
+# source: llama.cpp then fetches the UI from Hugging Face, cannot tell its own version inside the build container
+# (no git build number), takes the "latest" UI, and the build fails on that UI's asset list.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,6 +57,7 @@ fi
 echo "== the vision model's server (llama.cpp, built in the CUDA 12.2 image when missing)"
 "${SSH[@]}" 'set -e; TD=$HOME/temp_data
   if [ ! -x $TD/llama.cpp/build/bin/llama-server ]; then
+    [ -f $TD/llama.cpp/tools/ui/dist/index.html ] || { echo "no web UI in llama.cpp/tools/ui/dist (see the header)" >&2; exit 1; }
     docker rm -f shinrai-llama-build >/dev/null 2>&1 || true
     docker run --rm --name shinrai-llama-build -v $TD/llama.cpp:/src -w /src nvidia/cuda:12.2.2-devel-ubuntu22.04 bash -c "
       set -e; apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cmake build-essential >/dev/null
@@ -70,7 +74,10 @@ echo "== the vision model's server (llama.cpp, built in the CUDA 12.2 image when
     -v $TD/models/qwen35-9b:/models:ro -v $TD/llama.cpp/build/bin:/llama:ro nvidia/cuda:12.2.2-devel-ubuntu22.04 \
     /llama/llama-server -m /models/Qwen3.5-9B-Q4_K_M.gguf --mmproj /models/mmproj-F16.gguf --alias qwen35-9b-vision \
       --chat-template-kwargs "{\"enable_thinking\":false}" -ngl 999 -fa on -c 32768 -np 1 --jinja \
-      --reasoning-format deepseek --reasoning-budget 0 -t 6 --host 172.17.0.1 --port 8009 >/dev/null'
+      --reasoning-format deepseek --reasoning-budget 0 -t 6 --host 172.17.0.1 --port 8009 >/dev/null' \
+  || { echo "the vision model's server did not build or start (llama.cpp/build.log on the box; a failed BUILD leaves" \
+            "the server already running untouched)" >&2
+       exit 1; }
 
 echo "== the OCR (replicas + balancer) and the ingest sidecar"
 REPLICAS="${SHINRAI_OCR_REPLICAS:-3}"

@@ -508,11 +508,19 @@ def _decisions_the_reader_made(ir: dict[str, Any], meta: dict[str, Any]) -> list
         from_sheet = chained.get("diameter_from") == "sheet"
         cut = _int(chained.get("cut_corner_plates")) or (1 if chained.get("outline") == "polygon" else 0)
         unplaced = _int(chained.get("unplaced"))
+        square = _int(chained.get("rounded_corners_square"))
+        n_slots = _int(chained.get("slots"))
+        size = chained.get("slot_size") if isinstance(chained.get("slot_size"), list) else None
+        slot_txt = f" {float(size[0]):g} × {float(size[1]):g}" if size and len(size) == 2 else ""
         out.append(_note(
             "plate_from_chains_note",
             f"{len(sizes)} plate(s) were sized from the dimension chains printed around them ({size_txt} mm)."
             + (f" {cut} of them has a cut corner or a notch: its outline's corners were placed on the ticks of "
                "those chains." if cut else "")
+            + (f" {square} rounded corner(s) drawn on that outline are built square: confirm the radius."
+               if square else "")
+            + (f" {n_slots} slot(s){slot_txt} were placed where the chain printed along them puts their ends; they "
+               "are cut with round ends — confirm the end shape." if n_slots else "")
             + (f" {n_holes} hole(s) were counted from the drawing's own pixels and placed where those chains put "
                f"them, {dia_txt}" + (" (the size the sheet states once for its parts)" if from_sheet else "")
                + "." if n_holes else "")
@@ -522,6 +530,11 @@ def _decisions_the_reader_made(ir: dict[str, Any], meta: dict[str, Any]) -> list
             + (", the hole positions and the hole size" if n_holes else "") + " before quoting.",
             f"板 {len(sizes)} 枚の寸法は、周囲に記載された寸法チェーンから求めました（{size_txt} mm）。"
             + (f"そのうち {cut} 枚は角の切り欠き・面取りがあり、輪郭の角をチェーンの目盛り位置に配置しました。" if cut else "")
+            + (f"その輪郭に描かれた R 付きの角 {square} か所は角のまま作成しています。R をご確認ください。"
+               if square else "")
+            + (f"長穴・切抜 {n_slots} か所{slot_txt.strip() and '（' + slot_txt.strip() + '）'}は、沿って記載された"
+               "寸法チェーンが示す端の位置に配置しました。端は丸形で作成しています。端の形状をご確認ください。"
+               if n_slots else "")
             + (f"穴 {n_holes} 個は図面の画素から数え、そのチェーンが示す位置に配置しました（{dia_txt}"
                + ("、図面に一度だけ記載された穴径" if from_sheet else "") + "）。" if n_holes else "")
             + (f"他に穴 {unplaced} 個が指示されていますが、寸法で位置が示されていないためモデル化していません。"

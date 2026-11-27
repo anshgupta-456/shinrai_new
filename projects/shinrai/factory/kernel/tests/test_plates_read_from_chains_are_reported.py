@@ -72,3 +72,30 @@ def test_a_cut_corner_plate_says_so_and_names_what_it_left_out() -> None:
 def test_the_join_carries_every_size_and_what_was_left_out() -> None:
     rec = combine_page_irs([(1, _plate(110, 110, C)), (1, _plate(308, 308, B))])["metadata"]["plate_from_chains"]
     assert rec["diameters"] == [4.2, 7.9, 13.0] and rec["cut_corner_plates"] == 1 and rec["unplaced"] == 2
+
+
+#: normaldrawing_2 ② (2026-11-27): a stepped triangle read on the second look; the model drew its two R3 as arcs.
+D = {"from": [90.0, 90.0], "to": [90.0, 91.6], "outline": "polygon", "corners": 13, "holes": 0,
+     "rounded_corners_square": 2}
+
+
+def test_rounded_corners_built_square_are_said_and_carried() -> None:
+    note = _note(_plate(90, 91.6, D))
+    assert note is not None and "2 rounded corner(s)" in note["message_en"] and "R をご確認" in note["message_ja"]
+    rec = combine_page_irs([(1, _plate(90, 91.6, D)), (1, _plate(110, 110, C))])["metadata"]["plate_from_chains"]
+    assert rec["rounded_corners_square"] == 2 and rec["cut_corner_plates"] == 2
+    assert "rounded corner" not in _note(_plate(110, 110, C))["message_en"]
+
+
+#: normaldrawing_2 ① (2026-11-27): its two diagonal cut-outs placed by the chain printed along them.
+E = {"from": [110.0, 121.0], "to": [110.0, 110.0], "outline": "polygon", "corners": 7, "holes": 3,
+     "diameters": [8.2], "diameter": 8.2, "diameter_from": "plate", "slots": 2, "slot_size": [1.6, 20.0]}
+
+
+def test_slots_placed_by_their_chain_are_said_and_carried() -> None:
+    note = _note(_plate(110, 110, E))
+    assert note is not None and "2 slot(s) 1.6 × 20" in note["message_en"] and "round ends" in note["message_en"]
+    assert "長穴・切抜 2 か所（1.6 × 20）" in note["message_ja"]
+    rec = combine_page_irs([(1, _plate(110, 110, E)), (1, _plate(90, 91.6, D))])["metadata"]["plate_from_chains"]
+    assert rec["slots"] == 2 and rec["slot_size"] == [1.6, 20.0]
+    assert "slot" not in _note(_plate(110, 110, C))["message_en"]

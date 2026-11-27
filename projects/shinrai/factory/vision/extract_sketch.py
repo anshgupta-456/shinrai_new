@@ -577,9 +577,29 @@ def _attach_named_holes(data: dict[str, Any], ocr_text: str, rects: list[dict[st
     for hid in missing:
         if hid in have:
             continue
-        features.append({"kind": "hole", "id": hid, "diameter": dia})
+        # A hole the model SIZED keeps its size. MEASURED 2026-11-27 on 013-260303-4586-HT (.206): `h1.diameter =
+        # 25.4` and `h3.diameter = 5`, and the smallest of them went to every id -- the bore became a Ø5. The shared
+        # value stays only for an id the answer never sized.
+        own = _own_diameter_mm(data, hid, rects)
+        features.append({"kind": "hole", "id": hid, "diameter": own if own is not None else dia})
         have.add(hid)
     data["features"] = features
+
+
+def _own_diameter_mm(data: dict[str, Any], hid: str, rects: list[dict[str, Any]]) -> float | None:
+    """The diameter a dimension gives THIS id (a `diameter` dimension on `hid` or `hid.<anything>`), if it fits."""
+    for dim in data.get("dimensions") or []:
+        if not isinstance(dim, dict) or str(dim.get("type") or "").strip().lower() != "diameter":
+            continue
+        if str(dim.get("target") or "").strip().split(".", 1)[0] != hid:
+            continue
+        try:
+            fitted = _fit_hole_diameter(float(dim["value"]), rects)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if fitted is not None:
+            return fitted
+    return None
 
 
 def _normalize_vision_ir(data: Any, *, ocr_text: str = "") -> Any:

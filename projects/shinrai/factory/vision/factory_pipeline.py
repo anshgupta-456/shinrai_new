@@ -1256,7 +1256,15 @@ async def _plate_outline_from_chains(
               f"{found['width']:g} x {found['height']:g}; "
               + (f"{rec.get('holes')} hole(s) placed on them ({'/'.join(f'Ø{d:g}' for d in rec.get('diameters') or [])})"
                  if rec.get("holes") else f"no holes placed ({rec.get('why_no_holes') or 'none on the ticks'})")
-              + (f", {rec.get('unplaced')} drawn where no printed tick places them" if rec.get("unplaced") else ""),
+              + (f", {rec.get('unplaced')} drawn where no printed tick places them" if rec.get("unplaced") else "")
+              + (f"; on a second look ({found['second_look'].get('first_refused')}), short lines "
+                 f"{[(s['side'], s['numbers']) for s in found.get('short_lines') or []]}"
+                 if found.get("second_look") else "")
+              + (f"; {rec['rounded_corners_square']} rounded corner(s) built square"
+                 if rec.get("rounded_corners_square") else "")
+              + (f"; {rec['slots']} slot(s) {rec.get('slot_size')} placed along their chain at "
+                 f"{[s['center'] for s in found.get('slots') or []]}" if rec.get("slots") else "")
+              + (f"; slots drawn, not placed: {rec['why_no_slots']}" if rec.get("why_no_slots") else ""),
               flush=True)
         return out
     except Exception as exc:  # noqa: BLE001 -- an outline we cannot read this way stays as it was
@@ -2087,6 +2095,33 @@ def software_screen_pages(page_texts: list[str] | None) -> set[int]:
     heads = {_first_heading(texts[i - 1]) for i in screens} - {""}
     screens |= {i for i, t in enumerate(texts, start=1) if heads and _first_heading(t) in heads}
     return screens
+
+
+def _has_body(ir: dict[str, Any] | None) -> bool:
+    return any(isinstance(e, dict) for e in ((ir or {}).get("entities") or []))
+
+
+def _clarify_of_parts(
+    parts: list[tuple[int, dict[str, Any], list[dict[str, Any]]]],
+) -> list[tuple[int, dict[str, Any]]]:
+    """Each part's clarify, by page -- except that of a part that gave no body while another part of its PAGE did
+    (a page read as several crops). That part's own clarify is emptied, in its IR too (the join copies an IR's).
+
+    MEASURED 2026-11-27 on normaldrawing_2 with the numbered parts read apart: ⑤ is a pipe described in words under its
+    number, `no_entities`; copied into the document, that one code said the whole document had no solid, and four
+    read parts shipped no STEP (`needs_clarify`). The join still names it: `parts_without_body` ->
+    `part_not_modelled`. A page read whole is its only part, so it keeps every word of its own, as does a page none
+    of whose parts gave a body.
+    """
+    bodied_pages = {i for i, d, _c in parts if _has_body(d)}
+    out: list[tuple[int, dict[str, Any]]] = []
+    for i, d, own in parts:
+        if i in bodied_pages and not _has_body(d):
+            if isinstance(d, dict) and d.get("clarify"):
+                d["clarify"] = []
+            continue
+        out.extend((i, c) for c in own)
+    return out
 
 
 def _drop_pages_that_are_not_parts(
@@ -3410,7 +3445,7 @@ async def _run_factory_fugu_pipeline(
                 parent_report = page_report.to_dict()
                 child_irs: list[tuple[int, dict[str, Any]]] = []
                 child_clarify: list[dict[str, Any]] = []
-                _clarify_by_page: list[tuple[int, dict[str, Any]]] = []
+                _part_clarify: list[tuple[int, dict[str, Any], list[dict[str, Any]]]] = []
                 print(
                     "[factory] pages state different parts "
                     f"({', '.join(str(e) for e in page_extents)}) "
@@ -3570,15 +3605,23 @@ async def _run_factory_fugu_pipeline(
                         if _printed is not None:
                             ir_d = apply_printed_gauge(ir_d, _printed)
                     child_irs.append((index, ir_d))
+                    _own_clarify: list[dict[str, Any]] = []
                     for raw in list(child.clarify or []):
                         dumped = raw.model_dump() if hasattr(raw, "model_dump") else raw
                         if isinstance(dumped, dict):
-                            _clarify_by_page.append((index, dumped))
+                            _own_clarify.append(dumped)
                     if child.ir is not None:
                         for raw in list(child.ir.clarify or []):
                             dumped = raw.model_dump() if hasattr(raw, "model_dump") else raw
                             if isinstance(dumped, dict):
-                                _clarify_by_page.append((index, dumped))
+                                _own_clarify.append(dumped)
+                    if ir_d:
+                        # what the child's checks said about an outline the cut-corner lane has since replaced
+                        from plate_outline import without_replaced_outline_clarify
+
+                        _own_clarify = without_replaced_outline_clarify(_own_clarify, ir_d)
+                    _part_clarify.append((index, ir_d, _own_clarify))
+                _clarify_by_page = _clarify_of_parts(_part_clarify)
                 _PAGE_REPORT.set(parent_report)
                 source_pages["page_report"] = parent_report
                 _texts = _page_texts_for(child_irs, _all_page_texts)

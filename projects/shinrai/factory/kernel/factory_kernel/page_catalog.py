@@ -600,6 +600,12 @@ def _carry_child_evidence(carried: dict[str, Any], meta: Any) -> None:
             into["cut_corner_plates"] = int(into.get("cut_corner_plates") or 0) + 1
         if chained.get("unplaced"):
             into["unplaced"] = int(into.get("unplaced") or 0) + int(chained["unplaced"])
+        if chained.get("slots"):
+            into["slots"] = int(into.get("slots") or 0) + int(chained["slots"])
+            into.setdefault("slot_size", chained.get("slot_size"))
+        if chained.get("rounded_corners_square"):
+            into["rounded_corners_square"] = (int(into.get("rounded_corners_square") or 0)
+                                              + int(chained["rounded_corners_square"]))
         if chained.get("diameter_from") == "sheet":
             into["diameter_from"] = "sheet"
     # Corners rounded from the ink add up across parts the same way.
