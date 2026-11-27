@@ -180,6 +180,15 @@ if [[ "$RUNTIMES_LOCAL" != 1 && "$(be_env_val SHINRAI_AGENT_RUNTIME_URL_CORPORAT
   PLANE="$PLANE
 8811 harness-corp remote-tunnel /health"
 fi
+# Factory on Shinrai Harness: the same, with Core's own Factory runtime URL. When it names :8815, a second gateway process
+# serves Factory (its own port, key and home; ops/shinrai-box-harness-runtime.sh ... up factory) beside Hermes :8805.
+HARNESS_FACT=0
+if [[ "$RUNTIMES_LOCAL" != 1 && "$(be_env_val SHINRAI_AGENT_RUNTIME_URL_FACTORY)" =~ :8815/?$ ]]; then
+  HARNESS_FACT=1
+  TUNNEL_EXTRA="$TUNNEL_EXTRA -L 8815:127.0.0.1:8815"
+  PLANE="$PLANE
+8815 harness-fact remote-tunnel /health"
+fi
 # What a tunnel loop is recorded with: its forwards AND the revision of the loop script below. A loop reads its script once,
 # so one started before a fix keeps every port answering, every check passes, and the fix never runs. Raise TUNNEL_REV with
 # any change to that script; the next run then replaces the loop. (Built here, after the last forward is added.)
@@ -301,7 +310,7 @@ tunnel_loop_alive() {
 # loop; a new loop cannot bind until it is gone.
 free_tunnel_ports() {
   netstat -ano 2>/dev/null | tr -d '\r' \
-    | awk '/127\.0\.0\.1:(8910|8220|8221|8829|8004|8003|8219|8211|8801|8802|8805|8811|8420|8421|8422) .*LISTENING/ {print $NF}' | sort -u |
+    | awk '/127\.0\.0\.1:(8910|8220|8221|8829|8004|8003|8219|8211|8801|8802|8805|8811|8815|8420|8421|8422) .*LISTENING/ {print $NF}' | sort -u |
   while read -r pid; do
     if tasklist //FI "PID eq $pid" //NH 2>/dev/null | grep -qi '^ssh'; then
       taskkill //F //PID "$pid" >/dev/null 2>&1 && echo "  [clear] orphaned tunnel ssh (pid $pid)"
@@ -500,6 +509,15 @@ if [[ "$HARNESS_CORP" == 1 ]]; then
     tr -d '\r' <"$ROOT/ops/shinrai-box-harness-runtime.sh"
   } | ssh -o BatchMode=yes -o ConnectTimeout=10 ${SHINRAI_SSH_OPTS:-} "${SHINRAI_MODEL_HOST:-$(cat "$HOME/.shinrai/model-host" 2>/dev/null)}" \
       'bash -s -- up' 2>&1 | sed 's/^/  /'
+fi
+if [[ "$HARNESS_FACT" == 1 ]]; then
+  # Factory's own key (the one Core holds for Factory), never Corporate's: a Factory gateway answers Factory's Core only.
+  { printf 'RT_KEY_FACTORY=%q\n' "$(be_env_val SHINRAI_AGENT_RUNTIME_KEY_FACTORY)"
+    printf 'RT_SERVICE_KEY=%q\n' "$(be_env_val SHINRAI_RUNTIME_SERVICE_KEY)"
+    printf 'RT_TIME_ZONE=%q\n' "$(be_env_val SHINRAI_DEFAULT_TZ)"   # empty -> the box's own zone
+    tr -d '\r' <"$ROOT/ops/shinrai-box-harness-runtime.sh"
+  } | ssh -o BatchMode=yes -o ConnectTimeout=10 ${SHINRAI_SSH_OPTS:-} "${SHINRAI_MODEL_HOST:-$(cat "$HOME/.shinrai/model-host" 2>/dev/null)}" \
+      'bash -s -- up factory' 2>&1 | sed 's/^/  /'
 fi
 TOKEN="$(grep -E '^OPENAI_API_KEY=' "$ROOT/projects/shinrai/BE/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r\n')"
 for product in corporate education factory; do

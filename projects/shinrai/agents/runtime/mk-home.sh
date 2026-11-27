@@ -224,7 +224,9 @@ if [[ "$PRODUCT" == "corporate" ]]; then
 elif [[ "$PRODUCT" == "factory" ]]; then
   # FACTORY: email intake (drawings/RFQ) + files + brain + web. No calendar/
   # meetings/grading/exams — those are other products' surfaces (separation).
-  TOOLSET_LINES=(shinrai_inbox shinrai_inbox_read shinrai_files shinrai_brain shinrai_mesh shinrai_web_read)
+  # shinrai_files_read (files_list / file_read) since 2026-11-27: without it the Factory
+  # assistant could not open a Factory file it was asked about (the harness gateway has them).
+  TOOLSET_LINES=(shinrai_inbox shinrai_inbox_read shinrai_files shinrai_files_read shinrai_brain shinrai_mesh shinrai_web_read)
 else
   TOOLSET_LINES=(shinrai_files shinrai_files_read shinrai_brain shinrai_grading shinrai_exams shinrai_mesh shinrai_web_read)
 fi

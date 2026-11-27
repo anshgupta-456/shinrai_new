@@ -423,6 +423,60 @@ test("Corporate moves to the harness runtime on Core's own URL, and Hermes stays
     assert.ok(!/RT_KEY|RT_SERVICE_KEY|SHINRAI_GATEWAY_API_KEY/.test(launch.split("\n")[0]), "no key on the gateway's command line");
 });
 
+test("Factory moves to the harness on Core's own Factory URL, with its own gateway, port and key", () => {
+    // 2026-11-27: Factory's Assistant runs on the harness like Corporate's. One gateway process serves one product, so
+    // Factory gets a second one; the switch is Core's Factory URL, as Corporate's is Core's Corporate URL.
+    const code = commands(read("ops/shinrai-laptop-plane-up.sh")).join("\n");
+    assert.match(code, /be_env_val SHINRAI_AGENT_RUNTIME_URL_FACTORY\)" =~ :8815/, "the switch must be Core's Factory URL itself");
+    assert.match(code, /-L 8815:127\.0\.0\.1:8815/, "the tunnel must bring the Factory gateway here");
+    assert.match(code, /8815 harness-fact remote-tunnel/, "the plane must count it");
+    assert.match(code, /8811\|8815\|8420/, "an orphaned ssh holding the Factory port is cleared like the others");
+    const start = code.slice(code.indexOf('if [[ "$HARNESS_FACT" == 1 ]]; then'));
+    const block = start.slice(0, start.indexOf("\nfi") + 3);
+    assert.match(block, /RT_KEY_FACTORY=%q[^\n]*SHINRAI_AGENT_RUNTIME_KEY_FACTORY/, "the gateway takes the key Core holds for Factory");
+    assert.ok(!/CORPORATE/.test(block), "and never Corporate's key");
+    assert.match(block, /'bash -s -- up factory'/, "and starts the Factory gateway, not a second Corporate one");
+
+    const box = commands(read("ops/shinrai-box-harness-runtime.sh")).join("\n");
+    assert.match(box, /factory\)\s+PORT="\$\{SHINRAI_HARNESS_PORT_FACTORY:-8815\}"; RT_ROOT="\/run\/user\/\$\(id -u\)\/shinrai-harness-factory"; KEY="\$\{RT_KEY_FACTORY:-\}"/,
+        "Factory has its own port, its own tmpfs home and its own key");
+    assert.match(box, /export SHINRAI_GATEWAY_PRODUCT="\$PRODUCT"/, "and the gateway is told which product it serves");
+});
+
+test("the box script counts a gateway as up only when it serves the product asked for", { skip: process.platform === "win32" ? "needs a POSIX bash and curl (run it on the box)" : false }, async () => {
+    // A Corporate gateway left on the Factory port answers /health too; counting it would send Factory's turns to it.
+    const { spawn } = await import("node:child_process");
+    const { createServer } = await import("node:http");
+    const script = read("ops/shinrai-box-harness-runtime.sh").replace(/\r/g, "");
+    // Asynchronous on purpose: the stand-in gateway answers from this process, which a synchronous spawn would block.
+    const box = (args, port) => new Promise((done) => {
+        const child = spawn("bash", ["-s", "--", ...args], {
+            env: { ...process.env, SHINRAI_HARNESS_PORT_FACTORY: String(port), SHINRAI_HARNESS_PORT: String(port) },
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (d) => { stdout += d; });
+        child.stderr.on("data", (d) => { stderr += d; });
+        child.on("close", (status) => done({ status, stdout, stderr }));
+        child.stdin.end(script);
+    });
+    let product = "corporate";
+    const server = createServer((_req, res) => { res.end(JSON.stringify({ status: "ok", platform: "shinrai-harness", product })); });
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    const port = server.address().port;
+    try {
+        assert.match((await box(["status", "factory"], port)).stdout, new RegExp(`${port} shinrai-harness factory DOWN`), "a Corporate gateway is not Factory's");
+        assert.match((await box(["status", "corporate"], port)).stdout, new RegExp(`${port} shinrai-harness corporate UP`));
+        product = "factory";
+        assert.match((await box(["status", "factory"], port)).stdout, new RegExp(`${port} shinrai-harness factory UP`));
+        const other = await box(["status", "education"], port);
+        assert.equal(other.status, 2, "a product the harness does not serve is refused");
+        assert.match(other.stderr, /usage/);
+    } finally {
+        server.close();
+    }
+});
+
 test("the one command starts no harness web app", () => {
     // For one evening (2026-11-16) the bring-up started the whole harness web app on the box and tunnelled it here.
     // It was taken out the same night: harness features belong inside the Assistant page, on Core's own runs. The

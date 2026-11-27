@@ -189,6 +189,8 @@ const { getDb } = await import("../src/db/shinraiDb.ts");
 const { openMirrorStore } = await import("../src/lib/localFirst/index.ts");
 const { syncInboxOnce } = await import("../src/lib/google/sync.ts");
 const { ingestImapAttachments } = await import("../src/lib/google/emailAttachmentIngest.ts");
+const { DRAWING_THREAD_LABEL } = await import("../src/lib/drawingEmailHook.ts");
+const { getFactoryDb } = await import("../src/db/shinraiDb.ts");
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 const T = { token: "tok" };
@@ -324,9 +326,52 @@ await check("scope: Education gets nothing, even from the same mailbox", async (
     const r = await syncInboxOnce("tenant-ei", "education", T);
     assert.equal(r.mode, "bootstrap");
     await settle(700);
-    assert.equal(brainIndexed.length, idx, "no thread may be indexed outside Corporate");
+    assert.equal(brainIndexed.length, idx, "no Education thread may be indexed");
     assert.equal(downloads("th-att-m1", "ATT-DOC"), dl);
     assert.equal(sidecarCalls.length, sc);
+});
+
+await check("Factory: its mail and documents reach its own Brain; a sketch picture is left to the drawing intake", async () => {
+    // 2026-11-27: Factory's Assistant answers from its own mail and files, like Corporate's. Its pictures are sketches and
+    // photos of parts, which the drawing intake labels for Cases; they are not read through OCR into the Brain.
+    const F = "tenant-ef";
+    const ofFactory = (p) => p._ok && p.tenant_id === F && p.product === "factory";
+    const r = await syncInboxOnce(F, "factory", T);
+    assert.equal(r.mode, "bootstrap");
+    await until(() => brainIndexed.some((p) => ofFactory(p) && p.document_id === "email-thread-th-att"), "the thread reaches Factory's Brain");
+    await until(() => sidecarCalls.some((c) => c.product === "factory" && c.filename === "quasar9-warranty-terms.md"), "the document is read for Factory");
+    await until(() => brainIndexed.some((p) => ofFactory(p) && p.document_id === DOC_ID), "and indexed into Factory's Brain");
+    assert.ok(openMirrorStore(F, "factory").getFile(DOC_ID), "the attachment is a file of Factory's");
+    assert.ok(!openMirrorStore(F, "corporate").getFile(DOC_ID), "and not of Corporate's under the same tenant");
+
+    const SKETCH = Buffer.alloc(40_000, 7);
+    const SPEC = Buffer.from(`# RFQ bracket spec\n\nSPEC-MARKER SPHC t3.2, 40 pieces.\n\n${filler}`, "utf8");
+    THREADS["th-rfq"] = {
+        subject: "RFQ: bracket",
+        text: "Sketch and spec attached.",
+        attachments: [part("bracket-sketch.png", "image/png", "ATT-SKETCH", SKETCH.length), part("rfq-spec.md", "text/markdown", "ATT-SPEC", SPEC.length)],
+    };
+    ATTACHMENT_BYTES["th-rfq-m1/ATT-SKETCH"] = SKETCH;
+    ATTACHMENT_BYTES["th-rfq-m1/ATT-SPEC"] = SPEC;
+    changed = ["th-rfq"];
+    historyId = "1001c";
+    await syncInboxOnce(F, "factory", T);
+    await until(() => sidecarCalls.some((c) => c.product === "factory" && c.text.includes("SPEC-MARKER")), "the spec is read");
+    await settle();
+    assert.equal(downloads("th-rfq-m1", "ATT-SKETCH"), 0, "the picture is never downloaded for the Brain");
+    assert.ok(!openMirrorStore(F, "factory").getFile(attId("th-rfq-m1", "bracket-sketch.png", SKETCH.length)));
+    const labels = JSON.parse(openMirrorStore(F, "factory").listInboxThreads().find((t) => t.thread_id === "th-rfq").labels);
+    assert.ok(labels.includes(DRAWING_THREAD_LABEL), "the drawing intake still labels the thread for Cases");
+
+    // The IMAP lane decides the same way.
+    const before = sidecarCalls.length;
+    await ingestImapAttachments(F, "factory", "imap-rfq-1", [
+        { filename: "photo-of-part.jpg", content: Buffer.alloc(40_000, 3), contentType: "image/jpeg", contentDisposition: "attachment" },
+        { filename: "imap-spec.md", content: Buffer.from(`# Spec\n\nIMAP-SPEC-MARKER\n\n${filler}`, "utf8"), contentType: "text/markdown", contentDisposition: "attachment" },
+    ]);
+    await until(() => sidecarCalls.some((c) => c.product === "factory" && c.text.includes("IMAP-SPEC-MARKER")), "the IMAP document is read");
+    await settle();
+    assert.deepEqual(sidecarCalls.slice(before).map((c) => c.filename), ["imap-spec.md"], "and the photo is not");
 });
 
 await check("kill switch: SHINRAI_EMAIL_INGEST=0 stops both lanes, and lifting it brings them back", async () => {
@@ -482,6 +527,7 @@ await check("gmail lane: a forwarded message with no file name is downloaded onc
 fake.close();
 // Close the singleton before removing its directory: Windows refuses to delete an open SQLite file (EBUSY).
 getDb().close();
+getFactoryDb().close();
 rmSync(dir, { recursive: true, force: true });
 if (failures > 0) {
     console.error(`\nemail-ingest.smoke: ${failures} FAILED`);

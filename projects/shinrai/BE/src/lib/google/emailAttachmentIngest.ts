@@ -14,8 +14,8 @@
  *  - the type gate runs BEFORE any Gmail download (a download is 5 quota units);
  *  - the file id is derived from message+filename+size, so a re-synced thread, or
  *    Gmail's unstable attachmentIds, never re-ingests the same document;
- *  - Corporate only, with a kill switch (SHINRAI_EMAIL_INGEST=0) — Factory has its own
- *    drawing-intake flow for attachments and must not be flooded by this one.
+ *  - Corporate and Factory (each into its own Brain), with a kill switch (SHINRAI_EMAIL_INGEST=0). Factory's pictures
+ *    are left to its own drawing intake, which must not be flooded by this lane (attachmentForBrain).
  *
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
@@ -37,9 +37,24 @@ const MIN_SIGNATURE_IMAGE_BYTES = 30 * 1024;
 const OUTLOOK_SIGNATURE_NAME = /^image\d{3}\.(png|jpe?g|gif|bmp)$/i;
 const IMAGE_NAME = /\.(png|jpe?g|gif|bmp|webp|tiff?)$/i;
 
-/** Product + kill-switch gate shared by body and attachment ingest. */
+/**
+ * Product + kill-switch gate shared by body and attachment ingest: Corporate's and Factory's mail, each into its own Brain.
+ * Education has no mailbox. Factory was left out until 2026-11-27, when its Assistant moved to the harness and the user asked
+ * for its mail in its Brain; its pictures stay out (attachmentForBrain).
+ */
 export function emailIngestEnabled(product: Product): boolean {
-    return product === "corporate" && process.env.SHINRAI_EMAIL_INGEST !== "0";
+    return (product === "corporate" || product === "factory") && process.env.SHINRAI_EMAIL_INGEST !== "0";
+}
+
+/**
+ * Whether an attachment that passed the size and type gates is read into the Brain. Factory: a picture attached to mail is a
+ * sketch or a photo of a part, and the drawing intake (drawingEmailHook.ts, which labels the thread for Cases) is where it
+ * goes — reading every one through OCR into the Brain is the flood this lane was once kept out of Factory for. Its documents
+ * (PDF, Office, text, a forwarded message) are read like Corporate's. Decided before any download.
+ */
+export function attachmentForBrain(product: Product, filename: string, mime: string): boolean {
+    if (product !== "factory") return true;
+    return !(IMAGE_NAME.test(filename) || mime.split(";")[0]!.trim().toLowerCase().startsWith("image/"));
 }
 
 /** Stable across re-syncs (Gmail attachmentIds are not). */
@@ -201,6 +216,7 @@ export async function ingestImapAttachments(
                 const filename = a.filename ?? "";
                 if (!worthIngesting(filename, mime, bytes.length)) continue;
                 if (!isSupportedDocumentName(filename)) continue;
+                if (!attachmentForBrain(product, filename, mime)) continue;
                 taken += 1;
                 ingestDocumentBytes({
                     tenant,
@@ -267,6 +283,7 @@ async function ingestGmailAttachmentsNow(
                 if (!forwarded) {
                     if (!worthIngesting(a.filename, a.mime_type, a.size)) continue;
                     if (!isSupportedDocumentName(a.filename)) continue;
+                    if (!attachmentForBrain(product, a.filename, a.mime_type)) continue;
                 }
                 const fileId = attachmentFileId(m.message_id, a.filename, a.size);
                 if (h.getFile(fileId)) continue;

@@ -28,3 +28,19 @@ export function productContext(product: Product): string {
             );
     }
 }
+
+/**
+ * The product line the follow-up suggestion chips are written from (routes/chats.ts POST /:chat_id/suggest). Found live
+ * 2026-11-27: a Factory chat was described as "Corporate (email, calendar, meetings …)", and its chips offered "Check
+ * calendar for next week" in a product that has no calendar.
+ */
+export function suggestionProductHint(product: Product): string {
+    switch (product) {
+        case "education":
+            return "Product: Education (grading, exams, knowledge).";
+        case "factory":
+            return "Product: FACTORY (drawings, RFQs and quotes, the factory mailbox, files, knowledge). It has no calendar or meetings: never suggest them.";
+        default:
+            return "Product: Corporate (email, calendar, meetings, files, knowledge).";
+    }
+}

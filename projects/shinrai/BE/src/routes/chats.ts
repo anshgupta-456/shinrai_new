@@ -47,6 +47,7 @@ import { planTurn } from "../lib/conductor.ts";
 import { runStatsJson, storedRunStats } from "../lib/runStats.ts";
 import { storedTrajectory, trajectoryJson } from "../../../shared/trajectory.ts";
 import { runSilChatTurn, silConfigured, SilUnavailable } from "../lib/silClient.ts";
+import { suggestionProductHint } from "../lib/productContext.ts";
 import {
     armTurn,
     detectSearchIntent,
@@ -1031,10 +1032,7 @@ export function chatsRouter(): Router {
             `${TRANSCRIPT_OPEN}\n` +
             neutraliseFenceMarkers(memoryCtx + turns.map((t) => `${t.role}: ${t.content.slice(0, 700)}`).join("\n")) +
             `\n${FENCE_CLOSE}`;
-        const productHint =
-            prod === "education"
-                ? "Product: Education (grading, exams, knowledge)."
-                : "Product: Corporate (email, calendar, meetings, files, knowledge).";
+        const productHint = suggestionProductHint(prod);
         try {
             // FAST LANE: follow-up suggestions are low-stakes + user-visible after every
             // turn — Qwopus (~100 tok/s) so chips appear in ~1-2s, not ~10s on the 26B.

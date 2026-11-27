@@ -41,6 +41,12 @@ const MAX_CHUNKS_PER_THREAD = 40;
  */
 const CATCH_UP_BATCH = 100;
 const CATCH_UP_MAX_PASSES = 50;
+/**
+ * Factory's backlog goes one batch a run: 100 threads every ~3-minute tick (4,772 threads ≈ 2.5 h), not all at once. Its
+ * mailbox is the same Gmail account Corporate's index already holds (2026-11-27), and a full-speed backlog would hold the
+ * box's one embedder for about half an hour, under every Corporate search. New mail is indexed first (newest first).
+ */
+const FACTORY_CATCH_UP_MAX_PASSES = 1;
 
 /**
  * Brain document ids for synced mail are `email-thread-<thread_id>`. The frontend turns a citation back into an
@@ -292,10 +298,10 @@ const running = new Map<string, { again: boolean }>();
 export async function catchUpEmailBrainIndex(
     tenant: string,
     product: Product,
-    opts: { batch?: number } = {},
+    opts: { batch?: number; maxPasses?: number } = {},
 ): Promise<{ indexed: number; brain_down: boolean }> {
     const result = { indexed: 0, brain_down: false };
-    if (!emailIngestEnabled(product)) return result; // Corporate only + SHINRAI_EMAIL_INGEST=0 kill switch
+    if (!emailIngestEnabled(product)) return result; // Corporate and Factory + SHINRAI_EMAIL_INGEST=0 kill switch
     if (brainBaseUrl(product) === null) return result; // grounding off — skip the wasted work
     const key = `${tenant}\u0000${product}`;
     const inFlight = running.get(key);
@@ -311,8 +317,9 @@ export async function catchUpEmailBrainIndex(
         const ownerWrote = (m: { from_addr: string }) => me !== "" && sameAddress(m.from_addr, me);
         const ids = (ms: { message_id: string }[]) => ms.map((m) => m.message_id).join("\u0000");
         const batch = opts.batch ?? CATCH_UP_BATCH;
+        const maxPasses = opts.maxPasses ?? (product === "factory" ? FACTORY_CATCH_UP_MAX_PASSES : CATCH_UP_MAX_PASSES);
         let passes = 0;
-        while (run.again && !result.brain_down && passes < CATCH_UP_MAX_PASSES) {
+        while (run.again && !result.brain_down && passes < maxPasses) {
             run.again = false;
             passes += 1;
             const pending = h.listThreadsPendingBrainIndex(batch);

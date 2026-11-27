@@ -195,12 +195,27 @@ await check("the mail poller's Brain step does not wait for the index catch-up",
     assert.equal(indexed.filter((p) => p.tenant_id === E).length, 3, "and the threads are still indexed");
 });
 
-await check("Education and Factory mail is never indexed; the kill switch stops it and lifting it backfills", async () => {
+await check("Factory mail reaches Factory's own Brain, one batch a run; Education mail never does", async () => {
+    // 2026-11-27: Factory's Assistant answers from its own mail. Its mailbox is the same Gmail account Corporate's index
+    // holds, so its backlog trickles (one batch a run) instead of holding the shared embedder.
+    for (const d of [1, 2, 3]) thread("tenant-f", "factory", `f-${d}`, d, [`factory mail ${d}`]);
+    const first = await catchUpEmailBrainIndex("tenant-f", "factory", { batch: 2 });
+    assert.deepEqual(first, { indexed: 2, brain_down: false }, "one pass, though the batch came back full");
+    assert.deepEqual(docsFor("f-3").concat(docsFor("f-2")).map((p) => [p.tenant_id, p.product]), [["tenant-f", "factory"], ["tenant-f", "factory"]],
+        "newest first, into Factory's namespace");
+    assert.equal(docsFor("f-1").length, 0, "the rest waits for the next run");
+    assert.deepEqual(await catchUpEmailBrainIndex("tenant-f", "factory", { batch: 2 }), { indexed: 1, brain_down: false });
+    assert.equal(docsFor("f-1").length, 1);
+    // Corporate's backlog still runs pass after pass in one run.
+    for (const d of [1, 2, 3]) thread("tenant-c", "corporate", `c-${d}`, d, [`corporate mail ${d}`]);
+    assert.deepEqual(await catchUpEmailBrainIndex("tenant-c", "corporate", { batch: 2 }), { indexed: 3, brain_down: false });
+
     thread("tenant-e", "education", "e-1", 1, ["education mail"]);
-    thread("tenant-f", "factory", "f-1", 1, ["factory mail"]);
     assert.deepEqual(await catchUpEmailBrainIndex("tenant-e", "education"), { indexed: 0, brain_down: false });
-    assert.deepEqual(await catchUpEmailBrainIndex("tenant-f", "factory"), { indexed: 0, brain_down: false });
-    assert.equal(docsFor("e-1").length + docsFor("f-1").length, 0);
+    assert.equal(docsFor("e-1").length, 0);
+});
+
+await check("the kill switch stops it and lifting it backfills", async () => {
     const G = "tenant-g";
     thread(G, "corporate", "g-1", 1, ["synced while the switch was off"]);
     process.env.SHINRAI_EMAIL_INGEST = "0";
