@@ -1,0 +1,71 @@
+# SHINRAI Corporate or Factory agent runtime on Shinrai Harness (one process per product).
+#
+# Serves SHINRAI Core's runtime contract (POST /v1/runs + SSE events) on
+# loopback. Core is pointed here instead of the previous runtime; nothing else
+# in Core changes. Each run is a fresh in-memory agent with SHINRAI's tools;
+# no session persistence plugin is mounted, so nothing is written to disk.
+#
+# Environment:
+#   SHINRAI_GATEWAY_API_KEY       Bearer key Core sends (>= 32 chars)        required
+#   SHINRAI_RUNTIME_SERVICE_KEY   key for Core's /internal/read router         read tools fail closed without it
+#   SHINRAI_GATEWAY_MODEL         model id served by the local endpoint        required
+#   SNH_LOCAL_MODEL_BASE_URL      OpenAI-compatible endpoint (loopback only)   e.g. http://127.0.0.1:8009/v1
+#   SHINRAI_GATEWAY_PRODUCT       corporate | factory                          default corporate
+#   SHINRAI_GATEWAY_PORT          listen port                                  default 8811 (Factory runs on 8815)
+#   SHINRAI_CORE_READ_URL         Core's read router as seen from here         default http://127.0.0.1:13011/internal/read
+#   SHINRAI_GATEWAY_CONTEXT_WINDOW  the model's window in tokens               default 32768 (the deploy script reads it from the model server)
+#   SHINRAI_GATEWAY_TIME_ZONE     IANA zone for the date the model is told     default: this machine's zone
+#   SHINRAI_GATEWAY_MAX_IMAGES    page pictures a run may show the model       default 6; 0 = text only
+
+- id: llm-local
+  name: '@shristyverse/snh-llm-local'
+  config:
+    streamIdleTimeoutMs: 600000
+    models:
+      - id: !!js process.env.SHINRAI_GATEWAY_MODEL
+        name: SHINRAI model
+        contextWindow: !!js Number(process.env.SHINRAI_GATEWAY_CONTEXT_WINDOW ?? 32768)
+        # SHINRAI's model reads images: the page pictures Core attaches for scanned documents reach it.
+        # Set SHINRAI_GATEWAY_MAX_IMAGES=0 for a text-only model; the gateway then leaves pictures out.
+        inputModalities: !!js "Number(process.env.SHINRAI_GATEWAY_MAX_IMAGES ?? 6) > 0 ? ['text', 'image'] : ['text']"
+
+- id: agent-spine
+  name: '@shristyverse/snh-agent-spine-demo'
+  config:
+    includeHarnessIdentity: false
+    includeRuntimeContext: false
+    workspaceContext: false
+    skills:
+      enabled: false
+    toolBash: false
+    toolJobs: false
+
+# Context management for a small model window: the token meter prices the conversation, and before each
+# step the compaction engine has the pruner shorten an oversized tool result (a long thread, a whole file)
+# to its head and tail. None of the three touches disk or the network; the engine fails soft.
+- id: token-meter
+  name: '@shristyverse/snh-token-meter'
+
+- id: tool-result-pruner
+  name: '@shristyverse/snh-compaction-tool-result-pruner'
+  config:
+    thresholdChars: 12000
+    headChars: 8000
+    tailChars: 2000
+
+- id: compaction-basic
+  name: '@shristyverse/snh-compaction-basic'
+  config:
+    protectedInputChars: 2048
+
+- id: shinrai-gateway
+  name: '@shristyverse/snh-shinrai-gateway'
+  config:
+    # corporate or factory; anything else and the gateway refuses to start.
+    product: !!js process.env.SHINRAI_GATEWAY_PRODUCT ?? 'corporate'
+    contextWindow: !!js Number(process.env.SHINRAI_GATEWAY_CONTEXT_WINDOW ?? 32768)
+    maxImages: !!js Number(process.env.SHINRAI_GATEWAY_MAX_IMAGES ?? 6)
+    timeZone: !!js process.env.SHINRAI_GATEWAY_TIME_ZONE ?? ''
+    model: !!js process.env.SHINRAI_GATEWAY_MODEL
+    port: !!js Number(process.env.SHINRAI_GATEWAY_PORT ?? 8811)
+    coreReadUrl: !!js process.env.SHINRAI_CORE_READ_URL ?? 'http://127.0.0.1:13011/internal/read'

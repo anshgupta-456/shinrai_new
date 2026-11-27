@@ -1,0 +1,39 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../../infra/vendor/cordis"
+    },
+    {
+      "path": "../../../../infra/vendor/schemastery"
+    },
+    {
+      "path": "../../../../AI/packages/adapter/llm"
+    },
+    {
+      "path": "../../../../AI/packages/core/agent"
+    },
+    {
+      "path": "../../../../AI/packages/core/session"
+    },
+    {
+      "path": "../../../../AI/packages/prompts/system-prompt"
+    },
+    {
+      "path": "../../../../AI/packages/tools/tools"
+    },
+    {
+      "path": "../../boot/app-boot"
+    },
+    {
+      "path": "../../../../data/packages/attachment/attachment"
+    }
+  ]
+}

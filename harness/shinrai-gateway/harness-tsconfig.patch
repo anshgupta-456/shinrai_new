@@ -1,0 +1,34 @@
+diff --git a/tsconfig.base.json b/tsconfig.base.json
+index b4ef0834..d1592edf 100644
+--- a/tsconfig.base.json
++++ b/tsconfig.base.json
+@@ -129,6 +129,7 @@
+         "./data/packages/settings/*/src/invariant.ts",
+         "./data/packages/credentials/*/src/invariant.ts",
+         "./backend/packages/acp/*/src/invariant.ts",
++        "./backend/packages/shinrai/*/src/invariant.ts",
+         "./data/packages/storage/*/src/invariant.ts",
+         "./data/packages/workspace/*/src/invariant.ts",
+         "./backend/packages/sdk/*/src/invariant.ts",
+@@ -260,6 +261,7 @@
+         "./data/packages/settings/*/src",
+         "./data/packages/credentials/*/src",
+         "./backend/packages/acp/*/src",
++        "./backend/packages/shinrai/*/src",
+         "./data/packages/storage/*/src",
+         "./data/packages/workspace/*/src",
+         "./backend/packages/sdk/*/src",
+diff --git a/tsconfig.host.json b/tsconfig.host.json
+index 80c90598..a93a66e4 100644
+--- a/tsconfig.host.json
++++ b/tsconfig.host.json
+@@ -299,6 +299,9 @@
+     { "path": "./backend/packages/boot/app-boot" },
+     { "path": "./backend/packages/boot/cmdline" },
+     { "path": "./backend/packages/sdk/server" },
++    {
++      "path": "./backend/packages/shinrai/gateway"
++    },
+     { "path": "./infra/packages/examples/jsonrpc-demo" },
+     { "path": "./infra/packages/test-support/llm-replay" },
+     { "path": "./backend/packages/typert/generator" },

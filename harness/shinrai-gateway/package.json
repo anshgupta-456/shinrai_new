@@ -1,0 +1,64 @@
+{
+  "name": "@shristyverse/snh-shinrai-gateway",
+  "description": "SHINRAI runtime gateway: serves SHINRAI Core's agent-run HTTP contract over harness agents with SHINRAI's read and mint-only tools",
+  "version": "0.1.0-rc.8",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "bin": {
+    "snh-shinrai-gateway": "lib/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./invariant": {
+      "types": "./lib/types/invariant.d.ts",
+      "default": "./lib/invariant.js"
+    },
+    "./bin": {
+      "types": "./lib/types/bin.d.ts",
+      "default": "./lib/bin.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/bin.js",
+    "lib/invariant.js",
+    "lib/types/**/*.d.ts",
+    "shinrai-runtime.cordis.yml"
+  ],
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@shristyverse/schemastery": "workspace:^",
+    "@shristyverse/snh-agent-spine-demo": "workspace:^",
+    "@shristyverse/snh-app-boot": "workspace:^",
+    "@shristyverse/snh-attachment": "workspace:^",
+    "@shristyverse/snh-compaction-basic": "workspace:^",
+    "@shristyverse/snh-compaction-tool-result-pruner": "workspace:^",
+    "@shristyverse/snh-llm-local": "workspace:^",
+    "@shristyverse/snh-token-meter": "workspace:^"
+  },
+  "peerDependencies": {
+    "@shristyverse/cordis": "workspace:^",
+    "@shristyverse/snh-agent": "workspace:^",
+    "@shristyverse/snh-llm": "workspace:^",
+    "@shristyverse/snh-session": "workspace:^",
+    "@shristyverse/snh-system-prompt": "workspace:^",
+    "@shristyverse/snh-tools": "workspace:^",
+    "@shristyverse/snh-invariants": "workspace:^"
+  },
+  "devDependencies": {
+    "@shristyverse/cordis": "workspace:^",
+    "@shristyverse/snh-agent": "workspace:^",
+    "@shristyverse/snh-llm": "workspace:^",
+    "@shristyverse/snh-session": "workspace:^",
+    "@shristyverse/snh-system-prompt": "workspace:^",
+    "@shristyverse/snh-tools": "workspace:^",
+    "@shristyverse/snh-invariants": "workspace:^"
+  },
+  "private": true
+}
