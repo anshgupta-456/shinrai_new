@@ -214,15 +214,19 @@ Attachments land in the Files folder `/Email attachments`.
 nothing stored), and the model tunnel drops. A thread is therefore indexed by a **catch-up**, not a
 one-shot call. The store records which version of each thread the Brain holds (`email_brain_index`:
 the thread's `last_message_at` when it was indexed). `catchUpEmailBrainIndex()` indexes every thread
-whose entry is missing or behind, newest first, 25 per pass, and stops at the first refusal. Both sync
-paths call it after a sync, and the poller calls it every tick, so threads synced during an outage are
-indexed when the Brain is back. A thread that has not changed is never indexed again — unless the form
+whose entry is missing or behind, newest first, 100 per pass, and stops at the first refusal. A pass
+that took a full batch is followed by another at once (a backlog drains at the Brain's speed, at most
+50 passes a run), and the poller starts it without waiting for it, so indexing never holds a mailbox's
+next mail sync. Both sync paths call it after a sync, and the poller calls it every tick, so threads
+synced during an outage are indexed when the Brain is back. A thread that has not changed is never indexed again — unless the form
 of its text has: `email_brain_index.text_format` records it, and a thread indexed in an older form than
 `EMAIL_BRAIN_TEXT_FORMAT` (`db/shinraiDb.ts`) is pending again, after the new mail. Raise that number
 whenever the text built for a thread changes. (2026-11-26: a "plain text" part that is really an HTML
 page was being read as HTML, but only for mail indexed after that fix; 1,532 of 6,916 threads still
 held `<!DOCTYPE html PUBLIC …` and a screen of blank lines as their Brain text, and the Assistant showed
-them that way. The column's arrival marked those threads once; 25 per tick, about three hours.) An attachment
+them that way. The column's arrival marked those threads once. At 25 per ~3-minute tick, waited for by
+the tick, that was ~3 hours; with the passes above the last 490 took 3 minutes, up to 236 threads a
+minute, and the Gmail sync in those minutes ran as usual.) An attachment
 that met a down service is retried the same way (see [After a restart](#after-a-restart)).
 
 **What one thread's entry holds.** One Brain document per thread, and GBrain *replaces* a document
@@ -317,6 +321,54 @@ transcript is stored as a TranscriptIR blob (deleted with the file). Transcripts
 existed are indexed once. In the Assistant a transcript citation reads "Transcript · 0:04 · Speaker"
 and opens the recording at that moment (audio files) or the Meetings page. Verified by
 `BE/tests/transcript-brain.smoke.mjs`.
+
+**A meeting's transcript is a document in Files (2026-11-27).** Before every index (first transcription, catch-up,
+speaker rename) `lib/transcriptDocument.ts` writes the SAME row's Markdown original `<id>.md` (beside its TranscriptIR
+`<id>.json`): a header (when — the calendar event's start when the meeting was scheduled —, how long, who spoke, the
+language) and one paragraph per turn, `**[m:ss] Speaker:** words`, with the names the person gave. The row is renamed
+`<meeting> — transcript (<day>).md` (`文字起こし（…）` for Japanese) after its calendar event, else the recording, and
+Files lists it in its Transcripts folder (`frontend/src/lib/filesShown.ts`; badge from `meta.brain`). One row: the Brain
+copy and its citations are unchanged — a second document would have put every passage in the Brain twice. Rewritten only
+when the text changes (`doc_hash`); a transcript set aside for a fuller one gets none. Transcripts from before this got
+theirs from the catch-up (`listTranscriptRowsWithoutDocument`), and so does every transcript written under an older
+`doc_version` (`TRANSCRIPT_DOC_VERSION`, raised whenever what a document says about its meeting changes) — the Brain copy
+of one the Brain holds is indexed again, because its title comes from the same place: `Meeting transcript: <meeting>`,
+the meeting as the document names it (it said "recording-1793339589309" beside a document called "meeting test"). A Meet
+recording that matched no calendar event is "Google Meet <code>" (`readableMeetingTitle`), not its file name
+`meet-<code>-<day>`.
+
+**Next meeting → calendar draft (2026-11-27).** `lib/meetingFollowUp.ts`, Corporate, once per transcript text, transcripts
+under a week old: the transcript lines that name a day or a time (± one line) go to the fast model with a printed
+two-week calendar; it answers whether a next meeting was AGREED, with a date, a time and the exact words. Code judges:
+the quote (its "[0:09] S1:" label taken off; spaces and punctuation ignored) must be in the transcript, a weekday it
+names must be the date's, "tomorrow" the day after the meeting, a clock time it names the time, the time in the future
+and under 120 days out. What passes is a `calendar_create_event` DRAFT signed by Core (as email suggestions are), named
+`<meeting> — follow-up` / `<meeting>（次回）`, nobody invited, notes quoting the transcript, valid until the proposed start
+(≥ 1 h, ≤ 14 days), plus a note in the calendar chat; nothing reaches the calendar until it is approved. The outcome is
+kept on the row (`follow_up`); a transcript with none (indexed before the look existed, or the fast model was away —
+nothing is stored then) is looked at by the transcript catch-up, every 5 min, until it has one or is a week old
+(`followUpDue`, `listTranscriptRowsWithoutFollowUp`). Live on the fast model, a database copy, 2 runs × 4 transcripts: "next Tuesday at 3 pm" and
+「来週の火曜日の15時」 → Tuesday 1 Dec 15:00 IST; a vague "sometime next week" → nothing; a Friday deadline beside "next
+meeting Monday at 10 am" → Monday 10:00. `SHINRAI_MEETING_FOLLOW_UP=0` turns it off.
+
+## The Brain holds what Files calls indexed (2026-11-27)
+
+`lib/brainReconcile.ts`, from the retry sweep (2 min after start, then every 30 min): each `done` document that had
+text is asked about (`gbrainClient.documentInBrain`, which — unlike `documentText` — never falls back to the row's own
+copy), and one the Brain does not hold is read again from its stored original through the normal reading job, at most 8
+a pass. "Cannot tell" (Brain away) stops the pass; a document found is not asked about again for a day; an attachment
+taken out as spam is not read back in — its row now says so instead of "done". Found 2026-11-27: 26 of the operator's
+documents (résumé, job descriptions, reports — uploads from August, indexed into an earlier deployment's Brain) were in
+no index, and Files still previewed their text. After the first pass: 153 of 153 in the Brain. The first pass sent 24 at
+once and overloaded the box's OCR (their image pages went to `ocr_pending` and are read again) — hence 8 a pass.
+
+**OCR under load (2026-11-27).** Pages that wait too long behind others on the box's OCR processes make LiteParse's own
+request give up (`[ocr] failed for page N: error sending request for url (…/ocr)` in the box's `ingest.log`); the
+document is then read without those image pages and `ocr_pending` reads them again later. LiteParse 2.0.7 has no timeout
+setting, so the remedy is fewer pages in flight. Separately, the balancer's `/health` no longer reports a busy replica as
+down (`ingest/ocr-server/balancer.py`: a replica holding pages, or one that answered a page in the last 120 s, is
+`busy`), the replica's `/health` is `async`, and the box bring-up never starts a second copy of a service whose port is
+already listening (`ops/shinrai-box-plane-up.sh` `listening`).
 
 **Verification:** `BE/tests/email-brain-catchup.smoke.mjs` drives the catch-up against a Brain that can be
 taken down (outage then recovery, no re-index of an unchanged thread, newest-first batches, Gmail's

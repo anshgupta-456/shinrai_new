@@ -15,6 +15,193 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-11-27 (evening) FACTORY'S ASSISTANT RUNS ON THE HARNESS, ON FACTORY'S OWN MAIL, FILES AND BRAIN.** User:
+> "just like in corporate do all the features of mail files … in factory also like harness everything enable them".
+> FOUND (code + live rows, not the docs): Factory is a Core product (the 2026-07-12 Open Design reset is only the
+> `/factory` launcher page) with its own DB (`.dev-data/factory/shinrai.db`), blobs and Brain namespace; its Email,
+> Files, Brain and Approvals pages and routes already served Factory's data, and the Trajectory tab already covered it.
+> Missing: the harness gateway allowed `corporate` only (config schema, read channel); Factory mail never reached its
+> Brain (`emailIngestEnabled` Corporate-only; `email_brain_index` 0 rows for 4,772 threads); Hermes's Factory home had
+> no file-reading tools. Factory's Gmail is the SAME Google account as Corporate's, and its login expired on 27 Oct.
+> USER'S DECISIONS: Calendar, Meetings and Projects stay Corporate-only; Factory mail text and document attachments go
+> to Factory's Brain, pictures stay with the drawing intake; the user reconnects Google. BUILT: (1) gateway
+> (SHINRAI-HARNESS, untracked package): one process per product, `SHINRAI_GATEWAY_PRODUCT` = corporate | factory (else it
+> refuses to start); `PRODUCT_TOOLS` — Factory gets mail/files/Brain reads, `email_send_reply_draft`,
+> `email_send_new_draft`, `vault_put`, `clarify`, `agent_handover` (assistant/inbox/files/brain), no calendar tools; a
+> product with no plan gets no tools. (2) `ops/shinrai-box-harness-runtime.sh up|status|stop [corporate|factory]`:
+> Factory on :8815 with its own key (`RT_KEY_FACTORY`) and tmpfs home; "up" only when `/health` names that product.
+> (3) plane-up starts and tunnels it when `SHINRAI_AGENT_RUNTIME_URL_FACTORY` names :8815 (`8815 harness-fact`); Hermes
+> :8805 stays for rollback. BE/.env now names :8815. (4) Core: `emailIngestEnabled` = Corporate | Factory;
+> `attachmentForBrain` keeps Factory's pictures out, decided before any download (Gmail and IMAP); Factory's index backlog
+> goes 1 batch (100) a tick (≈2.5 h for 4,772) so it does not hold the box's embedder under Corporate's searches.
+> (5) Hermes Factory home gains `shinrai_files_read`. (6) FOUND LIVE: the follow-up chips described every Factory chat
+> as "Corporate (email, calendar, meetings…)" and offered "Check calendar for next week" — now `suggestionProductHint`.
+> TESTS (all on the box): gateway 56 pass, 9/9 mutants red; bring-up 33 (one runs the real box script against a
+> stand-in gateway naming the wrong product); Core `npm test` green, unit 2,980/0, tsc clean; Hermes home 14; 16/16
+> Core/ops/Hermes mutants red. The first harness build FAILED on my test file (the build type-checks tests; the swap did
+> not happen, the live gateway was untouched). LIVE (both gateways restarted on the new build, Core restarted twice,
+> through the Factory pages in the in-app browser): a Factory file answered with sources; `email_list` returned
+> Factory's own three newest threads (27 Oct, its last sync); an `email_send_new_draft` card landed in Factory's queue
+> only (rejected from the card, nothing sent); a `clarify` card asked English or Japanese and its answer reached the
+> model; the context meter ("17% of context used") and token lines showed; Trajectory drew the runs. Separation: through
+> Core's read channel and both Assistants, Factory never found a Corporate-only test file and Corporate never found a
+> Factory-only one, while each found its own. AFTER THE USER RECONNECTED GOOGLE (22:20): the mailbox synced (4,772 →
+> 4,814 threads, newest 27 Nov), Factory's Brain index started (296 threads in the first minutes) and a mail attachment
+> (a PDF) was read into Factory's Files. Attachments of the threads stored before then are not fetched (attachments are
+> read at sync). 🔴 FOUND RIGHT AFTER, user: "why is it merging, with mail it should not merge" — the RFQ Cockpit listed
+> 156 ordinary threads as "Drawing emails and case candidates" (TCS HackQuest, broker picks, bounces of the user's own
+> applications with the résumé attached, phone bills, textbooks mailed to self): the drawing intake counted ANY PNG,
+> JPEG or PDF in a thread, and Factory's Gmail is the owner's own mailbox. Not one was a drawing. FIXED
+> (`drawingEmailHook.ts`): a thread is a candidate only when a PERSON sent the mailbox the drawing — not the owner's
+> own mail (SENT/DRAFT, or the mailbox's own address when stored with no label), not Gmail's Promotions/Social/Forums
+> tabs, not list mail or Auto-Submitted (`mailSignals`), not a no-reply/mailer-daemon sender (`isStrongMachineSender`);
+> a real picture or PDF (`isMailDecoration`, now shared with the attachment lane's `worthIngesting`); and the subject,
+> message or file name speaks of a drawing or a quote (`DRAWING_EVIDENCE`: 図面, 見積, 加工 …, drawing, sketch, RFQ,
+> quotation …; not bare 図 or ご注文). `recheckDrawingLabels` looks again at every stored labelled thread once per
+> Core start (it only ever removes the label). Replayed on the real mailbox: 156 → 0. Unit 8 (11 with the attachment
+> tests), tsc clean, email-ingest smoke green, 13/13 mutants red (one survived first: the recheck without the owner's
+> address — case added). LIVE after the 22:41 restart: 0 labelled, the Cockpit shows only its three sample cases.
+> Factory's Email page still shows the whole mailbox: it IS the same Google account; a separate Factory mailbox needs a
+> different account connected there. Test data REMOVED on the user's yes: both test files (and their Brain
+> copies), the Factory test chat, and my turns in two older test chats I had appended to (Factory "f", the Corporate
+> project check chat) with their runs and the summaries they produced — only the record of the rejected test draft is
+> left in Factory's approval history. (The "Kestrel-5" rows in Corporate are an e2e check of 2026-10-06, not this.) RULES: a runtime that serves one product per process must say which on /health, or a start script
+> counts the wrong one as up; when one mailbox is connected to two products, the second index must trickle; type-check
+> harness tests before shipping them to the box build. Committed 2026-11-27 as a0bd98d0 (Factory on the harness) and a478ac41 (the
+> drawing intake); the gateway package itself is in SHINRAI-HARNESS.
+
+> 🟢 **2026-11-27 (later) OLD TRANSCRIPTS WERE NEVER LOOKED AT FOR A NEXT MEETING; A MEET CODE WAS A MEETING'S NAME; THE
+> BRAIN AND FILES NAMED ONE TRANSCRIPT TWO WAYS.** Found by reading the live rows after this morning's work. (1) The
+> next-meeting look ran only when a transcript was first INDEXED, and the catch-up listed only transcripts the Brain did not
+> hold — so the 23 Nov transcript (indexed before the look existed) was never looked at, and a look that found the fast model
+> away (nothing stored) was never tried again. Now the catch-up looks at every Corporate transcript with no `follow_up` that
+> is under a week old (`listTranscriptRowsWithoutFollowUp`, `followUpDue`), one at a time. (2) A Meet recording that matched
+> no calendar event was named by its file name: `meet-tcg-jbwk-bqv-2026-11-23 — transcript (23 Nov 2026).md`, and a
+> follow-up drafted from it would have been titled the same. Now "Google Meet <code>" (`readableMeetingTitle`, the
+> recorder's and Projects' own wording). (3) The Brain titled the 31 Oct transcript "recording-1793339589309" while Files
+> called it "meeting test": the Brain copy is now titled from the same meeting (`transcriptTitle(…, meetingTitle)`).
+> Documents carry `doc_version` (now 2); the catch-up rewrites every older one and re-indexes it when the Brain holds it.
+> LIVE after the 16:29 restart: "3 transcript(s) indexed"; Files shows "Google Meet tcg-jbwk-bqv — transcript (23 Nov
+> 2026).md"; the Brain's titles are "Meeting transcript: meeting test / Google Meet tcg-jbwk-bqv / orion-review"; the 23 Nov
+> transcript's look stored `none` (it names no day or time); the two older than a week are left alone. FOUND WITH IT, MY
+> MISS THIS MORNING: `interrupted-jobs.smoke` (in the chain) looked the resumed transcript up by its old name
+> `transcript:<meeting>` — red since the rename; it now finds it by meeting id and checks its (Japanese) document name. No
+> product code looks transcripts up by name. Also: tests that index a meeting transcript could reach a real model (the
+> default 127.0.0.1:8003 is the box tunnel on the laptop; nothing listens there on the box) — the catch-up and the index take
+> a stand-in (`followUpDeps`), the document and Brain smokes set `SHINRAI_MEETING_FOLLOW_UP=0`. Tests on the box: Core unit
+> 2,978/0, the whole `npm test` chain green, tsc clean; 15/15 mutants red (2 survived first: the test transcripts had no
+> document, so the document backfill re-indexed them and started the look itself — they now have a current document).
+> SEEN, NOT FIXED: GBrain reset two email /index connections today (`read ECONNRESET`, one on a fresh connection seconds
+> after Core started; nothing in gbrain.log); both threads were indexed on the next pass, 0 pending. RULES: a look that runs
+> on a FIRST event must also be reachable for rows made before it existed; when a fix changes what a stored document says,
+> version it, or the rows written before it keep the old text forever; after renaming rows, search the tests for lookups by
+> the old name. Deployed: Core 16:29. Committed 2026-11-27 as 3a70578b.
+
+> 🟢 **2026-11-27 THE BRAIN HELD 26 FEWER DOCUMENTS THAN FILES SAID; A MEETING NOW LEAVES A DOCUMENT AND A NEXT-MEETING
+> DRAFT.** User: "make the brain work properly … transcription should make a document, go to files and projects, and if
+> there is a next meet date and time then schedule". (1) BRAIN: 26 of the operator's `done` documents were in no index —
+> uploads from August (résumé, JDs, reports, the JA test PDFs) indexed into an earlier deployment's Brain before this
+> one's existed, plus 2 attachments taken out as spam whose rows still said done. Files still previewed their text:
+> `documentText` falls back to the row's own copy, so nothing showed the gap. `lib/brainReconcile.ts` (retry sweep, 2 min
+> after start then every 30 min) asks the Brain per document (`gbrainClient.documentInBrain`, no fallback; "cannot tell"
+> stops the pass) and reads a missing one again from its original through the normal job; spam rows now say so. LIVE:
+> 158 checked → 24 re-read, 2 spam, 1 without an original → 153 of 153 in the Brain, index coverage 71 → 76 %. FOUND
+> WITH IT: sending 24 at once overloaded the box's OCR (3 replicas at 76–194 % CPU, 9–12 GB each): pages waited behind
+> each other (82 s for one) and LiteParse's own OCR request gave up ("error sending request for url …/ocr", 34 pages in
+> `ingest.log`) → those documents read without image pages, `ocr_pending` re-reads them — now 8 a pass. LiteParse 2.0.7
+> exposes no timeout. CORRECTION, same day: I first said the balancer's "down" made the parser skip OCR; the parser never
+> reads that health. What reads it is the box bring-up: `start()` curls /health with a 3 s limit and, on a miss, starts the
+> service AGAIN — a second `run_replica.sh` loop on a busy replica's port fails "address in use" forever (5–6 in each
+> replica log). FIXED: the balancer counts a replica holding pages, or one that answered a page in the last 120 s, as
+> busy, not down, and never health-checks one holding pages (`backends_busy`; 10 s check otherwise); a replica's /health
+> is `async` (no worker thread); `start()` never starts a service whose port is listening (`[busy]`). Measured on the box,
+> 9 dense pages at once: balancer "healthy, 3 up, 3 busy" in 2–3 ms while replica 8830's own /health took 30 s; pages
+> 61–133 s each. Tests: balancer 16 (3 new), bring-up 31 (1 new, runs the real helpers on Linux), 5/5 mutants red.
+> Deployed: balancer.py + server.py on the box (old copies `.bak-20261127`); the balancer restarted (DOWN ~3 min — my
+> `pkill -f` inside `ssh '…'` killed its own shell before the start ran; no document was read in that window); the
+> replicas take the new server.py at their next self-restart; the bring-up script is piped over on every run. (2) TRANSCRIPT DOCUMENT: Files hid every transcript; now each meeting transcript row carries a Markdown
+> original `<id>.md` beside its `.json` (`lib/transcriptDocument.ts`: header — date from the calendar event, length,
+> speakers, language — then one paragraph per turn with time and the given names), is renamed `<meeting> — transcript
+> (<day>).md` after its event, and Files lists it in Transcripts (`frontend/src/lib/filesShown.ts`; badge from
+> `meta.brain`). ONE row: the Brain copy and citations unchanged (a separate document would index every passage twice).
+> Written before every index (first, catch-up, rename); old transcripts backfilled (`listTranscriptRowsWithoutDocument`).
+> LIVE: the 3 transcripts in Files, one named after its event ("meeting test"), the viewer shows the document. (3) NEXT
+> MEETING: `lib/meetingFollowUp.ts`, Corporate, once per transcript text: only lines naming a day/time go to the fast model
+> with a printed 2-week calendar; code checks the quote is in the transcript, the weekday, "tomorrow", the clock time,
+> future, ≤ 120 days; a pass becomes a Core-signed `calendar_create_event` DRAFT (nobody invited, notes quote the
+> transcript, valid until the start, ≥ 1 h ≤ 14 days — the email suggestions' 15 min would expire unseen) + a calendar-chat
+> note. Live on the real fast model (a DB copy), 2 × 4 cases all right after two fixes it found: the model quoted "S1:
+> Right, let's…" (label now stripped) and offered titles like "Next Meeting" (now `<meeting> — follow-up` / `（次回）`).
+> (4) Projects: meetings already reach them through the sorter (meeting items carry transcript text + Brain ids).
+> Tests on the box: Core unit 2,973/0, page 701 (19 skipped)/0, tsc clean (page: only the pre-existing trajectoryView
+> test errors), smokes green; 22 mutants red (1 survived first: the store guard flagged a handle named `h` — renamed).
+> PRE-EXISTING, NOT TOUCHED: `meeting-transcript.smoke` (local-first writes, Core reads), `workspace-projects.smoke` (401).
+> RULES: a status the system wrote once ("done") must be checked against the store it claims, or a migration leaves it
+> lying; a fallback that fills a gap silently also hides it; a repair that queues work must trickle it into a shared
+> service. Deployed: Core 14:33, page server (box build). Committed 2026-11-27 as 3a70578b.
+
+> 🟢 **2026-11-26 (night) A PROJECT'S REPLIES ARE CITABLE SOURCES; CORE NO LONGER RE-CLASSIFIES THE WHOLE MAILBOX EVERY
+> 3 MINUTES.** (1) Every sync tick spent 10–20 s of Core's loop (once 45 s) recomputing all 6,937 threads' inbox
+> classification. Two causes, measured: the header backfill found the same two threads every tick (a draft later sent under
+> a new id stays stored with no headers and Gmail no longer lists it), fetched them, counted progress and dropped the WHOLE
+> mailbox's cached classifications; and the warm-up's newest-message lookup read every message of the namespace (bodies
+> included) per 100-thread chunk — 110 ms a chunk, ~70 chunks. Now an unlisted stored message is read-as-nothing (as a 404
+> thread already was), only the threads read are dropped (`smartCache.forgetThreadClassifications`; a change in who the owner
+> writes to still reaches every thread through the correspondents' version in the key), and the lookup is a CROSS JOIN driven
+> from each thread (`mapLatestMessageIdsForThreads`, same rows, 112 → 2 ms per 100; plan pinned by a test). On a copy, a warm
+> pass over a cached mailbox 15.2 s → 2.1 s. LIVE after the 21:04 restart: the two threads left the queue on the first
+> tick; the ticks after it (one with new mail) log no warm-up at all (under 1.5 s; was 10–21 s every tick). (2) The replies list of the evening entry is now part of the turn's numbered
+> sources (`projectReplies` + `withProjectReplies`, after the Brain's excerpts, inside its fence, each [n] an
+> `email-thread-…` citation checked against its own text); mail-server "not delivered" notices are not replies (2 of 15
+> places). LIVE, 3 runs: BrowserOps, Lyzr, Snapvibr cited to their own replies, supported (run 3: 7 of 7 supported; before
+> almost every chip read unsupported/partial and one run called tndrr's assignment round a rejection). STILL WRONG: Galoy
+> called a rejection in 1 of 3, listed-but-"no rejection" in another; Grow2Grab listed that way once (9B, not inputs).
+> (3) An address is read whatever atext comes before its @ (`careersY2xtaWNyb21lZC5jb20=@naukri.com` was "unknown sender";
+> 2 of 14,743 headers). FOUND, NOT CHANGED: a naukri walk-in alert for a biomedical job was filed into the project on
+> 23 Nov (model "yes"), and 18 bounce threads of the user's applications are filed (they are those applications; fine).
+> The backlog pass finished: 482 items, 0 suggestions left, 8 declined (all reasonable). Pre-existing, not looked into:
+> `tests/workspace-projects.smoke.mjs` gets 401 on create (auth; none of these files). Tests on the box: Core unit 2,951/0,
+> tsc clean, projects/calendar-citations/date-check/email-ingest/email-brain-catchup/sync smokes; 20 mutants red (2 first
+> survived or did not apply: the outer join without the namespace — test now pins the index — and a heredoc-mangled spec).
+> RULES: a retry queue must remove what can never succeed, or "progress" repeats for good; invalidate the entries a change
+> touched, not the namespace; a fact shown to the model must be citable, or the chips beside correct answers say
+> "unsupported". Deployed: Core restarted 21:04. My test chats were removed from the project (user's yes). Committed 2026-11-27 as 3a70578b.
+
+> 🟠 **2026-11-26 (evening) A PROJECT CHAT SAID "NO COMPANY REJECTED YOU" — FOUR HAD. NOW IT NAMES THREE, AND THE
+> PROJECT HOLDS WHAT ITS SORTER LEFT WAITING.** Asked from "Internship applications" ("Which companies rejected my
+> application this month?"), the chat searched `rejected`, then `not selected | not shortlisted | …`, and answered none.
+> Lyzr, Snapvibr, BrowserOps and Rocketlane had said no, in words like "won't be able to take your application forward".
+> FOUR CAUSES, each measured on the real mailbox. (1) The project chat reads only what is IN the project, and 313 emails
+> sat as suggestions for good: a run may ask the model about 12 items, the first Find everything asked about 12, and a
+> suggestion is never looked at again. Each sweep now spends what is left of its budget on suggestions inside the model
+> band, newest first (`sorter.checkSuggestions`). Asked about 31 by hand, the model was right about all 31; on a copy of
+> the database 37 runs filed 311 and declined 5 (~5 of the 311 are course / programme announcements). LIVE: running
+> since 18:34 — Lyzr's and BrowserOps' threads filed in the first run; 164 → 247 emails by 19:05, 12 more a run (~231 left). (2) The model's
+> "no" left no row, and the next sweep's rules-only pass suggested the item again 3 min later: now an automatic removal
+> (`store.declineAutomatically`, source `model`, event `declined`), never touching a filed or person-decided item.
+> (3) Lyzr answered from janani@lyzr.com in a thread of its own, to an application sent to hiring@lyzr.ai: new rule,
+> "from an organisation you wrote to in this project" 0.6 (`match.orgOf`: the domain's own name, shared mail services
+> and no-reply senders excluded; only addresses the user wrote to). On the mailbox: 6 threads, all the project's
+> (6 Razorpay receipts dropped by the no-reply rule). Rocketlane stays out — that application was for a job.
+> (4) Even with the mail in the project, the chat answered from the overview's TITLES with no tool call ("Update on
+> your application – Lyzr AI" = "a confirmation"), and the Brain cannot find a rejection by meaning (Lyzr's reply scored
+> −7.6 for the question, below unrelated threads; chunking and the rerank cap made no difference). Project turns now get
+> `projectRepliesBlock`: the latest message of the 15 newest threads someone else wrote, sender, day and 400 chars,
+> fenced as data (page context is capped at 6,000 chars, so not there). LIVE, 3 runs: BrowserOps, Lyzr, Snapvibr named
+> with their reasons every time (before: none, twice). STILL WRONG: Galoy listed as a rejection every time (its last
+> mail asks about a missed meeting — a thread waiting for a reply), Grow2Grab once (it invited an interview). Tried and
+> NOT kept: "report what each message says, not what it might imply" in the block's header — Galoy stayed 3/3 and one
+> answer listed every company first. Also: email search takes `a | b` / `a OR b` as alternatives (`lib/searchQuery.ts`,
+> each still as written; plain words unchanged), and an empty search says it is no evidence of absence and to read the
+> thread list (gateway + Hermes, same words); the calendar block's titles can no longer close its fence. Deployed:
+> Core (18:57), harness gateway rebuilt on the box, Hermes `email_tools.py` on the box (old copy beside it). Tests on
+> the box: Core unit 2,945/0, tsc clean, project/read-scope/routes/turn-memory/calendar-citations smokes, gateway 49,
+> Hermes 32; 38 mutants red (2 survived first: a filter the band made redundant — removed; capital OR — test added).
+> RULES: a budget per run must have a way to finish what it could not reach, or the remainder is decided by nobody;
+> a model's "no" must be stored or the next rules-only pass undoes it; a list question over a set ("which companies…")
+> is not a top-k retrieval question — give the model the set's recent content, or it answers from titles. My test
+> chats ("bring-up check", "Which companies…") are filed in the project — the user may remove them. Committed 2026-11-27 as 3a70578b.
+
 > 🟠 **2026-11-26 CORPORATE ANSWERS: THE CALENDAR REACHES THE TURN, A CITATION MUST HOLD ITS CLAIM, MAIL INDEXED AS RAW
 > HTML IS INDEXED AGAIN.** After the user reconnected Google, "When is my Arkadhi interview?" was answered "I cannot find
 > any information" beside the event in the synced calendar, then listed unrelated retrieved mail with [n] chips all reading
@@ -25,17 +212,25 @@
 > Google interview?", the 9B said "Yes"). LIVE: both questions answered right. (2) `verifyCitations` checked only that the
 > number named a source: now the claim's words must be in it (`claimSupport`, ≥ 0.4 supported, ≥ 0.2 partial), measured on
 > stored eval answers — right e-mail 1.8–2.1% unsupported, closest wrong document 58–67% (was 100% supported for both);
-> not when a tool ran. (3) A text part that is really an HTML page was converted only for mail indexed after that fix:
-> `email_brain_index.text_format` (+ `EMAIL_BRAIN_TEXT_FORMAT`) re-queued 1,532 of 6,916 threads once; 25 per tick (~3 h),
-> re-indexed ones checked clean. (4) The grounded task's no-answer line now says not to list, summarise or cite excerpts
-> that do not answer: on 37 held-out no-answer questions listing 10 → 5, refusals unchanged — **the 132 answerable
-> questions are NOT measured yet (the VPN dropped mid-run): run `corporate_rag_eval.mts --phase answer --results
-> results-directive-new` on corporate-rag-ho and compare with `results-directive-base` (91.7% correct); revert that one
-> line in `turnGates.ts` if it drops.** RULES: a check that can only say yes is not a check — measure it on a known-wrong
+> tool turns included (first left out; a live project turn with 3 tool calls then showed mismatched sources at 100%).
+> (3) A text part that is really an HTML page was converted only for mail indexed after that fix:
+> `email_brain_index.text_format` (+ `EMAIL_BRAIN_TEXT_FORMAT`) re-queued 1,532 of 6,916 threads once, all re-indexed clean.
+> The mail catch-up now runs 100 a pass and keeps passing while batches come back full (≤ 50 a run), and the Gmail poller
+> starts it without waiting (it used to hold the mailbox's tick): the last 490 took 3 min (was 25 a 3-min tick, ~3 h),
+> Gmail sync unaffected; `email-brain-catchup.smoke` 10, 3/3 mutants red. (4) Tried and NOT kept: two longer no-answer lines in the grounded task ("do not list /
+> describe the excerpts"). Held-out: listing in refusals 10 → 5, accuracy unchanged (91.7 → 92.4%), but answers carrying
+> a citation 96.2% → 83–84% — any sentence added there drops the closing [n]. `turnGates.ts` is unchanged; Core restarted on
+> it. (5) Search speed: GBrain's reranker on the box read 50 passages × 4,000 chars (7.7 s mean, p90 12.8 s on the real
+> mailbox); `SHINRAI_GBRAIN_RERANK_MAX_CHARS` (new, read when used) = 2000 for the laptop GBrain → 4.8 s / 6.7 s, both
+> labelled eval sets unchanged (pool 30 or 1,200 chars were faster and lost questions; corporate_rag_result.md round 5).
+> The header search's e-mail query also searched `body_html` (283 MB) synchronously on Core's loop (2–6 s, 237 of 244 HTML-only
+> hits were markup): now text only, newest first via `inbox_messages_ns_sent` (6–300 ms). Header search 10–19 s → 2–7 s with
+> Brain results. Also fixed a 1-in-6 flaky rubric test (equal timestamps ordered by a random id; now rowid). Unit 2,933/0,
+> GBrain backends 129, bring-up 30, 5/5 mutants red. RULES: a check that can only say yes is not a check — measure it on a known-wrong
 > case (here: the same claim against another document); an eval judge model is not a stable refusal counter — count
 > refusals deterministically; a fix to how data is stored must also reach the data stored before it. Tests (all on the
 > box): unit 2,932/0, tsc clean, `calendar-citations.smoke` 4 (in the chain) + 10 related smokes green, 17/17 mutants red.
-> NOT COMMITTED.
+> Committed by the user at 13:38 while the trial wording was in `turnGates.ts`; its revert and the round-4 notes are not.
 
 > 🟢 **2026-11-24 FACTORY: A FORMED PART IS ANY SECTION, NOT AN L — ONE GENERAL SHEET-METAL BUILDER (`kernel/factory_kernel/sheet_form.py`).**
 > Every bent part was hard-wired as a single 90° L at every layer: the constraint graph wrote a fixed six-point polygon,
@@ -517,7 +712,16 @@
 > guess that the grid step moves to the printed 90 × 56. Tests: 18 new; with the related ones 64 pass; on the old
 > code every new check fails. RULE: a guard that tells shapes from bores must read sizes from the attribute as well
 > as the type; a question that can return one answer per id cannot return a group the sheet prints as `n-φ`.
-> NOT YET: mutants, deploy, re-sweep.
+> Mutants: 15/15 red. DEPLOYED to .206 and re-swept (load 3–10 by then): HT ok — 6 holes, no errors, the Ø25.4 bore
+> at (75, 45), the four Ø5 `pitch_centred` at 30/120 × 17/73, part 2's Ø10 (log: "located 5 feature(s) … h1, h3_1 ..
+> h3_4"); RK, 7131, 7013, 1823 ok; KS-452 ok, 308 × 170 + 308 × 308, 42 holes, no errors (it timed out in the first
+> sweep, at load 22: the other session's harness build at 500 % and another person's job); the hand sketch unchanged
+> (the known gap). 🔴 THE SADDLE PHOTO BUILDS NO SOLID ON .206, three runs, before any model call:
+> `service_unavailable` — ingest answers 503 because LiteParse's request to the OCR fails ("error sending request
+> for url …/ocr") while the OCR server spends ~110 s on this 7306 × 5189 photo (an orientation sweep 0/90/270, then
+> the Latin re-read; `logs/ocr3.log` 21:37:26 → 21:39:15). The same rendered page sent straight to :8829 answers in
+> 11.6 s. Not this change (it never reaches the model); on .53 it passed. NOT FIXED: it is in the OCR/ingest lane,
+> whose files carry another lane's uncommitted changes.
 > The R corners (①'s four R5, ②'s two R3) are built square. RULES: a sweep that does not ask whether a solid was
 > built cannot see the worst outcome there is; a part that has nothing to build must not speak for the document;
 > what a check said about a shape goes when the shape is replaced. (Committed as 0f184ec2 on branch 2026-11-27.)

@@ -106,12 +106,22 @@ Each signal gives a score 0..1 and a reason the user can read. Scores combine as
 | Name or keyword only in the body / transcript text | 0.6 | "mentions ‘Orion’ in the text" |
 | **People** — a participant or attendee listed in the project's people | 0.8 | "from priya@acme.com" |
 | A participant who appears in two or more of the project's items (never the user's own address) | 0.5 | "priya@acme.com is in 3 items" |
+| … else a participant from an **organisation the user wrote to** in the project's mail (the domain's own name: `hiring@lyzr.ai` and `janani@lyzr.com` are both "lyzr"; never a shared mail service or a no-reply sender) | 0.6 | "from lyzr.com: you wrote to hiring@lyzr.ai in this project" |
 | **Brain match** — the project's name, keywords and description searched over the new item's text (reranker score) | ≤ 0.7 | "content matches the project" |
 | **Model check** — only for items between 0.45 and 0.75: the fast model on the server answers yes/no and why | 0.85 / 0 | the model's one-line why |
 
 - **≥ 0.80** and the project's auto-sort is on → **added** (source = strongest signal).
 - **0.50 – 0.80** → **Suggested**, one click to accept or dismiss (dismiss = removed).
 - Below → nothing.
+- The model's **no** is kept (an automatic removal, source `model`, event `declined`): not filed, not suggested, not
+  asked again. Before 2026-11-26 it left no row, and the next sweep — which re-scores the week's items on the rules
+  alone — suggested the item again three minutes later. A person can still add it.
+- A run asks the model about at most 12 items. **Suggestions still inside the model band are asked about in later
+  runs** with what is left of each run's budget, newest first (yes files the item, no withdraws the suggestion). Found
+  2026-11-26: the first Find everything asked about 12 and left 313 as suggestions for good, and a project page's chat
+  reads only what is in the project, so asked "which companies rejected me" it saw one rejection of four. Measured on a
+  copy of the mailbox: 37 runs cleared the backlog (~10 s each), 311 filed and 5 declined — about five of the 311 were
+  course or programme announcements; asked about 31 by hand, the model was right about all 31.
 
 **When it runs:** a sweep every 3 minutes over items new or changed since the last sweep (mail sync, uploads,
 transcripts, minutes, chats all land as rows, so one sweep catches every source without hooks in each pipeline), and
@@ -131,6 +141,20 @@ extended) are offered as "Create project ‘…’ with these N items".
   exists in this namespace, grounds the answer **only in the project's documents** (GBrain `/search` gains
   `document_ids`; more than its cap are searched in batches and merged by reranker score) and adds a fenced overview of
   the project's items (titles, dates, people) as page context. The chat itself joins the project.
+- **The newest replies** (2026-11-26): the turn's numbered sources also hold the latest message of each of the
+  project's 15 newest threads that someone else wrote (not the user's own mail, not mailings, not a mail server's
+  "not delivered"), with who wrote it, when, and its first 400 characters — after the Brain's own excerpts, inside the
+  same fence, each its own [n] whose chip opens the thread (`projectReplies` + `withProjectReplies`). Titles alone were
+  not enough: asked "which companies rejected my application this month?", the chat called "Update on your
+  application – Lyzr AI" a confirmation without a tool call, and the Brain's reranker does not connect "rejected" with
+  "we won't be able to take your application forward". First shown as an unnumbered list: the three rejections named
+  every time (before: none), but each [n] beside them pointed at an unrelated excerpt and read unsupported, and one run
+  called tndrr's assignment round a rejection. As numbered sources, 3 runs: BrowserOps, Lyzr and Snapvibr cited to their
+  own replies, supported (run 3: 7 of 7 citations supported). Still wrong: Galoy (a missed meeting) called a rejection
+  in 1 of 3 and listed while described as "no rejection" in another; Grow2Grab listed that way once.
+- **Email search** in a project turn (and everywhere): `a | b` and `a OR b` are searched as alternatives, each as
+  written; a search that finds nothing says that is no evidence there is no such mail, and to read the newest threads
+  instead.
 - **Summary:** on demand, the genius model writes a short status (where it stands, recent activity, open questions,
   next steps) from the project's most recent items, saying how many it read; stored with the project.
 

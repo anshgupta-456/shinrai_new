@@ -321,6 +321,12 @@ On failure: recording row updated `status: failed`, `reason` truncated to 200 ch
 - `projects/shinrai/BE/src/routes/meetings.ts` (lines 68–85 fail path; 112–174 success path)
 - `projects/shinrai/BE/src/lib/gbrainClient.ts` (`index()` — referenced at meetings.ts:162–171)
 
+**After the transcript (2026-11-27):** every index of a meeting transcript (`lib/transcriptBrainIndex.ts`) first writes
+the row's Markdown document (`lib/transcriptDocument.ts`: Files → Transcripts, `<meeting> — transcript (<day>).md`),
+then looks once for an agreed next meeting and leaves a `calendar_create_event` draft in Approvals
+(`lib/meetingFollowUp.ts`). The meeting itself reaches projects through the sorter's sweep (`lib/projects/catalog.ts`
+meeting items carry the transcript's text and Brain ids). Details: `docs/pipelines/ingest.md` → Transcripts → Brain.
+
 ### 4.6 Transcript UI
 
 **SyncedTranscriptPanel:**

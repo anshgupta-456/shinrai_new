@@ -314,22 +314,60 @@ The first version judged only the sentence before a marker and called 32% of cor
 sentence before a marker is often a pointer (*"These details are found in the email forwarded by…"*) with the facts above
 it. The claim is now that sentence or everything written since the previous marker (a list item stands alone), and figures
 count as words. The thresholds were picked on the dev set and held on the held-out set. Not judged by words: claims with
-fewer than two words to check, an English claim about a Japanese source or the reverse, turns that used a tool.
+fewer than two words to check, an English claim about a Japanese source or the reverse. (Turns that used a tool were
+first left out too; live, a project turn with 3 tool calls then cited sources that did not hold its claims at "Supported
+100%". The page shows this turn's source n under [n] whatever the model meant, so tool turns are judged the same way.)
 
-**2. The no-answer wording.** The grounded task's last line became *"If no excerpt answers the question, say so plainly in
-one sentence. Do not list, summarise or cite excerpts that do not answer it."* Held-out, 37 of the 44 questions the corpus
-cannot answer (the VPN dropped before the other 7 and before the 132 answerable ones). The judge model is not a stable
-measure here: two refusals that were *abstained* before came back *incorrect* with the same meaning. Counted
-deterministically (the opening-sentence refusal test of `citationLadder.isRefusal`):
+**2. The no-answer wording — tried twice, not kept.** The grounded task's last line was lengthened to tell the model not to
+go on after saying that no excerpt answers: (a) *"…say so plainly in one sentence. Do not list, summarise or cite excerpts
+that do not answer it."*, (b) *"…say so plainly in one sentence and stop there: do not go on to describe the excerpts."*
+Held-out set, all with the same retrieval, temperature 0. The judge model is not a stable refusal counter (two refusals
+judged *abstained* before came back *incorrect* with the same meaning), so refusals are counted with the opening-sentence
+test of `citationLadder.isRefusal`:
 
-| Same 37 questions | Refusals | …that go on to list | …that cite [n] | Characters after the refusal |
+| Wording | Refusals (of 44 unanswerable) | …listing excerpts | …citing [n] | Chars after the refusal | Correct (132 answerable) | Answers with a citation |
+|---|---|---|---|---|---|---|
+| Unchanged | 39 | 10 | 15 | 353 | 91.7% | **96.2%** |
+| (a) | 32 of 37 run* | 5 of 37 | 9 of 37 | 284 | 92.4% | **83.3%** |
+| (b) | 39 | 5 | 9 | 285 | 92.4% | **84.1%** |
+
+\* the VPN dropped after 37. Both halve the listing in refusals and leave accuracy where it was (3 verdicts change, the
+same 3 both times, net +1). Both also take the closing `[n]` off about one correct answer in eight (16–18 answers lose it,
+none gain one); the text is otherwise word for word the same. Since (b) never says "cite", it is not the word: any
+added sentence at the end of the grounded task moves the citation (the same finding as round 3's experiment). Not kept —
+an answer's own [n] is worth more than a shorter refusal; the stricter verifier (1.) marks what such a refusal cites.
+Results: `.dev-data/evals/corporate-rag-ho/results-directive-base/`, `results-directive-new/` (a), `results-directive-v2/` (b).
+
+## Round 5 (2026-11-26) — a faster rerank, and a header search that no longer blocks Core
+A Brain search on the operator's real mailbox took 8–15 s, almost all of it the reranker (bge-reranker-v2-m3 on the box's
+RTX 2060 SUPER) reading 50 passages of up to 4,000 characters; the header search gives the Brain 8 s, so it usually showed
+no Brain results. Settings measured with a second GBrain on :8212 over the same index (searches only): the real mailbox
+(16 realistic queries, `tenant-corp-0001`) for time, and both labelled sets (`--phase retrieve`) for quality.
+
+| Rerank: passages × characters | Real mailbox mean / p90 | Dev hit@1 (orig / rephr.) | Dev hit@8 | Held-out hit@1 |
 |---|---|---|---|---|
-| Before | 32 | 10 | 12 | 373 |
-| After | 32 | 5 | 9 | 284 |
+| 50 × 4,000 (was) | 7.7 s / 12.8 s | 97.7% / 96.3% | 100% / 99.1% | 96.2% / 93.9% |
+| **50 × 2,000 (kept)** | **4.8 s / 6.7 s** | **97.7% / 96.3%** | **100% / 99.1%** | **96.2% / 93.9%** |
+| 50 × 1,200 | 4.0 s / 4.8 s | 97.2% / 96.3% | 100% / 99.1% | 96.2% / 93.9% |
+| 30 × 4,000 | 5.1 s / 7.3 s | — | — | 96.2% / 94.7% |
+| 30 × 2,000 | 3.5 s / 4.5 s | 97.2% / 95.4% | 99.5% / 98.6% | 96.2% / 94.7% |
+| 30 × 1,200 | 3.1 s / 3.5 s | 96.8% / 95.4% | 99.5% / 98.6% | 96.2% / 94.7% |
 
-It halves the listing and does not change how often the model refuses; it does not stop it summarising in prose. **Not yet
-measured: the 132 answerable questions** (a wording change once cost ~2 points there, round 3). Results:
-`.dev-data/evals/corporate-rag-ho/results-directive-base/` (complete) and `results-directive-new/` (absent only).
+The cap alone costs nothing measured; cutting the pool to 30 drops a gold e-mail out of the candidates on the dev set
+(its losses are the same at 2,000 and 1,200 characters), and 1,200 characters moves one dev question off first place.
+On the real mailbox 50 × 2,000 keeps the same top document for 13 of 15 queries (the two that differ swap similar items:
+which month's HDFC statement, a transcript vs. its meeting's notes). Kept: `SHINRAI_GBRAIN_RERANK_MAX_CHARS=2000` for the
+laptop's GBrain (`ops/shinrai-laptop-plane-up.sh`); the code default stays 4,000 for larger GPUs. Live after the restart:
+16 searches mean 5.0 s (p90 6.3 s), rerank 3.7–4.6 s. A 1-minute VPN drop at 15:54 overlapped the end of the 50 × 1,200 dev
+run; its rank changes all came earlier, at normal latency.
+
+**The header search's e-mail part blocked Core.** `searchInboxMessages` ran a substring match over `body_html` too (283 MB
+of HTML against 35 MB of text on 7,370 messages) and sorted every row: 2–6 s, synchronously, on Core's event loop. Of 244
+messages that matched "interview" only in their HTML, 237 had it only in markup (links, tracking codes). Now: text only,
+read newest first through `inbox_messages_ns_sent` (tenant, product, sent_at) — 6–90 ms for a common word, ~0.3 s for one
+that is nowhere. Known loss: 7 newsletters whose text part is a stub and whose words are only in the HTML (the Brain lacks
+those words too, since it indexes the same text part). Header search live, warm: 2.0–7.0 s with Brain results every time
+(was 10–19 s, usually without).
 
 ## Retrieval vs a plain keyword search
 A BM25 keyword search over the same files (what "search the mailbox yourself" does) scored hit@1 **97.7%** on the dev

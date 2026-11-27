@@ -1,8 +1,9 @@
-# Corporate on Shinrai Harness
+# Corporate and Factory on Shinrai Harness
 
 Since 2026-11-15 the Corporate Assistant's agent runtime is **Shinrai Harness** (the separate `SHINRAI-HARNESS`
-repository) instead of Hermes. Education and Factory still run on Hermes. Core's code did not change: the harness
-serves the same HTTP contract Core already used, so the switch is one line in `projects/shinrai/BE/.env`.
+repository) instead of Hermes, and since 2026-11-27 the Factory Assistant's too (see "Factory" below). Education still
+runs on Hermes. Core's code did not change: the harness serves the same HTTP contract Core already used, so the switch is
+one line per product in `projects/shinrai/BE/.env`.
 
 ## Start everything
 
@@ -29,6 +30,46 @@ The key (`SHINRAI_AGENT_RUNTIME_KEY_CORPORATE`) is the same for both. After edit
 `SHINRAI-START.cmd`. The one command reads that URL: when it names `:8811` it starts the gateway on the box, adds
 `-L 8811` to the tunnel and lists `8811 harness-corp` in the plane table. Hermes Corporate keeps running on `:8801`
 either way, so rolling back needs only the line and a Core restart.
+
+## Factory
+
+Factory has its own gateway process: same code, its own port, key and RAM home, and Factory's own tools.
+
+```
+SHINRAI_AGENT_RUNTIME_URL_FACTORY=http://127.0.0.1:8815   # harness
+SHINRAI_AGENT_RUNTIME_URL_FACTORY=http://127.0.0.1:8805   # Hermes (roll back)
+```
+
+The key is Core's `SHINRAI_AGENT_RUNTIME_KEY_FACTORY` (never Corporate's). When the URL names `:8815` the one command
+starts `ops/shinrai-box-harness-runtime.sh ... up factory` on the box (`SHINRAI_GATEWAY_PRODUCT=factory`, home in
+`/run/user/<uid>/shinrai-harness-factory`), adds `-L 8815` to the tunnel and lists `8815 harness-fact`. Hermes Factory
+keeps running on `:8805` for rollback.
+
+| | Corporate (`:8811`) | Factory (`:8815`) |
+|---|---|---|
+| Read tools | mail, calendar, files, Brain | mail, files, Brain (no calendar) |
+| Write tools (drafts for approval) | reply, new mail, calendar create/update, minutes, task create/update, vault | reply, new mail, vault |
+| `clarify`, `agent_handover` | yes (handover to any page) | yes (handover to assistant, inbox, files, brain) |
+| Data every read comes from | Corporate's database and Brain | Factory's database (`.dev-data/factory/shinrai.db`) and Brain |
+
+The product is the gateway's, set at start; a run cannot change it. Core's read channel opens the store of the product in
+the read's header, so a Factory gateway reads Factory's mail, files and Brain and nothing else. The gateway's `/health`
+names its product, and the box script counts a gateway as up only when it serves the product asked for. Calendar,
+Meetings and Projects stay Corporate's (the user's decision, 2026-11-27): Factory's pages do not show them and its
+Assistant is not given those tools. Factory's mail and its document attachments reach Factory's own Brain
+(`emailIngestEnabled`); a picture attached to Factory mail is left to the drawing intake, which labels the thread for
+Cases (`attachmentForBrain`). Factory's backlog is indexed 100 threads a tick, not all at once, because its mailbox is the
+same Gmail account Corporate's index already holds and a full-speed backlog would hold the box's embedder for half an
+hour under every Corporate search.
+
+Checked 2026-11-27, all on the box: gateway suite 56 pass (Factory's tool set, its reads and drafts naming `factory`,
+an unserved product refused, a Factory gateway end to end with a model that asks for a calendar tool and gets no draft),
+9 of 9 gateway mutants red; bring-up 33 pass (one runs the real box script against a stand-in gateway that names the
+wrong product), Core `npm test` green (unit 2,980), Hermes home tests 14; 16 of 16 Core / ops / Hermes mutants red.
+Live through the Factory pages: a Factory file answered with sources, `email_list` returned Factory's own newest threads,
+an `email_send_new_draft` card landed in Factory's queue only (rejected, nothing sent), a `clarify` card was answered,
+the context meter and token lines showed, the Trajectory tab drew the runs; Factory could not find a Corporate-only
+file and Corporate could not find a Factory-only one, while each found its own.
 
 ## How a turn runs
 
@@ -303,7 +344,9 @@ planning and grounding plus the single model slot.
 
 ## Known limits
 
-- **Corporate only.** Education's grading and exam tools are not ported.
+- **Corporate and Factory only.** Education's grading and exam tools are not ported; the gateway refuses to start for it.
+- **Factory's attachments of mail already stored are not read.** Attachments are fetched when a thread is synced; the
+  4,772 Factory threads stored before 2026-11-27 have their text indexed, not their attachments.
 - **Pictures of scanned pages only.** Since 2026-11-17 the page pictures Core attaches reach the model (see "Scanned
   pages" above): at most 6 a run, JPEG or PNG. Anything over that, or that cannot be read as a picture, is left out
   and the model is told how many. You cannot attach a picture of your own to a chat message; that is a Core and page

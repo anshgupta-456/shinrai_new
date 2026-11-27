@@ -335,6 +335,10 @@ POST /agent/chats/:id/turn                                      [routes/chats.ts
     ├── actionsBlock .......... open actions (read-only)
     ├── calendarMatchesBlock .. calendar events the message names, local times
     │                           (Corporate, not in a project turn; lib/calendarMatches.ts)
+    ├── withProjectReplies .... a project turn only: the latest message of its 15 newest threads someone else
+    │                           wrote, 400 chars each, added to groundInBrain's numbered sources, each its own [n]
+    │                           (lib/projects/context.ts) — a list question ("which companies rejected me?") is not
+    │                           a top-k search: the reranker scored Lyzr's rejection −7.6
     └── episodic + handover ... prior turns, agent handovers
 ```
 
@@ -346,14 +350,19 @@ kanji runs). A capitalised name in the message ("Google", "Arkadhi") must be in 
 "Do I have a Google interview?", the model said "Yes". At most five events, upcoming first, each with its day, its
 times in the user's zone and how far that is from today.
 
+**Rerank cost.** GBrain reranks up to 50 fused candidates (`SHINRAI_GBRAIN_RERANK_POOL`) and the reranker reads the first
+`SHINRAI_GBRAIN_RERANK_MAX_CHARS` characters of each (default 4,000; the laptop plane passes 2,000 for the box's small GPU,
+measured with no loss — `testdata/evals/corporate_rag_result.md` round 5). Its time grows with both.
+
 **Citations** (`lib/citationLadder.ts verifyCitations`). A marker is checked three ways: its number must name a source
 of this turn, a figure beside it must be in that source, and — new 2026-11-26 — its claim's words must be in that
 source (`claimSupport`: distinctive words, figures, Japanese character pairs; the claim is the sentence it ends and
 everything written since the previous marker, or its list item alone). Before, every claim without a figure was
 "supported, 100%". The share decides: ≥ 0.4 supported, ≥ 0.2 partial, below that unsupported, and it is the score
 shown. Not judged by words (marker and figures only): a claim with fewer than two words to check, an English claim
-about a Japanese source or the reverse, and any turn that used a tool (tool results number their own sources). The
-measurement behind the thresholds is in `testdata/evals/corporate_rag_result.md`.
+about a Japanese source or the reverse. Turns that used a tool are judged too: the page shows this turn's source n
+under [n] whatever the model meant, so the chip judges that source (only the stale-number repair waits for a tool-free
+turn, since it renumbers). The measurement behind the thresholds is in `testdata/evals/corporate_rag_result.md`.
 
 ### 4.2 GBrain `/search` — the retrieval funnel
 

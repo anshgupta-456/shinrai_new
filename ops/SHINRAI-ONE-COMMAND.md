@@ -157,7 +157,9 @@ Limits worth knowing:
 | 8219 | document parsing (ingest) | tunnelled from the server's `:8209` |
 | 8211 | speech-to-text (ASR, CPU int8) | tunnelled from the server's `:8211` (since 2026-11-08) |
 | 8801 / 8802 / 8805 | Hermes corporate / education / factory | tunnelled from the server (`ops/shinrai-box-runtimes.sh`), stateless, homes in RAM |
-| 8811 | Shinrai Harness gateway — the Corporate assistant's runtime when Core's Corporate URL names it (`docs/HARNESS-RUNTIME.md`) | tunnelled from the server (`ops/shinrai-box-harness-runtime.sh`), stateless, home in RAM || 3011 → server 13011 | Core's runtime read channel (`/internal/read` only) | this laptop; reverse-forwarded to the server's loopback |
+| 8811 | Shinrai Harness gateway — the Corporate assistant's runtime when Core's Corporate URL names it (`docs/HARNESS-RUNTIME.md`) | tunnelled from the server (`ops/shinrai-box-harness-runtime.sh`), stateless, home in RAM |
+| 8815 | Shinrai Harness gateway for Factory — the Factory assistant's runtime when Core's Factory URL names it | tunnelled from the server (`ops/shinrai-box-harness-runtime.sh ... up factory`), stateless, home in RAM |
+| 3011 → server 13011 | Core's runtime read channel (`/internal/read` only) | this laptop; reverse-forwarded to the server's loopback |
 | 3001 / 3137 | Core BE / Core FE | local, this laptop |
 | 8420 / 8421 / 8422 | Factory API / render / compile | tunnelled from the server's containers (`ops/shinrai-factory-on-box.sh`; `SHINRAI_FACTORY_ON_BOX=0` for the old local docker) |
 
