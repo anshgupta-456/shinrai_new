@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +70,16 @@ DIRECT_OCR_MIN_CHARS = int(os.environ.get("FACTORY_DIRECT_OCR_MIN_CHARS", "20"))
 #: same sheet: upright found 7 of 11 target dimensions, the sweep found 9 (it recovered
 #: 550, 215 and 200, the three vertical ones).
 DIRECT_OCR_ORIENTATIONS = os.environ.get("FACTORY_DIRECT_OCR_ORIENTATIONS", "0,90,270").strip()
+#: How long ONE direct OCR request may take -- its own limit, not the ingest call's. MEASURED 2026-11-27 on the .206 box
+#: (CPU OCR shared with Corporate), the saddle photo rendered 7306 x 5189: 124 s upright with `auto`, 370 s with the
+#: 0/90/270 sweep. Under the 120 s ingest timeout this rescue shared, both timed out, ingest's own reader had already
+#: given up at ~60 s, and three runs of that drawing built no solid.
+DIRECT_OCR_TIMEOUT = float(os.environ.get("FACTORY_DIRECT_OCR_TIMEOUT", "600"))
+#: The rotation sweep is asked only when it can be expected to finish within this many seconds: the upright read's
+#: time times the number of quarter turns asked (MEASURED on that photo: 124 s upright, 370 s swept -- 3.0x for
+#: three). It is also the sweep's own time limit; when it is not met, the upright read stands.
+DIRECT_OCR_SWEEP_BUDGET = float(os.environ.get("FACTORY_DIRECT_OCR_SWEEP_BUDGET", "240"))
+_clock = time.monotonic
 #: How far the proportions READ may differ from the proportions DRAWN before the extent
 #: is called into question. Ordinary disagreement is a rounded dimension; a FACTOR is a
 #: different number being read as the outline.
@@ -250,26 +261,25 @@ async def direct_ocr_text(image_path: Path) -> str:
     Fail-soft by construction: this is a rescue path, and a rescue that can raise turns a
     degraded job into a failed one. The caller keeps whatever it already had.
     """
-    if not DIRECT_OCR_URL:
-        return ""
-    url = DIRECT_OCR_URL if DIRECT_OCR_URL.endswith("/ocr") else DIRECT_OCR_URL + "/ocr"
-    try:
-        async with httpx.AsyncClient(timeout=INGEST_TIMEOUT) as client:
-            form = {"language": DIRECT_OCR_LANGUAGE}
-            if DIRECT_OCR_ORIENTATIONS:
-                form["orientations"] = DIRECT_OCR_ORIENTATIONS
-            resp = await client.post(
-                url,
-                data=form,
-                files={"file": (image_path.name, image_path.read_bytes(), "application/octet-stream")},
-            )
-            if resp.status_code >= 400:
-                return ""
-            items = resp.json().get("results") or []
-    except Exception as exc:  # noqa: BLE001 — a rescue never costs the job
-        note_rescue_failure("direct_ocr", url, exc)
-        return ""
+    items = await direct_ocr_items(image_path)
     return "\n".join(str(i.get("text") or "") for i in items if i.get("text"))
+
+
+async def _direct_ocr_post(url: str, image_path: Path, orientations: str, timeout: float) -> list[dict[str, Any]] | None:
+    """One request to the OCR server: its items, or None when it refused. Raises on a transport failure."""
+    form = {"language": DIRECT_OCR_LANGUAGE}
+    if orientations:
+        form["orientations"] = orientations
+    # A long READ, never a long CONNECT: an OCR that is not there says so in seconds, as it did under 120 s.
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
+        resp = await client.post(
+            url,
+            data=form,
+            files={"file": (image_path.name, image_path.read_bytes(), "application/octet-stream")},
+        )
+    if resp.status_code >= 400:
+        return None
+    return list(resp.json().get("results") or [])
 
 
 async def direct_ocr_items(image_path: Path) -> list[dict[str, Any]]:
@@ -285,22 +295,32 @@ async def direct_ocr_items(image_path: Path) -> list[dict[str, Any]]:
     if not DIRECT_OCR_URL:
         return []
     url = DIRECT_OCR_URL if DIRECT_OCR_URL.endswith("/ocr") else DIRECT_OCR_URL + "/ocr"
+    turns = [t.strip() for t in DIRECT_OCR_ORIENTATIONS.split(",") if t.strip()]
+    sweep = any(t != "0" for t in turns)
+    # UPRIGHT FIRST, then the sweep only if it can finish: a page the box cannot sweep in time still gets read.
+    started = _clock()
     try:
-        async with httpx.AsyncClient(timeout=INGEST_TIMEOUT) as client:
-            form = {"language": DIRECT_OCR_LANGUAGE}
-            if DIRECT_OCR_ORIENTATIONS:
-                form["orientations"] = DIRECT_OCR_ORIENTATIONS
-            resp = await client.post(
-                url,
-                data=form,
-                files={"file": (image_path.name, image_path.read_bytes(), "application/octet-stream")},
-            )
-            if resp.status_code >= 400:
-                return []
-            return list(resp.json().get("results") or [])
+        upright = await _direct_ocr_post(url, image_path, "0" if sweep else DIRECT_OCR_ORIENTATIONS, DIRECT_OCR_TIMEOUT)
     except Exception as exc:  # noqa: BLE001 — a rescue never costs the job
         note_rescue_failure("direct_ocr", url, exc)
         return []
+    if upright is None or not sweep:
+        return upright or []
+    took = _clock() - started
+    expected = took * len(turns)
+    if expected > DIRECT_OCR_SWEEP_BUDGET:
+        print(
+            f"[factory] direct OCR: the upright read took {took:.0f} s, so the {DIRECT_OCR_ORIENTATIONS} sweep "
+            f"(~{expected:.0f} s) is skipped and the upright read kept",
+            flush=True,
+        )
+        return upright
+    try:
+        swept = await _direct_ocr_post(url, image_path, DIRECT_OCR_ORIENTATIONS, DIRECT_OCR_SWEEP_BUDGET)
+    except Exception as exc:  # noqa: BLE001 — the upright read stands
+        note_rescue_failure("direct_ocr_sweep", url, exc)
+        return upright
+    return swept or upright
 
 
 async def ocr_pages_direct_detail(pages: list[Path]) -> tuple[str, list[dict[str, Any]]]:
