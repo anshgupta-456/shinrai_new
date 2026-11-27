@@ -381,7 +381,146 @@
 > and flagged `outline_rebuilt`, ③ exact and now t3.2 (the sheet note, no `1t`), ④ 12.9 × 12.9 t3.2 with Ø8 at its
 > centre — 8 holes against the whole page's 9, which counted ①'s two slots at guessed positions (the crop's answer
 > did not list them) and silently set ② and ④ aside (verify 0.55 against 1.0: the honest flag on ②, L-018).
-> `FACTORY_STACKED_PARTS` NOW DEFAULTS ON (`0` reads such a page whole). NOT COMMITTED.
+> `FACTORY_STACKED_PARTS` NOW DEFAULTS ON (`0` reads such a page whole). (Committed and pushed as 9f28d8b0 / 0a7966a1.)
+> **2026-11-27 (later; user: "fix the issues") — ② IS READ EXACTLY, ON A SECOND LOOK.** ② is a 90 × 91.6 triangle
+> whose foot steps down 1.6 mm twice (`10 | 20 | 30 | 20 | 10`) and whose two sharp ends are cut off by 3 mm flats,
+> each `3` written on a little bracket; R3 at both. The first look refused it, for four measured reasons: its left
+> chain `90 | 1.6` "disagreed" with the right side's `1.6`, which dimensions only the right END; the coarse
+> simplification smooths the 25 px steps away (6 corners); the photo leans (the foot falls 0.058 px/px, the upright
+> side 0.043), so the foot's two levels overlap across the plate; and the whole-plate question never lists the
+> flats' `3`s (top `[]`, right `[1.6]`, while the right bracket alone reads `[3, 1.6]` 3/3). NEW
+> `plate_outline.second_look`, taken only when the first look refuses: simplify at 0.006 and drop any corner on the
+> line through its neighbours (a hand's wobble: ② had one, 3 px off a 120 px edge, on no tick); stand the outline
+> upright by its own edges (`edge_shear` / `deshear`: length-weighted median slope of the near-horizontal and of the
+> near-vertical edges, kept apart, since a hand rules each its own way); find the short brackets beside the ENDS of
+> the sides in pixels (`short_lines`: a straight line under 0.6 of the side, a stroke CROSSING it at both ends — a
+> numeral, or a `3` written touching the bar, crosses at most once — one end at an outline edge); and ask the model
+> for the numbers of THAT bracket, boxed in red on the plate (`boxed_b64`; a tight crop read the same, 3/3, but needs a
+> margin that fits where the numbers sit: ②'s `1.6` is 100 px right of its bracket, a title line 40 px above the
+> other). In every stitch now: a chain far shorter than the longest on its axis (< 0.5) has no vote on the side's
+> total (`axis_total`); a lone chain is believed when its own ticks run edge to edge (`spans_edges`); a short chain
+> is counted from the edge it is drawn at (`partial_anchors`); THE EDGE VALUES GO BY WHERE A CORNER GROUP IS DRAWN — a
+> group with a corner on a side takes that side's value, a group on no side takes no edge's value (the left chain's
+> `90` tick is drawn 15 px below the foot's upper level: the lower level's corners stood as near it as the edge, the
+> upper level's within a pixel); two drawn corners that read as one point refuse the outline unless one is a wobble.
+> In the IR: the model's R3 arcs are built square and said (`rounded_corners_square`, operator note EN/JA, carried
+> through the join); a repair recorded against the outline that was replaced (`arc_chord_repair`,
+> `outline_rebuilt_from_extent`, from which verify raises `outline_rebuilt`) goes with it. MEASURED on the real crop,
+> one reading given to old and new: ② 90 × 91.6 with exactly its 13 corners; ① and ③ identical to before (7 corners
+> + 3 × Ø8.2; 5 corners + 4 holes, 2 unplaced). No second look when an axis has no chain at all (seen live: one was
+> taken, with its model questions, for a part read with none). Tests: 10 new (vision) + 1 (kernel); 17/17 mutants red
+> (2 survived first: "both ends crossed" and "the nearest bracket only" each masked the other — the nearest rule
+> removed, since every bracket at an end dimensions something, and a decoy line added to the test sheet). Suites on
+> .53: kernel 1839 / 0, vision 1414 / 0 (the repo-layout tests apart; 3 of them are red on the unmodified image too).
+> 🔴 FOUND ON THE SWEEP, AND IT WAS LAST ROUND'S: with the numbered parts read apart (the default since 9f28d8b0)
+> the hand sketch stopped at `needs_clarify` and built NO STEP — the split-on A/B job of that round (2e72cf7d) too;
+> missed, because `eval/box_sweep.py` reads plates, holes and error codes from the IR and printed four right parts
+> and no error. Two causes: ⑤ is a pipe described in words under its number (`t1.6 x 16 x 16 x 760`), its crop read
+> `no_entities` + `complex_drawing`, and both the parent's per-page clarify and the join's copy of each IR's clarify
+> carried `no_entities` into the document — the one code `blocks_geometry` reads as "no solid to build"; and ②'s
+> `path_geometry_invalid` (raised by verify on the model's path before the outline lane replaced it) stayed. FIXED:
+> `factory_pipeline._clarify_of_parts` — a part that gave no body while another part of its page did keeps none of
+> its own clarify, in its IR too (the join still names it: `parts_without_body` -> `part_not_modelled`); a page read
+> whole is its only part and keeps every word, as does a page none of whose parts gave a body.
+> `plate_outline.without_replaced_outline_clarify` — what verify said of an outline the lane replaced
+> (`path_geometry_invalid`, `outline_rebuilt`, `outline_self_crossing`) goes with it, from the IR and from the part's
+> list. `box_sweep.py` now prints `step=yes/NO (status)` and fails a drawing that built no solid. Tests 5; 5/5
+> mutants red (one survived first: a page-was-split condition the body rule already implies — removed).
+> SWEEP on .53 after both fixes (deployed): EVERY drawing `ready` with a STEP — RK, 7131, 7013, 1823, HT, saddle,
+> KS-452 unchanged; the hand sketch 4 parts, no errors: ① 110 × 110 (notch, chamfer, 3 × Ø8.2), ② 90 × 91.6 (13
+> corners; live log "on a second look …, short lines top [3], right [3, 1.6]; 2 rounded corner(s) built square"),
+> ③ 110 × 110 (chamfer, 4 holes, 2 unplaced), ④ 12.9 × 12.9 + Ø8 — 8 holes; STEP volume 63,536.9 mm³ = the four
+> outlines × their gauges less their holes, to 0.1 mm³; clarify only `plate_from_chains_note`, `pages_modelled`,
+> `part_not_modelled` (⑤).
+> **THEN (user: "Yes, build it") — ①'s TWO DIAGONAL CUT-OUTS ARE PLACED BY THE CHAIN PRINTED ALONG THEM.**
+> `切抜 1.6×20×2`, on the diagonal from the notch's corner (11, 11) to the Ø8.2 at (90, 90), dimensioned by a chain
+> `10 | 20 | 30 | 20` drawn beside them — by hand, in TWO strokes at 6.4° and 1.9° off their axis, so no tick reader
+> could follow it. NEW in `plate_outline` (`slots_along_a_chain`, run after either look succeeds): PIXELS find the
+> slots (`drawn_slots`: closed thin shapes inside the outline — long ≥ 2.5 × wide, 0.08–0.4 of the plate; MEASURED
+> 117 × 32 and 114 × 38 px; the callout's leader, a long open stroke, is not one), the one axis through them
+> (`slot_axis`: centres on a line, each within 8° of it), the plate's KNOWN points on that axis (the stitch now
+> returns `known`: every corner and placed hole, px with mm — the notch corner 4 px off, the hole 9 px) and the
+> chain beside them (`chain_beside`: straight pieces within 10° of the axis, more than a slot's width off it, all on
+> one side; it runs from 7 px before the notch corner to 1 px past the far slot's end); THE MODEL, shown the chain
+> boxed in red, reads its numbers and the slot callout (`[10, 20, 30, 20]`, 1.6 × 20 × 2, three times in three); THE
+> STITCH (`place_slots`): the chain starts at ONE known point, and its positions are the slot ends in order along
+> the axis — accepted only when there are exactly two per slot drawn, the callout counts the slots drawn, every slot
+> spans the callout's length, no slot lies behind the start and the chain ends at the last slot; a chain read from
+> its other end is turned round; the direction in mm is through two known points on the axis, either side, never
+> the drawn angle (the sketch's own scales give 47.3° for 45°). The slots replace any the model drew
+> (`position_source: margin_pitch_chain`, so no `slot_position` note); the operator note says they are cut with
+> round ends (CadQuery `slot2D`; the sketch draws square ones), carried through the join. MEASURED on the real crop:
+> centres (25.142, 25.142) and (60.497, 60.497) = 11 + 20/√2 and 11 + 70/√2, 1.6 × 20 at 45°; ② and ③ find no slots
+> and are unchanged. Built on td-compile: the slots remove exactly 100.64 mm³ = 2 × 31.451 mm² (a 1.6 × 20 obround)
+> × 1.6. Tests 19 (vision) + 1 (kernel); 19/19 mutants red (one survived first: "slots on one line" can only be
+> tested with three slots — two define the line; case added). Suites on .53: kernel 1840 / 0, vision 1433 / 0 (the
+> repo-layout ones apart). SWEEP on .53 (deployed, live code = this tree): every drawing `ready` with a STEP; the
+> seven others' volumes identical to the run before; the hand sketch 10 holes and slots (8 + 2), its solid
+> 63,436.24 mm³ = the run before (63,536.88) less exactly the two slots' 100.64; slots in the joined IR at
+> (25.142, 25.142) and (60.497, 60.497), 1.6 × 20, 45°. The sweep's new "no solid built" check first fired on
+> five correct drawings: it stopped waiting when extraction ended, while the job was still `rendering` — it now
+> waits through `emitting` / `rendering` too (fixed in the tree; NOT on the box, see below).
+> 🔴 **2026-11-27 ~15:38 IST: `~/temp_data` ON .53 WAS DELETED — not by this session.** A second `saveenas` login
+> (pts/8, 15:26, from 192.168.51.121, an Antigravity IDE server active at 15:32) was on the box; the home folder
+> changed at 15:38; nothing this session ran removes it. Gone with it: the Factory's model files and llama.cpp
+> build (`shinrai-vlm` mounts `~/temp_data/models/qwen35-9b` and `llama.cpp/build/bin`), the build sources
+> (`src/`), `factory.env`, the compose files, every `factory_src_backup_*.tgz`, the sweep inputs and hand crops.
+> STILL RUNNING at 15:56: td-api (code in its image; jobs in a docker volume), td-compile, td-render, ingest, OCR,
+> and shinrai-vlm (its deleted files stay open until it stops). Any restart of shinrai-vlm, and any redeploy, fails
+> until the folder is rebuilt (`ops/shinrai-box-docker-services.sh` + `ops/shinrai-factory-on-box.sh`; the models
+> come from .206 through the laptop). NOT rebuilt: the user's call — someone may have removed it on purpose.
+> **REBUILT THE SAME DAY (user: "Yes, rebuild it").** `factory.env` and `compose.override.yml` exist nowhere else, so
+> they were read back from the RUNNING containers before anything restarted (`scratchpad/reconstruct_env.py`): the
+> compose file maps `KEY: ${VAR:-default}`, td-api holds each KEY's value, and only the 14 values that differ from
+> the compose defaults were written (600; values never printed) — the override sets the `td-*` names and images.
+> Proof: `docker compose config` from the rebuilt files gives td-api's 97 settings with 0 different and 0 missing.
+> llama.cpp source (commit 992cb503, 0 files off its git index) and the two model files (sha256 equal to .206's)
+> streamed .206 → laptop → .53 (~6 MB/s; 18 min for the 5.7 GB model). The sweep PDFs and sweep files re-uploaded
+> (md5 equal). The OCR balancer is the one file the OCR containers mount from the folder: the working tree's copy
+> carries ANOTHER lane's uncommitted change (busy-is-not-down health), so the copy the running balancer still had
+> open was written back instead (md5 equal) — the box runs what it ran. The llama-server build then FAILED from
+> fresh source: inside the build container llama.cpp cannot tell its own version, fetches the "latest" web UI from
+> Hugging Face, and that UI does not match commit 992cb503's asset list (the old .53 build had come with .206's).
+> Fixed: .206's `build/tools/ui/dist` copied into the source's `tools/ui/dist` (70 files, md5 equal; the build
+> uses it before any download), and `ops/shinrai-box-docker-services.sh` now refuses to build without it and STOPS
+> when the model server fails to build or start (it had carried on to OCR/ingest and printed OK).
+> 🔴 **THEN SOMEONE TOOK THE FACTORY OFF .53, DELIBERATELY.** Docker's own events: at 16:35:57 all nine of our
+> containers (td-api/render/compile, shinrai-vlm, -ocr ×4, -ingest) were killed and destroyed in one second — four
+> minutes after the restart, while this session was only reading files; at 16:45:50 the llama build container was
+> killed and this session's SSH connections were closed in the same second. The Docker daemon did not restart (up
+> since 2026-10-09), the box did not reboot (up 50 days); the second `saveenas` login (192.168.51.121, since 15:26)
+> was still on. Left as it stands, NOT rebuilt again: `~/temp_data` (as rebuilt: models, llama.cpp + UI, factory.env,
+> override, sweep inputs), the images (td-*, shinrai-ocr/-ingest) and the jobs volume; NO containers — the Factory
+> on .53 is DOWN. The Factory on .206 is up (td-api healthy, :8009 answering) with code from before 2026-11-27.
+> Whether to stay on .53 is for the user and whoever else uses that account.
+> **AT ~18:30 .53 REFUSED THIS LAPTOP'S KEY** (the same key still logs into .206): our line was taken out of the
+> account's authorized keys. **THE FACTORY IS BACK ON .206** (user: "Use .206 for now"; and "keep everything secret
+> like temp file": everything stays inside `~/temp_data`, now 700, every `factory.env*` 600 — one backup was 664;
+> throwaway containers `td-*`). Today's code deployed with `ops/shinrai-factory-on-box.sh` (wiring all ok); suites in
+> a throwaway container: kernel 1840, vision 1435 (red only the repo-layout tests). SWEEP on .206 (2060 SUPER + 3060,
+> about 2× slower than .53): RK, 7131, 7013, 1823 ok as on .53; the hand sketch identical to .53 (4 parts, 10 holes,
+> STEP); the saddle photo TIMED OUT (25 min at 100 % of one core in td-api after the outline step; it has timed out
+> on .206 before); HT 4 holes where .53 gave 6.
+> **HT ON .206, DIAGNOSED AND FIXED (user: "fix the HT holes").** The same model on this GPU listed NO features for
+> part 1: `90 → h1.center.x`, `56 → h1.center.y`, the same pair again on `h2` (sized nowhere), `h1.diameter 25.4`,
+> `h3.diameter 5`. Three steps then lost the part's holes: (1) the re-ask (`undeclared_features`) skipped every id
+> because each was described only by attributes — it took `h1.diameter` for a shape's `.w`/`.h` (`_size_kind`: a
+> size is a bore's however it is written); (2) the re-ask could bring back one hole per id, and `h3` stood for
+> `4-5φ` — it now asks for the printed `count` and takes a group only when every entry states the same count, there
+> are exactly that many, all inside the part, no two within a diameter, ids `h3_1..h3_n` (all or none); (3) the
+> named-hole fallback gave every id the SMALLEST size read, so the Ø25.4 bore became a Ø5 (`_own_diameter_mm`). And
+> the shared pair: one centre given to two holes, one of them unsized, is where neither is — parked once on the one
+> rectangle as `plate.d1` / `plate.d2`, the copies `*_superseded` (`ir_self_consistency.park_shared_centres`), which
+> is what .53's model wrote and `reconcile_grid_pitches` places. MEASURED on .206's model with HT's crop, twice per
+> wording: asked to "set count to the number printed" it listed four Ø5 entries with count 1 each; reworded ("count
+> is how many holes that id's callout prints …"), count 4 on all four, bore Ø25.4 at (75, 45), the four at a 60 × 30
+> guess that the grid step moves to the printed 90 × 56. Tests: 18 new; with the related ones 64 pass; on the old
+> code every new check fails. RULE: a guard that tells shapes from bores must read sizes from the attribute as well
+> as the type; a question that can return one answer per id cannot return a group the sheet prints as `n-φ`.
+> NOT YET: mutants, deploy, re-sweep.
+> The R corners (①'s four R5, ②'s two R3) are built square. RULES: a sweep that does not ask whether a solid was
+> built cannot see the worst outcome there is; a part that has nothing to build must not speak for the document;
+> what a check said about a shape goes when the shape is replaced. (Committed as 0f184ec2 on branch 2026-11-27.)
 
 > 🟢 **2026-11-23 (night) PROJECTS: ONE FOLDER PER PROJECT ACROSS MAIL, FILES, MEETINGS AND CHATS — BUILT AND LIVE.**
 > Plan and measured results: `docs/PROJECTS-PLAN.md`. Corporate only (403 elsewhere). Own tables (`projects`,
