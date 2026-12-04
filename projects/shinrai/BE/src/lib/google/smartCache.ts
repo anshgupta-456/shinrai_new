@@ -204,6 +204,7 @@ function drain<T>(g: Generator<void, T, void>): T {
 }
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+const CLASSIFICATION_SLICE_MS = 25;
 
 /** One classification pass over prepared inputs: one step per thread (true when it read messages). */
 function classifyPass(h: InboxClassifyStore, o: ClassifyInboxOpts, inputs: PassInputs) {
@@ -247,9 +248,8 @@ export function classifyInbox(h: InboxClassifyStore, o: ClassifyInboxOpts): Clas
 }
 
 /**
- * classifyInbox for a request: the same answers, but after every `yieldEvery` threads it had to compute (cache misses) it lets the
- * event loop run, so a cold cache (just after a restart, or new mail in many threads) delays only this request, never every
- * other one. A warm cache answers in one go.
+ * Classify an inbox while serving other requests between synchronous store reads and short slices of thread work.
+ * The time limit lets slow reads yield even when fewer than `yieldEvery` cache misses have been computed.
  */
 export async function classifyInboxAsync(
     h: InboxClassifyStore,
@@ -261,16 +261,21 @@ export async function classifyInboxAsync(
     const pass = classifyPass(h, o, prepared.value);
     const every = Math.max(1, o.yieldEvery ?? 50);
     let computed = 0;
+    let deadline = performance.now() + CLASSIFICATION_SLICE_MS;
     for (const t of o.threads) {
-        if (pass.step(t) && ++computed % every === 0) await tick();
+        if (pass.step(t)) computed++;
+        if (computed >= every || performance.now() >= deadline) {
+            await tick();
+            computed = 0;
+            deadline = performance.now() + CLASSIFICATION_SLICE_MS;
+        }
     }
     return pass.view;
 }
 
 /**
- * Fill the cache for a whole mailbox in the background, yielding to the event loop every `chunk` threads so a request that
- * arrives meanwhile is answered between chunks. Run after a sync (new mail changed some threads) and once at boot, so the first page
- * load finds the work done. Resolves with the number of classifications held.
+ * Fill the cache for a whole mailbox in the background. `chunk` bounds the store queries, and each batch yields while classifying.
+ * Run after a sync and at boot. Resolves with the number of classifications held.
  */
 export async function warmSmartCache(
     h: InboxClassifyStore & { listInboxThreads(limit?: number): InboxThreadRow[] },
@@ -282,8 +287,8 @@ export async function warmSmartCache(
     const threads = h.listInboxThreads(WHOLE_INBOX);
     for (let i = 0; i < threads.length; i += chunk) {
         // Strict about the clock: this is what keeps the answers requests may reuse for a few hours fresh.
-        classifyInbox(h, { ns: o.ns, threads: threads.slice(i, i + chunk), myAddress: o.myAddress, nowIso, staleHours: 0 });
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        await classifyInboxAsync(h, { ns: o.ns, threads: threads.slice(i, i + chunk), myAddress: o.myAddress, nowIso, staleHours: 0 });
+        await tick();
     }
     return cachedClassifications(o.ns);
 }

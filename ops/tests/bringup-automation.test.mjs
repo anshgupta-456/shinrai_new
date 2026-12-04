@@ -487,6 +487,16 @@ test("the one command starts no harness web app", () => {
     assert.match(code, /8811 harness-corp remote-tunnel/, "the harness GATEWAY (the Assistant's runtime) is a different thing and stays");
 });
 
+test("the laptop checks the forwarded parser and leaves a busy Core listener in place", () => {
+    const code = read("ops/shinrai-laptop-plane-up.sh");
+    assert.match(code, /8209 ingest\s+local\s+\/health/);
+    assert.match(code, /\[\[ "\$INGEST_LOCAL" == 1 \]\] \|\| PLANE="\$\{PLANE\/8209 ingest\s+local\s+\/8219 ingest\s+remote-tunnel\s+\}"/);
+    assert.match(code, /-L 8219:127\.0\.0\.1:8209/);
+    const core = code.slice(code.indexOf("# 4. Core BE"), code.indexOf("# 5. the FE"));
+    assert.match(core, /if healthy 3001; then[^]*elif listening 3001; then[^]*else[^]*nohup node --import tsx src\/server\.ts/);
+    assert.equal((core.match(/nohup node/g) ?? []).length, 1);
+});
+
 test("the hand-run start file runs THE one command, and never through a pipeline", () => {
     // SHINRAI-START.cmd is the front door for a person. It must not grow a second idea of what "up" means,
     // and it must not repeat the 2026-10-04 hang: servers started under a PowerShell pipeline inherit the

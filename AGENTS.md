@@ -15,6 +15,18 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-12-04 CORPORATE RECOVERED ON THE LAPTOP; GOOGLE RECONNECT AND THE PUBLIC ORIGIN ARE STILL OUTSTANDING.**
+> The logon task had started the stack, but requests to Core timed out while Factory's inbox warmed 6,830 classifications
+> in 833 s. Corporate and Factory share the Core event loop. `warmSmartCache` now uses the async classifier. It yields
+> between the store reads and after roughly 25 ms of classification work, alongside the existing thread cap. Startup
+> now checks the forwarded parser on :8219 and leaves an existing Core listener in place when its health probe times out.
+> Restarted just Core on Windows. The next Factory warm-up classified 6,893 threads in 15.4 s under a lighter host load.
+> Live: all 18 ports UP; signed-in Chrome navigation and APIs for Home, Assistant, Email, Calendar, Meetings, Projects,
+> Files, Brain, Approvals and Settings; document upload → parse → cited Assistant answer with Trajectory → test data removed;
+> actual speech-to-text on a synthetic clip. Google OAuth reports `login_expired`, so the owner must reconnect for fresh
+> Gmail/Calendar/Meet sync. The public frontend and API return Cloudflare 1033. The old public origin's hostname and
+> documented Tailscale address were unreachable. Current runbook verification target is `http://127.0.0.1:3137/login`.
+
 > 🟢 **2026-11-27 (evening) FACTORY'S ASSISTANT RUNS ON THE HARNESS, ON FACTORY'S OWN MAIL, FILES AND BRAIN.** User:
 > "just like in corporate do all the features of mail files … in factory also like harness everything enable them".
 > FOUND (code + live rows, not the docs): Factory is a Core product (the 2026-07-12 Open Design reset is only the

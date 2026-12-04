@@ -202,6 +202,24 @@ test("the warm-up fills the cache for the whole mailbox and lets other work run 
     assert.equal(cachedClassifications("sc-d:corporate"), 55, "and what was held is left alone");
 });
 
+test("a slow cold-cache warm-up serves other work before its first batch finishes", async () => {
+    forgetClassifications();
+    const h = seed("sc-slow", 8);
+    const waitBuffer = new Int32Array(new SharedArrayBuffer(4));
+    let reads = 0;
+    let readsWhenServed = 0;
+    const slow = Object.create(h, {
+        listThreadMessagesLite: { value: (id: string) => {
+            if (++reads === 1) setImmediate(() => { readsWhenServed = reads; });
+            Atomics.wait(waitBuffer, 0, 0, 16);
+            return h.listThreadMessagesLite(id);
+        } },
+    }) as typeof h;
+    const held = await warmSmartCache(slow, { ns: "sc-slow:corporate", myAddress: ME, chunk: 100, nowIso: NOW });
+    assert.equal(held, 8);
+    assert.ok(readsWhenServed > 0 && readsWhenServed < held, `other work was served after ${readsWhenServed} reads`);
+});
+
 // ── the hour turning, a cold cache, and a mailbox larger than 5,000 ─────────────────────────────────────────────────
 
 const later = (hours: number) => new Date(Date.parse(NOW) + hours * 3_600_000).toISOString();

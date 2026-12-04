@@ -158,7 +158,7 @@ PLANE="
 ASR_LOCAL="${SHINRAI_ASR_LOCAL:-0}"
 INGEST_LOCAL="${SHINRAI_INGEST_LOCAL:-$([[ "$FACTORY_ON_BOX" == 1 ]] && echo 0 || echo 1)}"
 [[ "$ASR_LOCAL" == 1 ]] && PLANE="${PLANE/8211 asr         remote-tunnel/8211 asr         local        }"
-[[ "$INGEST_LOCAL" == 1 ]] || PLANE="$(echo "$PLANE" | grep -v '^8209 ingest')"
+[[ "$INGEST_LOCAL" == 1 ]] || PLANE="${PLANE/8209 ingest      local          /8219 ingest      remote-tunnel  }"
 [[ "$ASR_LOCAL" == 1 ]] || TUNNEL_EXTRA="$TUNNEL_EXTRA -L 8211:127.0.0.1:8211"
 # The three Hermes agent runtimes run on the box too (2026-11-08), keeping nothing there (ops/shinrai-box-runtimes.sh): the
 # tunnel brings their ports here, and a REVERSE forward gives them Core's read channel — the /internal/read-only listener
@@ -532,7 +532,11 @@ for product in corporate education factory; do
 done
 
 # 4. Core BE ------------------------------------------------------------------------
-if ! healthy 3001; then
+if healthy 3001; then
+  echo "  [skip] core-be already healthy :3001"
+elif listening 3001; then
+  echo "  [wait] core-be listening but its health check timed out :3001"
+else
   echo "  [start] core-be :3001"
   # ONE node process: `npx tsx` kept two launcher processes alive beside the server (npx ~67 MB, the tsx CLI ~51 MB,
   # measured 2026-11-08) on a laptop with 1 GB free. `node --import tsx` loads the same TypeScript in the server itself.
